@@ -68,6 +68,31 @@ import Testing
         #expect(abs(costs[1] - 0.00525136) < 1e-9, "per-turn cost, not the session total")
     }
 
+    /// Synthetic: the recorded fixtures redact thinking text, so none of them streams any.
+    static let thinkingLines = [
+        #"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_t"}},"session_id":"s"}"#,
+        #"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}},"api_message_id":"msg_t"}"#,
+        #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Read the "}},"api_message_id":"msg_t"}"#,
+        #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"file first."}},"api_message_id":"msg_t"}"#,
+        #"{"type":"assistant","message":{"id":"msg_t","content":[{"type":"thinking","thinking":"Read the file first.","signature":"sig"}]}}"#,
+        #"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}},"api_message_id":"msg_t"}"#,
+        #"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Done."}},"api_message_id":"msg_t"}"#,
+        #"{"type":"assistant","message":{"id":"msg_t","content":[{"type":"text","text":"Done."}]}}"#,
+        #"{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"s"}"#,
+    ]
+
+    @Test func aThinkingBlockEndsInAPersistedReasoningMessage() {
+        var parser = ClaudeEventParser()
+        let events = Self.thinkingLines.flatMap { parser.parse(line: $0) }
+        #expect(events.filter { !isDelta($0) }.map(label) == [
+            "status working",
+            "reasoningMessage msg_t:0 Read the file first.",
+            "message msg_t:1 Done.",
+            "turnCompleted interrupted=false Done.",
+            "status idle",
+        ])
+    }
+
     @Test func fixturesHaveNoUnknownEvents() throws {
         for name in ["create-file.jsonl", "resume.jsonl", "interrupt.jsonl", "permission-denied.jsonl"] {
             let unknown = try Fixture.claudeEvents(name).filter { if case .unknown = $0 { true } else { false } }

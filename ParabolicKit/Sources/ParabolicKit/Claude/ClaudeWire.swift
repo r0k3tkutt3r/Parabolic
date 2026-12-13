@@ -152,12 +152,13 @@ struct ClaudeLine: Decodable {
         let name: String?
         let input: JSONValue?
         let text: String?
+        let thinking: String?
         let toolUseID: String?
         let content: JSONValue?
         let isError: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case type, id, name, input, text, content
+            case type, id, name, input, text, thinking, content
             case toolUseID = "tool_use_id"
             case isError = "is_error"
         }
@@ -169,6 +170,7 @@ struct ClaudeLine: Decodable {
             name = c.lenient(.name)
             input = c.lenient(.input)
             text = c.lenient(.text)
+            thinking = c.lenient(.thinking)
             toolUseID = c.lenient(.toolUseID)
             content = c.lenient(.content)
             isError = c.lenient(.isError)

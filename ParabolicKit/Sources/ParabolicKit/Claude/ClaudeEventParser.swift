@@ -124,7 +124,9 @@ public struct ClaudeEventParser: Sendable {
             case .text:
                 return [.assistantMessage(id: key.id, text: block.text ?? "")]
             case .thinking:
-                return []
+                // Redacted thinking streams no text, so there is no row to finish.
+                guard let text = block.thinking, !text.isEmpty else { return [] }
+                return [.reasoningMessage(id: key.id, text: text)]
             case .toolUse:
                 let input = block.input ?? .object([:])
                 let name = block.name ?? "tool"

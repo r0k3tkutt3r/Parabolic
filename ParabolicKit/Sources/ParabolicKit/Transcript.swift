@@ -60,6 +60,8 @@ public struct Transcript: Sendable {
             } else {
                 upsert(.reasoning(id: id, text: text, isStreaming: true))
             }
+        case .reasoningMessage(let id, let text):
+            upsert(.reasoning(id: id, text: text, isStreaming: false))
         case .toolStarted(let call):
             if case .tool(var card)? = row(call.id) {
                 card.call = call
@@ -87,6 +89,18 @@ public struct Transcript: Sendable {
             self.status = status
         case .sessionStarted, .fileChange, .approvalRequested:
             break
+        }
+    }
+
+    /// Final messages for the rows still streaming. Deltas aren't persisted, so a turn that ends
+    /// without its final messages (an interrupt, a failure) keeps its partial text only through these.
+    public var unfinishedMessages: [AgentEvent] {
+        items.compactMap { item in
+            switch item {
+            case .assistant(let id, let text, true): .assistantMessage(id: id, text: text)
+            case .reasoning(let id, let text, true): .reasoningMessage(id: id, text: text)
+            default: nil
+            }
         }
     }
 

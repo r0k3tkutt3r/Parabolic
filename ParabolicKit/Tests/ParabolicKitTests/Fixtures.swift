@@ -26,6 +26,7 @@ func label(_ event: AgentEvent) -> String {
     case .assistantDelta(let id, _): "delta \(id)"
     case .assistantMessage(let id, let text): "message \(id) \(text)"
     case .reasoningDelta(let id, _): "reasoning \(id)"
+    case .reasoningMessage(let id, let text): "reasoningMessage \(id) \(text)"
     case .toolStarted(let call): "tool \(call.id) \(call.name) \(call.summary)"
     case .toolOutput(let id, _): "toolOutput \(id)"
     case .toolFinished(let id, let result): "toolFinished \(id) error=\(result.isError)"

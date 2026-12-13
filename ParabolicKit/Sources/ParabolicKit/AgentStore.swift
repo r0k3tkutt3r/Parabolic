@@ -122,6 +122,10 @@ public final class AgentSession: Identifiable {
     }
 
     private func ingest(_ event: AgentEvent) {
+        switch event {
+        case .turnCompleted, .turnFailed: transcript.unfinishedMessages.forEach(ingest)
+        default: break
+        }
         transcript.apply(event)
         if event.isPersisted { log.append(event) }
         if case .sessionStarted(let ref, _) = event, record.sessionID != ref.id {

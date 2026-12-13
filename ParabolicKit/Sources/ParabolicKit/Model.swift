@@ -99,6 +99,7 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     case assistantDelta(id: String, text: String)
     case assistantMessage(id: String, text: String)
     case reasoningDelta(id: String, text: String)
+    case reasoningMessage(id: String, text: String)
     case toolStarted(ToolCall)
     case toolOutput(id: String, chunk: String)
     case toolFinished(id: String, result: ToolResult)

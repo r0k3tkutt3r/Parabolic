@@ -226,6 +226,40 @@ func temporaryRoot() throws -> URL {
         #expect(relaunched.all.map { $0.calls.withLock { $0.starts.map(\.resume) } } == [[SessionRef(id: "sess-1")], [nil]])
     }
 
+    @Test func partialTextOfAnInterruptedTurnSurvivesRelaunch() async throws {
+        let root = try temporaryRoot()
+        let interrupted = FakeBehavior(turn: { _, session in [
+            .status(.working),
+            .sessionStarted(SessionRef(id: session), model: "m"),
+            .reasoningDelta(id: "m1:0", text: "Check the "),
+            .reasoningDelta(id: "m1:0", text: "config first."),
+            .assistantDelta(id: "m1:1", text: "Looking at "),
+            .assistantDelta(id: "m1:1", text: "the config"),
+            .turnCompleted(TurnSummary(finalText: "", interrupted: true)),
+            .status(.idle),
+        ] })
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses(interrupted).make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("look")
+        await eventually({ agent.record.sessionID != nil && agent.status == .idle }, "turn ends")
+        #expect(agent.transcript.items.contains(.assistant(id: "m1:1", text: "Looking at the config", isStreaming: false)))
+        #expect(agent.transcript.items.contains(.reasoning(id: "m1:0", text: "Check the config first.", isStreaming: false)))
+
+        let restored = try #require(AgentStore(root: root, makeHarness: FakeHarnesses().make).session(agent.id))
+        #expect(restored.transcript.items == agent.transcript.items)
+    }
+
+    @Test func theInterruptFixtureReplaysFromDiskAsItRanLive() async throws {
+        let root = try temporaryRoot()
+        let events = try Fixture.claudeEvents("interrupt.jsonl")
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses(FakeBehavior(turn: { _, _ in events })).make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("count slowly")
+        await eventually({ agent.transcript.items.count >= 4 && agent.status == .idle }, "both turns end")
+        let restored = try #require(AgentStore(root: root, makeHarness: FakeHarnesses().make).session(agent.id))
+        #expect(restored.transcript.items == agent.transcript.items)
+    }
+
     @Test func aFailedStartReportsOnceAndTheNextSendRetries() async throws {
         let root = try temporaryRoot()
         let fakes = FakeHarnesses(startError: .cliNotFound)

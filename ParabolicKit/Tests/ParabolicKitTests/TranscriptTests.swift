@@ -54,6 +54,14 @@ import Testing
         #expect(restored.status == live.status)
     }
 
+    @Test func replayingPersistedEventsRebuildsReasoningRows() {
+        var parser = ClaudeEventParser()
+        let events = ClaudeEventParserTests.thinkingLines.flatMap { parser.parse(line: $0) }
+        let live = Transcript(replaying: events)
+        #expect(live.items.first == .reasoning(id: "msg_t:0", text: "Read the file first.", isStreaming: false))
+        #expect(Transcript(replaying: events.filter(\.isPersisted)).items == live.items)
+    }
+
     @Test func interruptClosesStreamingRowsAndRunningTools() {
         let call = ToolCall(id: "t1", name: "Bash", inputJSON: "{}", summary: "sleep 9")
         var t = Transcript()
