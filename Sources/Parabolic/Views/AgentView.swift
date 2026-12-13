@@ -1,10 +1,10 @@
 import SwiftUI
+import AppKit
 import ParabolicKit
 
 struct AgentView: View {
     @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
     let session: AgentSession
 
     private var items: [TranscriptItem] { session.transcript.items }
@@ -13,7 +13,7 @@ struct AgentView: View {
     var body: some View {
         Group {
             if items.isEmpty && session.status != .working {
-                emptyState
+                AgentWelcome(session: session, folder: workspace?.name)
             } else {
                 TranscriptView(items: items, status: session.status, keyTargetID: pending?.id)
             }
@@ -28,12 +28,26 @@ struct AgentView: View {
         }
         .background(theme[.surface])
         .environment(\.respondToApproval, ApprovalResponder(key: session.id) { session.respond(to: $0, $1) })
+        .environment(\.agentIdentity, AgentIdentity(harness: session.record.harness.displayName,
+                                                    symbol: session.record.harness.symbol,
+                                                    model: session.record.model))
         .navigationTitle(session.record.name)
-        .navigationSubtitle(workspaceName ?? "")
+        .navigationSubtitle(workspace?.name ?? "")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                StatusPill(status: session.status)
+                if let folder = workspace?.folder {
+                    Button("Show in Finder", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([folder])
+                    }
+                    .help("Show \(folder.lastPathComponent) in Finder")
+                }
+            }
+        }
     }
 
-    private var workspaceName: String? {
-        store.workspaces.first { $0.id == session.record.workspaceID }?.name
+    private var workspace: Workspace? {
+        store.workspaces.first { $0.id == session.record.workspaceID }
     }
 
     private var modelChoice: ComposerView.ModelChoice {
@@ -41,19 +55,64 @@ struct AgentView: View {
         if !options.contains(session.record.model) { options.insert(session.record.model, at: 0) }
         return .init(current: session.record.model, options: options) { session.setModel($0) }
     }
+}
 
-    private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: session.record.harness.symbol)
-                .font(.system(size: 28, weight: .light))
-                .foregroundStyle(theme[.accent])
-            Text(session.record.name)
-                .font(type.heading(2))
-                .foregroundStyle(theme[.textPrimary])
-            Text(workspaceName.map { "Ask \(session.record.model) to work in \($0)." } ?? "Send a message to begin.")
-                .font(type.secondary)
-                .foregroundStyle(theme[.textSecondary])
+/// A new agent's empty page: who it is, where it works, and a few first tasks to start from.
+private struct AgentWelcome: View {
+    let session: AgentSession
+    let folder: String?
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+
+    private static let suggestions: [(symbol: String, title: String, prompt: String)] = [
+        ("map", "Explain this project", "Explain how this project is structured: the main modules, how they fit together, and where to start reading."),
+        ("ladybug", "Find a bug", "Look for a likely bug in this project, explain it, and propose a fix before changing anything."),
+        ("checkmark.seal", "Add tests", "Find an important piece of code with no tests and add focused tests for it."),
+        ("arrow.triangle.branch", "Review changes", "Review the uncommitted changes in this repository and point out bugs or risky spots."),
+    ]
+
+    var body: some View {
+        VStack(spacing: 24) {
+            VStack(spacing: 12) {
+                AgentAvatar(harness: session.record.harness, status: session.status, size: 48)
+                Text(session.record.name)
+                    .font(type.heading(1))
+                    .foregroundStyle(theme[.textPrimary])
+                Text(subtitle)
+                    .font(type.secondary)
+                    .foregroundStyle(theme[.textSecondary])
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(Self.suggestions, id: \.title) { suggestion in
+                    Button { session.send(suggestion.prompt) } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            IconTile(symbol: suggestion.symbol, size: 26, tint: .accent)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(suggestion.title)
+                                    .font(type.secondary.weight(.semibold))
+                                    .foregroundStyle(theme[.textPrimary])
+                                Text(suggestion.prompt)
+                                    .font(type.caption)
+                                    .foregroundStyle(theme[.textSecondary])
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(12)
+                    }
+                    .buttonStyle(HoverCardStyle())
+                }
+            }
+            .frame(maxWidth: 560)
         }
+        .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var subtitle: String {
+        let place = folder.map { "in \($0)" } ?? ""
+        return "\(session.record.harness.displayName) on \(session.record.model) \(place)"
+            .trimmingCharacters(in: .whitespaces)
     }
 }

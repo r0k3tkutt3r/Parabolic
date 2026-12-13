@@ -40,7 +40,7 @@ struct ApprovalCardView: View {
             ApprovalRecord(approval: card.approval, symbol: decision.symbol, label: decision.recordLabel,
                            tint: decision == .deny ? .errorTint : .textTertiary)
         case .expired:
-            ApprovalRecord(approval: card.approval, symbol: "minus.circle", label: "Not answered", tint: .textTertiary)
+            ApprovalRecord(approval: card.approval, symbol: "clock.badge.xmark", label: "Not answered", tint: .textTertiary)
         }
     }
 }
@@ -52,64 +52,46 @@ private struct PendingApprovalCard: View {
     @Environment(\.respondToApproval) private var respond
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
-    @Environment(\.motion) private var motion
-    @State private var isExpanded = false
 
     var body: some View {
         let accent = theme[.approvalTint]
-        let shape = RoundedRectangle(cornerRadius: Layout.cardRadius + 2, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         VStack(alignment: .leading, spacing: 12) {
-            if approval.detail != nil {
-                Button {
-                    withAnimation(motion.spring) { isExpanded.toggle() }
-                } label: {
-                    header.contentShape(.rect)
+            HStack(spacing: 10) {
+                IconTile(symbol: "hand.raised.fill", size: 28, tint: .approvalTint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(approval.tool) needs your permission")
+                        .font(type.body.weight(.semibold))
+                        .foregroundStyle(theme[.textPrimary])
+                    Text("Nothing runs until you answer.")
+                        .font(type.caption)
+                        .foregroundStyle(theme[.textSecondary])
                 }
-                .buttonStyle(.plain)
-            } else {
-                header
             }
-            if isExpanded, let detail = approval.detail {
-                MonospacedText(text: detail, maxHeight: 240)
-                    .padding(10)
-                    .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .transition(.opacity)
-            }
+            MonospacedText(text: approval.detail ?? approval.summary, maxHeight: 180)
+                .padding(10)
+                .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme[.cardStroke]))
             HStack(spacing: 8) {
-                answerButton(.allowOnce, hint: "↩")
-                    .buttonStyle(.borderedProminent)
-                answerButton(.allowForSession)
-                    .buttonStyle(.bordered)
                 Spacer(minLength: 0)
                 answerButton(.deny, hint: "⎋")
                     .buttonStyle(.bordered)
+                answerButton(.allowForSession)
+                    .buttonStyle(.bordered)
+                answerButton(.allowOnce, hint: "↩")
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
             }
-            .tint(accent)
         }
-        .padding(12)
-        .background(accent.opacity(0.08), in: shape)
+        .padding(14)
+        .background(theme[.cardFill], in: shape)
+        .overlay(alignment: .leading) {
+            UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, style: .continuous)
+                .fill(accent)
+                .frame(width: 3)
+        }
+        .clipShape(shape)
         .overlay(shape.strokeBorder(accent.opacity(0.45)))
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "hand.raised.fill")
-                .foregroundStyle(theme[.approvalTint])
-                .frame(width: 16)
-            Text(approval.tool)
-                .font(type.secondary.weight(.semibold))
-                .foregroundStyle(theme[.textPrimary])
-            Text(approval.summary)
-                .font(type.codeSmall)
-                .foregroundStyle(theme[.textSecondary])
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(approval.summary)
-            Spacer(minLength: 0)
-            if approval.detail != nil {
-                DisclosureChevron(isExpanded: isExpanded)
-            }
-        }
     }
 
     private func answerButton(_ decision: ApprovalDecision, hint: String? = nil) -> some View {
@@ -127,7 +109,7 @@ private struct PendingApprovalCard: View {
     }
 }
 
-/// What a card collapses to once it is decided or lapses.
+/// What a card collapses to once it is decided or lapses: a step on the tool timeline.
 private struct ApprovalRecord: View {
     let approval: Approval
     let symbol: String
@@ -137,27 +119,27 @@ private struct ApprovalRecord: View {
     @Environment(\.typography) private var type
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol)
-                .foregroundStyle(theme[tint])
-                .frame(width: 16)
+        HStack(spacing: 10) {
+            IconTile(symbol: symbol, size: Timeline.tile, tint: tint == .errorTint ? tint : nil)
             Text(label)
+                .font(type.secondary)
+                .foregroundStyle(theme[.textSecondary])
             Text("\(approval.tool)  \(approval.summary)")
                 .font(type.codeSmall)
+                .foregroundStyle(theme[.textTertiary])
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .font(type.secondary)
-        .foregroundStyle(theme[.textTertiary])
-        .padding(.horizontal, 11)
+        .padding(.vertical, Timeline.headerPadding)
+        .accessibilityElement(children: .combine)
     }
 }
 
 private extension ApprovalDecision {
     var symbol: String {
         switch self {
-        case .allowOnce, .allowForSession: "checkmark.circle"
-        case .deny: "xmark.circle"
+        case .allowOnce, .allowForSession: "checkmark.shield"
+        case .deny: "xmark.shield"
         }
     }
 

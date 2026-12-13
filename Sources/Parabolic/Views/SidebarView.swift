@@ -1,10 +1,11 @@
 import SwiftUI
+import AppKit
 import ParabolicKit
 
 struct SidebarView: View {
     @Environment(AgentStore.self) private var store
     @Binding var selection: AgentID?
-    let onNewAgent: () -> Void
+    let onNewAgent: (URL?) -> Void
     @State private var pendingRemoval: AgentSession?
     @Environment(\.theme) private var theme
     @Environment(\.glass) private var glass
@@ -13,9 +14,11 @@ struct SidebarView: View {
     var body: some View {
         List(selection: $selection) {
             ForEach(store.workspaces) { workspace in
+                let agents = store.agents(in: workspace)
                 Section {
-                    ForEach(store.agents(in: workspace)) { session in
-                        AgentRow(name: session.record.name, model: session.record.model, status: session.status)
+                    ForEach(agents) { session in
+                        AgentRow(name: session.record.name, harness: session.record.harness,
+                                 status: session.status, detail: detail(for: session))
                             .tag(session.id)
                             .contextMenu {
                                 Button("Remove Agent", systemImage: "trash", role: .destructive) {
@@ -24,26 +27,33 @@ struct SidebarView: View {
                             }
                     }
                 } header: {
-                    Label(workspace.name, systemImage: "folder")
-                        .help(workspace.folder.path(percentEncoded: false))
+                    WorkspaceHeader(name: workspace.name, folder: workspace.folder, count: agents.count) {
+                        onNewAgent(workspace.folder)
+                    }
                 }
             }
         }
         .environment(\.sidebarRowSize, rowSize)
         .scrollContentBackground(glass == .solid ? .hidden : .automatic)
         .background { if glass == .solid { theme[.sidebar].ignoresSafeArea() } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .overlay {
             if store.workspaces.isEmpty {
-                ContentUnavailableView {
-                    Label("No Workspaces", systemImage: "folder.badge.plus")
-                } description: {
+                VStack(spacing: 8) {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 22, weight: .light))
+                        .foregroundStyle(theme[.textTertiary])
                     Text("Agents appear here, grouped by project folder.")
+                        .font(.callout)
+                        .foregroundStyle(theme[.textSecondary])
+                        .multilineTextAlignment(.center)
                 }
+                .padding(24)
             }
         }
         .toolbar {
             ToolbarItem {
-                Button("New Agent", systemImage: "square.and.pencil", action: onNewAgent)
+                Button("New Agent", systemImage: "square.and.pencil") { onNewAgent(nil) }
                     .help("New Agent (⌘N)")
             }
         }
@@ -51,6 +61,44 @@ struct SidebarView: View {
             Button("Remove \(session.record.name)", role: .destructive) { store.removeAgent(session.id) }
         } message: { _ in
             Text("Its conversation history is deleted.")
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            BrandMark(size: 18)
+            Text("Parabolic")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(theme[.textPrimary])
+            Spacer(minLength: 0)
+            SettingsLink {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14))
+                    .foregroundStyle(theme[.textSecondary])
+                    .frame(width: 28, height: 28)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Settings (⌘,)")
+            .accessibilityLabel("Settings")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { Rectangle().fill(theme[.divider]).frame(height: 1) }
+    }
+
+    /// What the row's second line says: the state when it needs attention, otherwise the last thing
+    /// the user asked, so agents are told apart by their work rather than their names.
+    private func detail(for session: AgentSession) -> AgentRow.Detail {
+        switch session.status {
+        case .working: return .status("Working…")
+        case .awaitingApproval: return .status("Needs your approval")
+        case .error: return .status("Stopped with an error")
+        case .idle, .finished:
+            for item in session.transcript.items.reversed() {
+                if case .user(_, let text) = item { return .prompt(text) }
+            }
+            return .prompt("\(session.record.model) · no messages yet")
         }
     }
 
@@ -67,44 +115,94 @@ struct SidebarView: View {
     }
 }
 
-struct AgentRow: View {
+private struct WorkspaceHeader: View {
     let name: String
-    let model: String
-    let status: AgentStatus
+    let folder: URL
+    let count: Int
+    let onAdd: () -> Void
+    @State private var hovering = false
     @Environment(\.theme) private var theme
-    @Environment(\.motion) private var motion
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "circle.fill")
-                .font(.system(size: 7))
-                .foregroundStyle(theme[status.colorToken])
-                .symbolEffect(.pulse, isActive: status == .working && !motion.reduced)
-                .help(status.label)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name).lineLimit(1)
-                if status == .awaitingApproval {
-                    Text(status.label)
+        HStack(spacing: 6) {
+            Image(systemName: "folder")
+                .font(.system(size: 11, weight: .medium))
+            Text(name)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Text("\(count)")
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(theme[.textTertiary])
+            Spacer(minLength: 0)
+            Button(action: onAdd) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 20, height: 20)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .opacity(hovering ? 1 : 0)
+            .help("New agent in \(name)")
+            .accessibilityLabel("New agent in \(name)")
+        }
+        .foregroundStyle(theme[.textSecondary])
+        .contentShape(.rect)
+        .onHover { hovering = $0 }
+        .help(folder.path(percentEncoded: false))
+        .contextMenu {
+            Button("Show in Finder", systemImage: "folder") {
+                NSWorkspace.shared.activateFileViewerSelecting([folder])
+            }
+            Button("New Agent Here", systemImage: "plus", action: onAdd)
+        }
+    }
+}
+
+struct AgentRow: View {
+    enum Detail: Equatable {
+        case status(String)
+        case prompt(String)
+    }
+
+    let name: String
+    let harness: HarnessKind
+    let status: AgentStatus
+    let detail: Detail
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            AgentAvatar(harness: harness, status: status, size: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(theme[.textPrimary])
+                    .lineLimit(1)
+                switch detail {
+                case .status(let text):
+                    Text(text)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(theme[status.colorToken])
                         .lineLimit(1)
-                } else {
-                    Text(model)
+                case .prompt(let text):
+                    Text(text)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme[.textSecondary])
                         .lineLimit(1)
                 }
             }
         }
+        .padding(.vertical, 3)
     }
 }
 
 #Preview("Rows") {
     List {
-        AgentRow(name: "Refactor parser", model: "opus", status: .working)
-        AgentRow(name: "Fix flaky test", model: "sonnet", status: .idle)
-        AgentRow(name: "Upgrade deps", model: "haiku", status: .error)
-        AgentRow(name: "Write docs", model: "opus", status: .awaitingApproval)
+        AgentRow(name: "Refactor parser", harness: .claude, status: .working, detail: .status("Working…"))
+        AgentRow(name: "Fix flaky test", harness: .codex, status: .idle, detail: .prompt("Why does the second test fail on CI?"))
+        AgentRow(name: "Upgrade deps", harness: .claude, status: .error, detail: .status("Stopped with an error"))
+        AgentRow(name: "Write docs", harness: .codex, status: .awaitingApproval, detail: .status("Needs your approval"))
     }
-    .frame(width: 240, height: 200)
+    .frame(width: 260, height: 240)
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct MarkdownView: View, Equatable {
     let text: String
@@ -104,31 +105,54 @@ private struct InlineText: View {
 private struct CodeBlockView: View {
     let language: String?
     let code: String
+    @State private var copied = false
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
-            if let language {
-                Text(language)
-                    .font(type.caption)
-                    .foregroundStyle(theme[.textTertiary])
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
+            HStack(spacing: 8) {
+                Text(language ?? "code")
+                    .font(type.caption.weight(.medium))
+                    .foregroundStyle(theme[.textSecondary])
+                Spacer(minLength: 0)
+                Button(action: copy) {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(type.caption)
+                        .foregroundStyle(theme[copied ? .statusFinished : .textSecondary])
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("Copy code")
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(theme[.cardFill])
+            Rectangle().fill(theme[.cardStroke]).frame(height: 1)
             HorizontalOverflow {
                 Text(code)
                     .font(type.codeFont)
                     .foregroundStyle(theme[.textPrimary])
-                    .lineSpacing(2)
+                    .lineSpacing(3)
                     .fixedSize()
                     .padding(12)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme[.codeBackground], in: shape)
+        .clipShape(shape)
         .overlay(shape.strokeBorder(theme[.cardStroke]))
+    }
+
+    private func copy() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
+        }
     }
 }
 

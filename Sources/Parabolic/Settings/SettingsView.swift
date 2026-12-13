@@ -43,7 +43,7 @@ private struct AppearanceSettings: View {
                     ForEach(MotionPreference.allCases) { Text($0.label).tag($0) }
                 }
             } footer: {
-                Text("Themes are JSON files you can copy and edit. Changes saved in another editor apply at once.")
+                Text("Themes are JSON files you can copy and edit, and changes saved in another editor apply at once. Built-in themes update with the app, so duplicate one before customizing it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

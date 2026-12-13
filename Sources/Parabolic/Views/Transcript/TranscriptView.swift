@@ -18,13 +18,15 @@ struct TranscriptView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                ForEach(items) { item in
-                    TranscriptRow(item: item, isKeyTarget: item.id == keyTargetID).equatable()
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(RowContext.lines(for: items)) { line in
+                    TranscriptRow(item: line.item, context: line.context, isKeyTarget: line.id == keyTargetID)
+                        .equatable()
                         .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
                 }
                 if status == .working {
                     WorkingIndicator()
+                        .padding(.top, 14)
                         .transition(.opacity)
                 }
             }
@@ -70,22 +72,33 @@ struct TranscriptView: View {
     }
 }
 
+/// Three dots that rise in turn while the agent works; still when motion is reduced.
 private struct WorkingIndicator: View {
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.motion) private var motion
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "circle.fill")
-                .font(.system(size: 7))
-                .foregroundStyle(theme[.statusWorking])
-                .symbolEffect(.pulse, isActive: !motion.reduced)
-            Text("Working…")
+        HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(theme[.statusWorking])
+                        .frame(width: 6, height: 6)
+                        .phaseAnimator(motion.reduced ? [0.0] : [0.0, 1.0]) { dot, phase in
+                            dot.offset(y: -3 * phase).opacity(0.45 + 0.55 * phase)
+                        } animation: { _ in
+                            .easeInOut(duration: 0.45).delay(Double(index) * 0.15)
+                        }
+                }
+            }
+            Text("Working")
                 .font(type.secondary)
                 .foregroundStyle(theme[.textSecondary])
         }
         .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Working")
     }
 }
 

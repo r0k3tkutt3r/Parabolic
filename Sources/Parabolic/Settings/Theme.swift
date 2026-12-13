@@ -147,30 +147,30 @@ extension ThemeFile {
     }
 
     static let parabolic = file("Parabolic", [
-        .accent: ("#2F6FDE", "#6EA2FF"),
-        .surface: ("#FCFCFB", "#1B1B1D"),
-        .sidebar: ("#F2F2F0", "#222225"),
-        .composer: ("#FFFFFF", "#26262A"),
-        .textPrimary: ("#1D1D1F", "#ECECEE"),
-        .textSecondary: ("#5E6066", "#A3A3A9"),
-        .textTertiary: ("#8E8E93", "#6F6F75"),
-        .userBubble: ("#EDF0F4", "#2B2C31"),
-        .userBubbleText: ("#1D1D1F", "#ECECEE"),
-        .cardFill: ("#F5F5F3", "#222225"),
-        .cardStroke: ("#E3E3E0", "#323238"),
-        .divider: ("#E5E5E2", "#2F2F34"),
-        .codeBackground: ("#F3F3F1", "#151517"),
-        .inlineCode: ("#EAEAE7", "#2C2C31"),
-        .quoteBar: ("#D2D2CF", "#4A4A50"),
-        .approvalTint: ("#C2680A", "#FFAA52"),
-        .errorTint: ("#C33232", "#FF7070"),
-        .statusIdle: ("#A6A6AB", "#5F5F66"),
-        .statusWorking: ("#2F6FDE", "#6EA2FF"),
-        .statusAwaiting: ("#C2680A", "#FFAA52"),
-        .statusFinished: ("#2E8B57", "#5CC98A"),
-        .statusError: ("#C33232", "#FF7070"),
-        .diffAdd: ("#E3F4E8", "#1D3527"),
-        .diffRemove: ("#FBE6E4", "#3B1F1F"),
+        .accent: ("#0B7A70", "#2DD4BF"),
+        .surface: ("#FBFBFC", "#111318"),
+        .sidebar: ("#F2F3F5", "#0C0E12"),
+        .composer: ("#FFFFFF", "#1A1D24"),
+        .textPrimary: ("#14161A", "#E7E9ED"),
+        .textSecondary: ("#535B68", "#9CA4B2"),
+        .textTertiary: ("#69717E", "#808897"),
+        .userBubble: ("#EBF0F2", "#1C2330"),
+        .userBubbleText: ("#14161A", "#E7E9ED"),
+        .cardFill: ("#F5F6F8", "#171A21"),
+        .cardStroke: ("#E2E5EA", "#262B35"),
+        .divider: ("#E6E8EC", "#20242C"),
+        .codeBackground: ("#F3F4F6", "#0B0D11"),
+        .inlineCode: ("#E9ECEF", "#222833"),
+        .quoteBar: ("#CDD2D9", "#3A414D"),
+        .approvalTint: ("#B45309", "#FBBF24"),
+        .errorTint: ("#C2302E", "#F87171"),
+        .statusIdle: ("#A3A9B3", "#4B5260"),
+        .statusWorking: ("#0B7A70", "#2DD4BF"),
+        .statusAwaiting: ("#B45309", "#FBBF24"),
+        .statusFinished: ("#15803D", "#4ADE80"),
+        .statusError: ("#C2302E", "#F87171"),
+        .diffAdd: ("#E3F4E8", "#14301F"),
+        .diffRemove: ("#FBE6E4", "#3A1A1A"),
     ])
 
     static let paper = file("Paper", [
@@ -180,7 +180,7 @@ extension ThemeFile {
         .composer: ("#FFFEFB", "#302F2C"),
         .textPrimary: ("#2A2925", "#ECE9E1"),
         .textSecondary: ("#69665E", "#ABA79D"),
-        .textTertiary: ("#9A968B", "#77736A"),
+        .textTertiary: ("#736F66", "#97938A"),
         .userBubble: ("#EFEBE1", "#35332F"),
         .userBubbleText: ("#2A2925", "#ECE9E1"),
         .cardFill: ("#F4F1E9", "#2D2C29"),
@@ -201,4 +201,6 @@ extension ThemeFile {
     ])
 
     static let builtIn = [parabolic, paper]
+    /// Bump when a built-in palette changes, so the seeded files are rewritten once.
+    static let builtInVersion = 2
 }

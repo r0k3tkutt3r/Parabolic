@@ -49,6 +49,12 @@ struct ComposerView: View {
                 if let harness { HarnessBadge(kind: harness) }
                 if let model { modelMenu(model) }
                 Spacer(minLength: 0)
+                if !trimmed.isEmpty {
+                    Text("\(sendKey.glyph) to \(isWorking ? "steer" : "send")")
+                        .font(type.caption)
+                        .foregroundStyle(theme[.textTertiary])
+                        .transition(.opacity)
+                }
                 actionButtons
             }
             .animation(motion.spring, value: isWorking)

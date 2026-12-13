@@ -6,6 +6,7 @@ struct NewAgentSheet: View {
     @Environment(AgentStore.self) private var store
     @Environment(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
+    var initialFolder: URL?
     let onCreate: (AgentID) -> Void
 
     private static let firstHarness = HarnessKind.allCases[0]
@@ -65,7 +66,7 @@ struct NewAgentSheet: View {
         .onAppear {
             harness = settings.defaultHarness
             model = defaultModel
-            folder = folder ?? settings.defaultFolder ?? store.workspaces.last?.folder
+            folder = initialFolder ?? settings.defaultFolder ?? store.workspaces.last?.folder
         }
         .onChange(of: harness) { model = defaultModel }
     }

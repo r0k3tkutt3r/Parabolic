@@ -19,9 +19,12 @@ final class ThemeLibrary {
     init(folder: URL = AgentStore.defaultRoot.appending(path: "Themes", directoryHint: .isDirectory)) {
         self.folder = folder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for theme in ThemeFile.builtIn where !FileManager.default.fileExists(atPath: url(for: theme.name).path) {
+        let versionKey = "builtInThemesVersion"
+        let outdated = UserDefaults.standard.integer(forKey: versionKey) < ThemeFile.builtInVersion
+        for theme in ThemeFile.builtIn where outdated || !FileManager.default.fileExists(atPath: url(for: theme.name).path) {
             write(theme)
         }
+        UserDefaults.standard.set(ThemeFile.builtInVersion, forKey: versionKey)
         reload()
         watch()
     }
