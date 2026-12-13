@@ -4,6 +4,8 @@ import Synchronization
 
 /// The `pids` file: one `pid startTime` line per live child process group, so a later launch can
 /// kill what a crashed one left behind. The start time guards against signalling a reused pid.
+/// The group outlives its leader while any member runs (a dev server a tool started), so a
+/// dead leader is no reason to skip it.
 struct ProcessLedger: Sendable {
     struct Entry: Hashable {
         let pid: pid_t
@@ -26,7 +28,7 @@ struct ProcessLedger: Sendable {
     /// On launch: everything recorded is an orphan of a previous run.
     func reapOrphans() {
         Self.lock.withLock { _ in
-            for entry in read() where Self.isAlive(entry) { kill(-entry.pid, SIGKILL) }
+            for entry in read() where Self.ownsGroup(entry) { kill(-entry.pid, SIGKILL) }
             write([])
         }
     }
@@ -35,7 +37,7 @@ struct ProcessLedger: Sendable {
     /// so a child that ignores SIGTERM is still reaped on the next launch.
     func terminateAll() {
         Self.lock.withLock { _ in
-            for entry in read() where Self.isAlive(entry) { kill(-entry.pid, SIGTERM) }
+            for entry in read() where Self.ownsGroup(entry) { kill(-entry.pid, SIGTERM) }
         }
     }
 
@@ -54,8 +56,12 @@ struct ProcessLedger: Sendable {
         try? Data(text.utf8).write(to: file, options: .atomic)
     }
 
-    private static func isAlive(_ entry: Entry) -> Bool {
-        startTime(of: entry.pid) == entry.startTime
+    /// Whether a group with the entry's id is still the one we recorded. The kernel won't hand out a
+    /// pid while a group of that id exists, so if no process has the pid, any such group is ours; if
+    /// one does and started at another time, the pid was reused and our group is gone.
+    private static func ownsGroup(_ entry: Entry) -> Bool {
+        guard let start = startTime(of: entry.pid) else { return true }
+        return start == entry.startTime
     }
 
     /// Microseconds since the epoch at which `pid` started, or nil if no such process.

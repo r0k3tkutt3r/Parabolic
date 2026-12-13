@@ -29,6 +29,34 @@ import Testing
         #expect(try String(contentsOf: root.appending(path: "pids"), encoding: .utf8).isEmpty)
     }
 
+    /// The leader exits at once; the sleep it started keeps the group alive, like a dev server left by a tool.
+    private func spawnGroupWithDeadLeader(in folder: URL, ledger: ProcessLedger) async throws -> pid_t {
+        let child = try ChildProcess.spawn(executable: "/bin/sh", arguments: ["-c", "/bin/sleep 60 & /bin/sleep 0.2"],
+                                           environment: [:], directory: folder)
+        ledger.record(child.pid)
+        _ = await child.waitForExit()
+        #expect(kill(-child.pid, 0) == 0, "the sleep outlives its leader")
+        return child.pid
+    }
+
+    @Test func nextLaunchKillsAGroupWhoseLeaderAlreadyExited() async throws {
+        let root = try temporaryRoot()
+        let ledger = ProcessLedger(file: root.appending(path: "pids"))
+        let group = try await spawnGroupWithDeadLeader(in: root, ledger: ledger)
+        defer { kill(-group, SIGKILL) }
+        ledger.reapOrphans()
+        #expect(await groupIsGone(group))
+    }
+
+    @Test func quitTerminatesAGroupWhoseLeaderAlreadyExited() async throws {
+        let root = try temporaryRoot()
+        let ledger = ProcessLedger(file: root.appending(path: "pids"))
+        let group = try await spawnGroupWithDeadLeader(in: root, ledger: ledger)
+        defer { kill(-group, SIGKILL) }
+        ledger.terminateAll()
+        #expect(await groupIsGone(group))
+    }
+
     @Test func aReusedPidIsLeftAlone() async throws {
         let root = try temporaryRoot()
         let child = try spawnSleeper(in: root)
