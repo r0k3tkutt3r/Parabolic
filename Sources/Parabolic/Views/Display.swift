@@ -61,3 +61,11 @@ enum Layout {
     static let columnPadding: CGFloat = 28
     static let cardRadius: CGFloat = 10
 }
+
+extension HarnessKind {
+    /// The harness after this one, wrapping: what a click on a new chat's harness chip picks.
+    var next: HarnessKind {
+        let all = HarnessKind.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+}

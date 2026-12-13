@@ -10,6 +10,10 @@ struct ComposerView: View {
     /// Non-nil while an approval card waits. Return and Escape answer it, but only while the box
     /// is empty, so they never swallow a newline or a keystroke of a message being typed.
     var answerPending: ((ApprovalDecision) -> Void)?
+    var placeholder: String?
+    var canSend = true
+    /// Set for a chat that has no agent yet: the harness chip then switches harness on click.
+    var onSwitchHarness: (() -> Void)?
     let onSend: (String) -> Void
     let onStop: () -> Void
 
@@ -30,7 +34,7 @@ struct ComposerView: View {
                              onSend: send, answerPending: answerPending)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
-                        Text(placeholder)
+                        Text(placeholderText)
                             .font(type.body)
                             .foregroundStyle(theme[.textTertiary])
                             .padding(.leading, ComposerTextView.horizontalInset + 5)
@@ -39,7 +43,15 @@ struct ComposerView: View {
                     }
                 }
             HStack(spacing: 8) {
-                if let harness { HarnessBadge(kind: harness) }
+                if let harness {
+                    if let onSwitchHarness {
+                        Button(action: onSwitchHarness) { HarnessBadge(kind: harness, isSwitchable: true) }
+                            .buttonStyle(.plain)
+                            .help("Switch to \(harness.next.displayName)")
+                    } else {
+                        HarnessBadge(kind: harness)
+                    }
+                }
                 if let model { ModelPickerButton(choice: model, isDisabled: isWorking) }
                 Spacer(minLength: 0)
                 if !trimmed.isEmpty {
@@ -64,7 +76,8 @@ struct ComposerView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var placeholder: String {
+    private var placeholderText: String {
+        if let placeholder { return placeholder }
         if answerPending != nil { return "↩ allow once, ⎋ deny, or steer the task (\(sendKey.glyph))" }
         return isWorking ? "Steer the current task" : "Message"
     }
@@ -88,17 +101,17 @@ struct ComposerView: View {
                     .font(.system(size: 13, weight: .bold))
                     .frame(width: 28, height: 28)
                     .foregroundStyle(theme[.composer])
-                    .background(theme[trimmed.isEmpty ? .textTertiary : .accent], in: Circle())
+                    .background(theme[trimmed.isEmpty || !canSend ? .textTertiary : .accent], in: Circle())
             }
             .buttonStyle(.plain)
-            .disabled(trimmed.isEmpty)
+            .disabled(trimmed.isEmpty || !canSend)
             .help(isWorking ? "Steer (\(sendKey.glyph))" : "Send (\(sendKey.glyph))")
             .transition(.scale.combined(with: .opacity))
         }
     }
 
     private func send() {
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, canSend else { return }
         onSend(trimmed)
         text = ""
     }
@@ -107,17 +120,28 @@ struct ComposerView: View {
 /// Which harness runs the agent: a display label only.
 struct HarnessBadge: View {
     let kind: HarnessKind
+    var isSwitchable = false
+    @State private var isHovered = false
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
     var body: some View {
-        Label(kind.displayName, systemImage: kind.symbol)
-            .font(type.caption.weight(.medium))
-            .foregroundStyle(theme[.textSecondary])
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(theme[.cardFill], in: Capsule())
-            .overlay(Capsule().strokeBorder(theme[.cardStroke]))
+        HStack(spacing: 5) {
+            Label(kind.displayName, systemImage: kind.symbol)
+            if isSwitchable {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(theme[.textTertiary])
+            }
+        }
+        .font(type.caption.weight(.medium))
+        .foregroundStyle(theme[isSwitchable && isHovered ? .textPrimary : .textSecondary])
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(theme[isSwitchable && isHovered ? .userBubble : .cardFill], in: Capsule())
+        .overlay(Capsule().strokeBorder(theme[.cardStroke]))
+        .contentShape(Capsule())
+        .onHover { if isSwitchable { isHovered = $0 } }
     }
 }
 
