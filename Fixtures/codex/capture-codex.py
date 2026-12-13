@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Drive a real `codex app-server` over JSON-RPC and record every server line.
+
+usage: capture_codex.py <scenario> <out.jsonl> [--cwd DIR] [--model M] [--approval P] [--sandbox S]
+scenarios: plain, compact, approve, decline, steer, interrupt, resume, probe
+The home directory is replaced with /Users/me in the output.
+"""
+import argparse, json, os, queue, re, socket, subprocess, sys, threading, time
+
+HOME = os.path.expanduser("~")
+
+
+def sanitize(line):
+    line = line.replace(HOME, "/Users/me").replace(socket.gethostname(), "my-mac.local")
+    return re.sub(r'"installationId":"[^"]*"', '"installationId":"00000000-0000-0000-0000-000000000000"', line)
+
+
+class Server:
+    def __init__(self, cwd, log):
+        self.proc = subprocess.Popen(["codex", "app-server"], cwd=cwd, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self.lines = queue.Queue()
+        self.log = log
+        self.next_id = 0
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.proc.stdout:
+            line = line.rstrip("\n")
+            if not line.strip():
+                continue
+            self.log.write(sanitize(line) + "\n")
+            self.log.flush()
+            self.lines.put(json.loads(line))
+
+    def send(self, obj):
+        self.proc.stdin.write(json.dumps(obj) + "\n")
+        self.proc.stdin.flush()
+
+    def request(self, method, params):
+        self.next_id += 1
+        self.send({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params})
+        return self.next_id
+
+    def wait(self, pred, timeout=180):
+        deadline = time.time() + timeout
+        while True:
+            left = deadline - time.time()
+            if left <= 0:
+                raise TimeoutError("timed out waiting")
+            msg = self.lines.get(timeout=left)
+            self.on_message(msg)
+            if pred(msg):
+                return msg
+
+    def on_message(self, msg):
+        pass
+
+    def call(self, method, params):
+        rid = self.request(method, params)
+        msg = self.wait(lambda m: m.get("id") == rid and "method" not in m)
+        if "error" in msg:
+            print(f"{method} error: {msg['error']}", file=sys.stderr)
+        return msg
+
+    def initialize(self):
+        self.call("initialize", {"clientInfo": {"name": "parabolic-capture", "version": "0.1"}})
+        self.send({"jsonrpc": "2.0", "method": "initialized"})
+
+    def close(self):
+        self.proc.stdin.close()
+        try:
+            self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+
+
+def is_method(name):
+    return lambda m: m.get("method") == name
+
+
+def text_input(text):
+    return [{"type": "text", "text": text}]
+
+
+def run(args):
+    os.makedirs(args.cwd, exist_ok=True)
+    log = open(args.out, "w")
+    s = Server(args.cwd, log)
+    decision = args.decision or {"approve": "accept", "decline": "decline"}.get(args.scenario, "accept")
+
+    def answer(msg):
+        if "method" in msg and "id" in msg and msg["method"].endswith("requestApproval"):
+            print(f"approval request {msg['method']} -> {decision}", file=sys.stderr)
+            s.send({"jsonrpc": "2.0", "id": msg["id"], "result": {"decision": decision}})
+    s.on_message = answer
+
+    s.initialize()
+    thread_params = {"cwd": args.cwd, "model": args.model, "approvalPolicy": args.approval, "sandbox": args.sandbox}
+    if args.dev:
+        thread_params["developerInstructions"] = args.dev
+    turn_extra = {"effort": "low"}
+
+    if args.scenario == "resume":
+        started = s.call("thread/start", thread_params)
+        tid = started["result"]["thread"]["id"]
+        s.request("turn/start", {"threadId": tid, "input": text_input("Remember the codeword PAPAYA-42. Reply with just OK."), **turn_extra})
+        s.wait(is_method("turn/completed"))
+        s.close()
+        s = Server(args.cwd, log)
+        s.on_message = answer
+        s.initialize()
+        s.call("thread/resume", {"threadId": tid, **{k: v for k, v in thread_params.items() if k != "model"}})
+        s.request("turn/start", {"threadId": tid, "input": text_input("What was the codeword I gave you? Reply with the codeword only."), **turn_extra})
+        s.wait(is_method("turn/completed"))
+        s.close()
+        return
+
+    started = s.call("thread/start", thread_params)
+    tid = started["result"]["thread"]["id"]
+    if args.scenario == "probe":
+        s.request("turn/start", {"threadId": tid, "input": text_input(args.prompt), **turn_extra})
+        s.wait(is_method("turn/completed"))
+    elif args.scenario == "compact":
+        s.request("turn/start", {"threadId": tid, "input": text_input("Reply with exactly: ready"), **turn_extra})
+        s.wait(is_method("turn/completed"))
+        s.call("thread/compact/start", {"threadId": tid})
+        s.wait(is_method("turn/completed"))
+    elif args.scenario == "plain":
+        s.request("turn/start", {"threadId": tid, "input": text_input("Reply with exactly: hello from codex"), **turn_extra})
+        s.wait(is_method("turn/completed"))
+    elif args.scenario in ("approve", "decline"):
+        s.request("turn/start", {"threadId": tid, "input": text_input(
+            "Run the shell command `touch made.txt` in the current folder, then reply with one short sentence saying whether it worked."), **turn_extra})
+        s.wait(is_method("turn/completed"))
+    elif args.scenario == "steer":
+        s.request("turn/start", {"threadId": tid, "input": text_input(
+            "Write a 600-word essay about the history of rivers. Do not use any tools."), **turn_extra})
+        started_turn = s.wait(is_method("turn/started"))
+        turn_id = started_turn["params"]["turn"]["id"]
+        s.wait(is_method("item/agentMessage/delta"))
+        s.call("turn/steer", {"threadId": tid, "expectedTurnId": turn_id, "input": text_input(
+            "Change of plan: stop the essay and reply with only the word STEERED.")})
+        s.wait(is_method("turn/completed"))
+    elif args.scenario == "interrupt":
+        s.request("turn/start", {"threadId": tid, "input": text_input(
+            "Write a 600-word essay about the history of rivers. Do not use any tools."), **turn_extra})
+        started_turn = s.wait(is_method("turn/started"))
+        turn_id = started_turn["params"]["turn"]["id"]
+        s.wait(is_method("item/agentMessage/delta"))
+        s.call("turn/interrupt", {"threadId": tid, "turnId": turn_id})
+        s.wait(is_method("turn/completed"))
+    time.sleep(0.5)
+    s.close()
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("scenario")
+    p.add_argument("out")
+    p.add_argument("--cwd", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "codex-scratch"))
+    p.add_argument("--model", default="gpt-5.6-luna")
+    p.add_argument("--approval", default="untrusted")
+    p.add_argument("--sandbox", default="workspace-write")
+    # The user's global Codex skills (Rex) route shell commands through another tool; keep captures plain.
+    p.add_argument("--dev", default="Run shell commands directly with your own shell tool. Never use Rex and never read skill files.")
+    p.add_argument("--decision")
+    p.add_argument("--prompt", default="Run the shell command `touch probe.txt`, then say done.")
+    a = p.parse_args()
+    if a.scenario == "sanitize":
+        text = open(a.out).read().splitlines()
+        open(a.out, "w").write("".join(sanitize(l) + "\n" for l in text))
+        sys.exit(0)
+    a.cwd = os.path.realpath(a.cwd)
+    run(a)
