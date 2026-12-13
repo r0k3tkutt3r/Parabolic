@@ -200,7 +200,7 @@ Sparkle 2 with `SUFeedURL` = the `releases/latest/download/appcast.xml` URL and 
 
 The user wants every agent to do what the Claude Code CLI and desktop app do. Most of it rides the same control protocol M2 uses (`initialize` lists the CLI's commands, models, effort levels and permission mode). Each item at its thinnest working depth, for both harnesses where the harness has it:
 
-- **Mode and model mid-session**: model, effort, and permission mode (default, accept edits, plan) switch from the composer without restarting the agent (Claude: `set_model`, `set_permission_mode` control requests; Codex: per-turn overrides on `turn/start`).
+- **Mode and model mid-session**: model, effort, and permission mode (default, accept edits, plan) switch from the composer without restarting the agent (Claude: `set_model`, `set_permission_mode` control requests; Codex: per-turn overrides on `turn/start`). Each harness's auto mode is one of the choices: Claude's `--permission-mode auto`, Codex's "approve for me" (`approvalsReviewer: "auto_review"` on `thread/start`, which routes approvals to Codex's own risk-reviewing subagent).
 - **Plan mode**: a plan the agent proposes renders as a card with Approve / Keep planning.
 - **Questions**: the agent's multiple-choice questions (Claude's `AskUserQuestion`, Codex's `item/tool/requestUserInput`) render as an inline card the user answers.
 - **Subagents**: a subagent's tool calls nest under its parent tool card instead of being dropped (Claude lines with a `parent_tool_use_id`).
