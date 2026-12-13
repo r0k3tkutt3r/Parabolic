@@ -1,0 +1,119 @@
+import Darwin
+import Foundation
+
+/// One long-lived `claude -p` process speaking stream-json on stdio.
+public actor ClaudeHarness: Harness {
+    public nonisolated let kind = HarnessKind.claude
+    public nonisolated let events: AsyncStream<AgentEvent>
+    private let continuation: AsyncStream<AgentEvent>.Continuation
+    private let ledger: ProcessLedger
+    private var child: ChildProcess?
+    private var stopping = false
+    private var requestCount = 0
+
+    public enum Failure: Error, CustomStringConvertible {
+        case cliNotFound
+        case notRunning
+
+        public var description: String {
+            switch self {
+            case .cliNotFound: "Couldn't find the `claude` CLI on your login shell's PATH."
+            case .notRunning: "Claude isn't running."
+            }
+        }
+    }
+
+    init(ledger: ProcessLedger) {
+        self.ledger = ledger
+        (events, continuation) = AsyncStream.makeStream()
+    }
+
+    public init(pidsFile: URL) {
+        self.init(ledger: ProcessLedger(file: pidsFile))
+    }
+
+    static func arguments(for config: AgentConfig) -> [String] {
+        var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                    "--verbose", "--include-partial-messages",
+                    "--model", config.model,
+                    // M1 has no approval bridge; M2 replaces this with --permission-prompt-tool.
+                    "--permission-mode", "acceptEdits"]
+        if let resume = config.resume { args += ["--resume", resume.id] }
+        return args
+    }
+
+    public func start(_ config: AgentConfig) async throws -> SessionRef? {
+        guard child == nil, !stopping else { return config.resume }
+        guard let executable = LoginEnvironment.which("claude") else { throw Failure.cliNotFound }
+        let child = try ChildProcess.spawn(executable: executable, arguments: Self.arguments(for: config),
+                                           environment: LoginEnvironment.variables, directory: config.folder)
+        ledger.record(child.pid)
+        self.child = child
+        Task.detached { [continuation] in
+            async let stderr = child.stderrTail()
+            var parser = ClaudeEventParser()
+            await child.forEachLine { line in
+                for event in parser.parse(line: line) { continuation.yield(event) }
+            }
+            let status = await child.waitForExit()
+            await self.exited(child, status: status, stderr: await stderr)
+        }
+        // Claude reports its session id with the first turn, not at launch.
+        return config.resume
+    }
+
+    private func exited(_ exitedChild: ChildProcess, status: Int32, stderr: String) {
+        ledger.forget(exitedChild.pid)
+        if !stopping {
+            let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            continuation.yield(.turnFailed("Claude exited (\(Self.describe(status)))" + (detail.isEmpty ? "" : ":\n\(detail)")))
+            continuation.yield(.status(.error))
+        }
+        child = nil
+        continuation.finish()
+    }
+
+    private static func describe(_ status: Int32) -> String {
+        let signal = status & 0x7f
+        return signal == 0 ? "status \((status >> 8) & 0xff)" : "signal \(signal)"
+    }
+
+    public func send(_ input: UserInput) async throws {
+        try write(["type": "user", "message": ["role": "user", "content": input.text]])
+    }
+
+    public func interrupt() async throws {
+        requestCount += 1
+        try write(["type": "control_request", "request_id": "int-\(requestCount)", "request": ["subtype": "interrupt"]])
+    }
+
+    public func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {}
+
+    public func perform(_ action: HarnessAction) async throws {
+        switch action {
+        case .compact: try await send(UserInput(text: "/compact"))
+        }
+    }
+
+    /// Closes stdin and signals the group; escalates to SIGKILL if it outlives a grace period.
+    public func stop() async {
+        stopping = true
+        guard let child else {
+            continuation.finish()
+            return
+        }
+        try? child.stdin.close()
+        child.signalGroup(SIGTERM)
+        for _ in 0..<40 where self.child != nil {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if self.child != nil { child.signalGroup(SIGKILL) }
+    }
+
+    private func write(_ message: [String: Any]) throws {
+        guard let child, !stopping else { throw Failure.notRunning }
+        var line = try JSONSerialization.data(withJSONObject: message, options: [.withoutEscapingSlashes])
+        line.append(0x0A)
+        try child.stdin.write(contentsOf: line)
+    }
+}

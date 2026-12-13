@@ -1,0 +1,220 @@
+import Foundation
+
+/// Turns `claude -p --output-format stream-json --include-partial-messages` stdout lines into
+/// AgentEvents. A pure value: feed it lines in order, it returns the events each line produces.
+public struct ClaudeEventParser: Sendable {
+    /// A streamed content block, addressed the way the API addresses it.
+    struct BlockKey: Hashable, Sendable {
+        let message: String
+        let index: Int
+        var id: String { "\(message):\(index)" }
+    }
+
+    enum BlockKind: Sendable {
+        case text, thinking, toolUse, other
+
+        init(_ type: String) {
+            switch type {
+            case "text": self = .text
+            case "thinking", "redacted_thinking": self = .thinking
+            case "tool_use": self = .toolUse
+            default: self = .other
+            }
+        }
+    }
+
+    enum Turn: Sendable {
+        case idle
+        case open(interrupted: Bool)
+    }
+
+    private var turn = Turn.idle
+    private var sessionID: String?
+    private var cwd: String?
+    /// Blocks seen in the stream whose final copy (the `assistant` line) hasn't arrived yet.
+    private var openBlocks: [BlockKey: BlockKind] = [:]
+
+    private static let ignoredTypes: Set<String> = ["rate_limit_event", "control_response"]
+    /// `permission_denied` repeats what the failed tool_result already says.
+    private static let ignoredSystemSubtypes: Set<String> = ["status", "commands_changed", "thinking_tokens", "permission_denied"]
+    private static let ignoredStreamEvents: Set<String> = ["content_block_stop", "message_delta", "message_stop"]
+    private static let ignoredDeltas: Set<String> = ["input_json_delta", "signature_delta"]
+    static let interruptMarker = "[Request interrupted by user"
+
+    public init() {}
+
+    public mutating func parse(line: String) -> [AgentEvent] {
+        guard !line.allSatisfy(\.isWhitespace) else { return [] }
+        guard let decoded = try? JSONDecoder().decode(ClaudeLine.self, from: Data(line.utf8)) else {
+            return [.unknown(type: "invalid-json", raw: line)]
+        }
+        // Subagent (Task tool) internals stream with a parent id; the parent's tool card covers them.
+        if decoded.parentToolUseID != nil { return [] }
+        return parse(decoded, raw: line)
+    }
+
+    private mutating func parse(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
+        switch line.type {
+        case "system": system(line, raw: raw)
+        case "stream_event": line.event.map { stream($0, message: line.apiMessageID, raw: raw) } ?? []
+        case "assistant": line.message.map { opening() + assistant($0, raw: raw) } ?? [.unknown(type: line.type, raw: raw)]
+        case "user": line.message.map { opening() + user($0) } ?? [.unknown(type: line.type, raw: raw)]
+        case "result": result(line)
+        case let type where Self.ignoredTypes.contains(type): []
+        default: [.unknown(type: line.type, raw: raw)]
+        }
+    }
+
+    private mutating func opening() -> [AgentEvent] {
+        guard case .idle = turn else { return [] }
+        turn = .open(interrupted: false)
+        return [.status(.working)]
+    }
+
+    private mutating func system(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
+        let subtype = line.subtype ?? ""
+        if subtype == "init" {
+            var events = opening()
+            if let cwd = line.cwd { self.cwd = cwd }
+            if let id = line.sessionID, id != sessionID {
+                sessionID = id
+                events.append(.sessionStarted(SessionRef(id: id), model: line.model ?? ""))
+            }
+            return events
+        }
+        if Self.ignoredSystemSubtypes.contains(subtype) || subtype.hasPrefix("hook_") { return [] }
+        return [.unknown(type: "system/\(subtype)", raw: raw)]
+    }
+
+    private mutating func stream(_ event: ClaudeLine.StreamEvent, message: String?, raw: String) -> [AgentEvent] {
+        switch event.type {
+        case "message_start":
+            return opening()
+        case "content_block_start":
+            guard let message, let index = event.index, let block = event.contentBlock else { return [] }
+            openBlocks[BlockKey(message: message, index: index)] = BlockKind(block.type)
+            return []
+        case "content_block_delta":
+            guard let delta = event.delta, let message, let index = event.index else { return [] }
+            let id = BlockKey(message: message, index: index).id
+            switch delta.type ?? "" {
+            case "text_delta":
+                return delta.text.map { [.assistantDelta(id: id, text: $0)] } ?? []
+            case "thinking_delta":
+                guard let text = delta.thinking, !text.isEmpty else { return [] }
+                return [.reasoningDelta(id: id, text: text)]
+            case let type where Self.ignoredDeltas.contains(type):
+                return []
+            case let type:
+                return [.unknown(type: "stream_event/\(type)", raw: raw)]
+            }
+        case let type where Self.ignoredStreamEvents.contains(type):
+            return []
+        case let type:
+            return [.unknown(type: "stream_event/\(type)", raw: raw)]
+        }
+    }
+
+    private mutating func assistant(_ message: ClaudeLine.Message, raw: String) -> [AgentEvent] {
+        let messageID = message.id ?? UUID().uuidString
+        return message.content.blocks.enumerated().flatMap { position, block -> [AgentEvent] in
+            let kind = BlockKind(block.type)
+            let key = claimBlock(message: messageID, kind: kind) ?? BlockKey(message: messageID, index: position)
+            switch kind {
+            case .text:
+                return [.assistantMessage(id: key.id, text: block.text ?? "")]
+            case .thinking:
+                return []
+            case .toolUse:
+                let input = block.input ?? .object([:])
+                let name = block.name ?? "tool"
+                return [.toolStarted(ToolCall(id: block.id ?? key.id, name: name, inputJSON: input.compactText,
+                                              summary: ToolSummary.line(tool: name, input: input, cwd: cwd)))]
+            case .other:
+                return [.unknown(type: "assistant/\(block.type)", raw: raw)]
+            }
+        }
+    }
+
+    /// In partial-message mode each `assistant` line repeats one finished block; match it to the
+    /// earliest streamed block of the same kind so the final message reuses the deltas' id.
+    private mutating func claimBlock(message: String, kind: BlockKind) -> BlockKey? {
+        let key = openBlocks
+            .filter { $0.key.message == message && $0.value == kind }
+            .map(\.key)
+            .min { $0.index < $1.index }
+        if let key { openBlocks[key] = nil }
+        return key
+    }
+
+    private mutating func user(_ message: ClaudeLine.Message) -> [AgentEvent] {
+        message.content.blocks.flatMap { block -> [AgentEvent] in
+            switch block.type {
+            case "tool_result":
+                guard let id = block.toolUseID else { return [] }
+                return [.toolFinished(id: id, result: ToolResult(output: Self.text(of: block.content),
+                                                                isError: block.isError ?? false))]
+            case "text" where block.text?.hasPrefix(Self.interruptMarker) == true:
+                turn = .open(interrupted: true)
+                return []
+            default:
+                return []
+            }
+        }
+    }
+
+    private static func text(of content: JSONValue?) -> String {
+        switch content {
+        case .string(let s): s
+        case .array(let parts): parts.compactMap { $0["text"]?.string }.joined(separator: "\n")
+        case nil, .null: ""
+        case let other?: other.compactText
+        }
+    }
+
+    private mutating func result(_ line: ClaudeLine) -> [AgentEvent] {
+        let interrupted = if case .open(interrupted: true) = turn { true } else { line.terminalReason == "aborted_streaming" }
+        turn = .idle
+        openBlocks = [:]
+        guard line.isError != true || interrupted else {
+            let message = line.errors?.joined(separator: "\n") ?? line.result ?? line.subtype ?? "error"
+            return [.turnFailed(message), .status(.idle)]
+        }
+        let turnCost = line.modelUsageSinceLastResult.map { $0.values.compactMap(\.costUSD).reduce(0, +) }
+        return [
+            .turnCompleted(TurnSummary(
+                finalText: interrupted ? "" : line.result ?? "",
+                inputTokens: line.usage?.totalInput,
+                outputTokens: line.usage?.outputTokens,
+                costUSD: turnCost ?? line.totalCostUSD,
+                durationMs: line.durationMs,
+                interrupted: interrupted)),
+            .status(.idle),
+        ]
+    }
+}
+
+/// The one-line summary on a tool card: the input field a person scans for, per tool.
+enum ToolSummary {
+    static let primaryField: [String: String] = [
+        "Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "Read": "file_path",
+        "NotebookEdit": "notebook_path", "Bash": "command", "Grep": "pattern", "Glob": "pattern",
+        "WebFetch": "url", "WebSearch": "query", "Task": "description", "Agent": "description",
+    ]
+    static let maxLength = 120
+
+    static func line(tool: String, input: JSONValue, cwd: String?) -> String {
+        guard let field = primaryField[tool], let value = input[field]?.string else {
+            return truncated(input.compactText)
+        }
+        let firstLine = value.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? value
+        if field.hasSuffix("_path"), let cwd, firstLine.hasPrefix(cwd + "/") {
+            return truncated(String(firstLine.dropFirst(cwd.count + 1)))
+        }
+        return truncated(firstLine)
+    }
+
+    private static func truncated(_ s: String) -> String {
+        s.count <= maxLength ? s : s.prefix(maxLength - 1) + "…"
+    }
+}

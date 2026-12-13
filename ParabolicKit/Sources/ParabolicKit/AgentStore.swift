@@ -9,14 +9,98 @@ public final class AgentSession: Identifiable {
     public internal(set) var transcript = Transcript()
     public var status: AgentStatus { transcript.status }
 
-    init(record: AgentRecord) {
+    /// A running harness plus a token, so a late exit or queued call from a replaced harness
+    /// can't act on its successor.
+    private struct Connection: Sendable {
+        let token = UUID()
+        let harness: any Harness
+    }
+
+    @ObservationIgnored private let folder: URL
+    @ObservationIgnored let log: EventLog
+    @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
+    @ObservationIgnored private let recordChanged: @MainActor () -> Void
+    @ObservationIgnored private var connection: Connection?
+    /// Tail of the serial queue of harness calls; start must land before the first send.
+    @ObservationIgnored private var queueTail: Task<Void, Never>?
+
+    init(record: AgentRecord, folder: URL, log: EventLog,
+         makeHarness: @escaping @Sendable (HarnessKind) -> any Harness,
+         recordChanged: @escaping @MainActor () -> Void) {
         self.id = record.id
         self.record = record
+        self.folder = folder
+        self.log = log
+        self.makeHarness = makeHarness
+        self.recordChanged = recordChanged
+        transcript = Transcript(replaying: log.read())
+        // The app quit mid-turn; nothing is running now.
+        if transcript.status == .working { transcript.apply(.status(.idle)) }
     }
 
     /// Starts (or resumes) the harness if needed, then sends the text as a user message.
-    public func send(_ text: String) { fatalError("M1") }
-    public func interrupt() { fatalError("M1") }
+    public func send(_ text: String) {
+        ingest(.userMessage(id: UUID().uuidString, text: text))
+        ingest(.status(.working))
+        let connection = connect()
+        enqueue(on: connection) { try await connection.harness.send(UserInput(text: text)) }
+    }
+
+    public func interrupt() {
+        guard let connection else { return }
+        enqueue(on: connection) { try await connection.harness.interrupt() }
+    }
+
+    func disconnect() async {
+        let harness = connection?.harness
+        connection = nil
+        await harness?.stop()
+    }
+
+    private func connect() -> Connection {
+        if let connection { return connection }
+        let connection = Connection(harness: makeHarness(record.harness))
+        self.connection = connection
+        let config = AgentConfig(agentID: id, folder: folder, model: record.model,
+                                 resume: record.sessionID.map(SessionRef.init(id:)))
+        Task { [weak self] in
+            for await event in connection.harness.events { self?.ingest(event) }
+            self?.ended(connection.token)
+        }
+        enqueue(on: connection) { _ = try await connection.harness.start(config) }
+        return connection
+    }
+
+    private func ended(_ token: UUID) {
+        guard connection?.token == token else { return }
+        connection = nil
+        if status == .working { ingest(.status(.idle)) }
+    }
+
+    /// Runs calls in order; a call whose connection has since failed or stopped is dropped.
+    private func enqueue(on connection: Connection, _ call: @escaping @Sendable () async throws -> Void) {
+        let previous = queueTail
+        queueTail = Task { [weak self] in
+            await previous?.value
+            guard self?.connection?.token == connection.token else { return }
+            do { try await call() } catch { await self?.failed(error) }
+        }
+    }
+
+    private func failed(_ error: any Error) async {
+        ingest(.turnFailed(String(describing: error)))
+        ingest(.status(.error))
+        await disconnect()
+    }
+
+    private func ingest(_ event: AgentEvent) {
+        transcript.apply(event)
+        if event.isPersisted { log.append(event) }
+        if case .sessionStarted(let ref, _) = event, record.sessionID != ref.id {
+            record.sessionID = ref.id
+            recordChanged()
+        }
+    }
 }
 
 /// The registry of workspaces and agents. Persists to `root/workspaces.json` and
@@ -26,16 +110,45 @@ public final class AgentStore {
     public private(set) var workspaces: [Workspace] = []
     public private(set) var sessions: [AgentSession] = []
 
-    public static var defaultRoot: URL {
+    /// The shape of workspaces.json.
+    private struct Snapshot: Codable {
+        var workspaces: [Workspace]
+        var agents: [AgentRecord]
+    }
+
+    @ObservationIgnored private let root: URL
+    @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
+    @ObservationIgnored private let ledger: ProcessLedger
+
+    public nonisolated static var defaultRoot: URL {
         URL.applicationSupportDirectory.appending(path: "Parabolic", directoryHint: .isDirectory)
     }
 
+    private var snapshotURL: URL { root.appending(path: "workspaces.json") }
+    private var sessionsDir: URL { root.appending(path: "sessions", directoryHint: .isDirectory) }
+
     public init(root: URL = AgentStore.defaultRoot,
                 makeHarness: @escaping @Sendable (HarnessKind) -> any Harness = AgentStore.liveHarness) {
-        fatalError("M1")
+        self.root = root
+        self.makeHarness = makeHarness
+        ledger = ProcessLedger(file: root.appending(path: "pids"))
+        try? FileManager.default.createDirectory(at: root.appending(path: "sessions"), withIntermediateDirectories: true)
+        ledger.reapOrphans()
+
+        let snapshot = (try? Data(contentsOf: snapshotURL))
+            .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        workspaces = snapshot?.workspaces ?? []
+        sessions = (snapshot?.agents ?? []).compactMap { record in
+            workspaces.first { $0.id == record.workspaceID }.map { makeSession(record, folder: $0.folder) }
+        }
     }
 
-    public nonisolated static func liveHarness(_ kind: HarnessKind) -> any Harness { fatalError("M1") }
+    public nonisolated static func liveHarness(_ kind: HarnessKind) -> any Harness {
+        switch kind {
+        case .claude: ClaudeHarness(ledger: ProcessLedger(file: defaultRoot.appending(path: "pids")))
+        case .codex: UnavailableHarness(kind: .codex, reason: "Codex arrives in M2")
+        }
+    }
 
     public static func models(for kind: HarnessKind) -> [String] {
         switch kind {
@@ -52,15 +165,75 @@ public final class AgentStore {
 
     /// Adds the folder as a workspace, or returns the existing one for that folder.
     @discardableResult
-    public func addWorkspace(folder: URL) -> Workspace { fatalError("M1") }
+    public func addWorkspace(folder: URL) -> Workspace {
+        let folder = folder.standardizedFileURL
+        if let existing = workspaces.first(where: { $0.folder.standardizedFileURL.path == folder.path }) {
+            return existing
+        }
+        let workspace = Workspace(folder: folder)
+        workspaces.append(workspace)
+        save()
+        return workspace
+    }
 
     @discardableResult
     public func createAgent(harness: HarnessKind, model: String, folder: URL, name: String? = nil) -> AgentSession {
-        fatalError("M1")
+        let workspace = addWorkspace(folder: folder)
+        let record = AgentRecord(name: name ?? nextName(for: harness), harness: harness, model: model,
+                                 workspaceID: workspace.id)
+        let session = makeSession(record, folder: workspace.folder)
+        sessions.append(session)
+        save()
+        return session
     }
 
-    public func removeAgent(_ id: AgentID) { fatalError("M1") }
+    public func removeAgent(_ id: AgentID) {
+        guard let session = session(id) else { return }
+        sessions.removeAll { $0.id == id }
+        try? FileManager.default.removeItem(at: session.log.url)
+        save()
+        Task { await session.disconnect() }
+    }
 
     /// Stops every harness process. Call from applicationWillTerminate.
-    public func shutdown() { fatalError("M1") }
+    public func shutdown() {
+        // The app may exit before any async stop runs, so signal the process groups synchronously.
+        ledger.terminateAll()
+        for session in sessions {
+            Task { await session.disconnect() }
+        }
+    }
+
+    private func makeSession(_ record: AgentRecord, folder: URL) -> AgentSession {
+        AgentSession(record: record, folder: folder,
+                     log: EventLog(url: sessionsDir.appending(path: "\(record.id).jsonl")),
+                     makeHarness: makeHarness,
+                     recordChanged: { [weak self] in self?.save() })
+    }
+
+    /// "Claude 3" when Claude 1 and 2 exist; never reuses a number still on screen.
+    private func nextName(for kind: HarnessKind) -> String {
+        let prefix = kind.displayName + " "
+        let taken = sessions.compactMap { s in
+            s.record.name.hasPrefix(prefix) ? Int(s.record.name.dropFirst(prefix.count)) : nil
+        }
+        return prefix + String((taken.max() ?? 0) + 1)
+    }
+
+    private func save() {
+        let snapshot = Snapshot(workspaces: workspaces, agents: sessions.map(\.record))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(snapshot) else { return }
+        try? data.write(to: snapshotURL, options: .atomic)
+    }
+}
+
+extension HarnessKind {
+    var displayName: String {
+        switch self {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        }
+    }
 }

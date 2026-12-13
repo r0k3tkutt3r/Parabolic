@@ -34,11 +34,89 @@ public struct ToolCard: Hashable, Sendable {
 public struct Transcript: Sendable {
     public private(set) var items: [TranscriptItem] = []
     public private(set) var status: AgentStatus = .idle
+    /// Row position by row id, so deltas and tool updates land on their row in O(1).
+    private var positions: [String: Int] = [:]
+
     public init() {}
     public init(replaying events: some Sequence<AgentEvent>) {
         for e in events { apply(e) }
     }
+
     public mutating func apply(_ event: AgentEvent) {
-        fatalError("implemented in M1 kit work")
+        switch event {
+        case .userMessage(let id, let text):
+            upsert(.user(id: id, text: text))
+        case .assistantDelta(let id, let text):
+            if case .assistant(_, let sofar, _)? = row(id) {
+                upsert(.assistant(id: id, text: sofar + text, isStreaming: true))
+            } else {
+                upsert(.assistant(id: id, text: text, isStreaming: true))
+            }
+        case .assistantMessage(let id, let text):
+            upsert(.assistant(id: id, text: text, isStreaming: false))
+        case .reasoningDelta(let id, let text):
+            if case .reasoning(_, let sofar, _)? = row(id) {
+                upsert(.reasoning(id: id, text: sofar + text, isStreaming: true))
+            } else {
+                upsert(.reasoning(id: id, text: text, isStreaming: true))
+            }
+        case .toolStarted(let call):
+            if case .tool(var card)? = row(call.id) {
+                card.call = call
+                upsert(.tool(card))
+            } else {
+                upsert(.tool(ToolCard(call: call)))
+            }
+        case .toolOutput(let id, let chunk):
+            guard case .tool(var card)? = row(id) else { return }
+            card.output += chunk
+            upsert(.tool(card))
+        case .toolFinished(let id, let result):
+            guard case .tool(var card)? = row(id) else { return }
+            card.result = result
+            upsert(.tool(card))
+        case .turnCompleted(let summary):
+            settleOpenRows()
+            upsert(.turnEnd(id: nextID("turn"), summary: summary))
+        case .turnFailed(let message):
+            settleOpenRows()
+            upsert(.failure(id: nextID("failure"), message: message))
+        case .unknown(let type, let raw):
+            upsert(.unknown(id: nextID("unknown"), type: type, raw: raw))
+        case .status(let status):
+            self.status = status
+        case .sessionStarted, .fileChange, .approvalRequested:
+            break
+        }
+    }
+
+    private func row(_ id: String) -> TranscriptItem? {
+        positions[id].map { items[$0] }
+    }
+
+    private mutating func upsert(_ item: TranscriptItem) {
+        if let i = positions[item.id] {
+            items[i] = item
+        } else {
+            positions[item.id] = items.count
+            items.append(item)
+        }
+    }
+
+    /// Row ids for rows the harness gives no id; position keeps them unique and replay-stable.
+    private func nextID(_ kind: String) -> String { "\(kind)-\(items.count)" }
+
+    /// A turn that ends (interrupted, failed) leaves nothing streaming or running.
+    private mutating func settleOpenRows() {
+        for (i, item) in items.enumerated() {
+            switch item {
+            case .assistant(let id, let text, true): items[i] = .assistant(id: id, text: text, isStreaming: false)
+            case .reasoning(let id, let text, true): items[i] = .reasoning(id: id, text: text, isStreaming: false)
+            case .tool(var card) where card.isRunning:
+                card.result = ToolResult(output: card.output, isError: true)
+                items[i] = .tool(card)
+            default: break
+            }
+        }
     }
 }

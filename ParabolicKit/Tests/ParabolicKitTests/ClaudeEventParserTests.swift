@@ -1,0 +1,123 @@
+import Foundation
+import Testing
+@testable import ParabolicKit
+
+@Suite struct ClaudeEventParserTests {
+    @Test func createFileFixture() throws {
+        let events = try Fixture.claudeEvents("create-file.jsonl")
+        let reply = "I created `hello.txt` in the working directory containing \"parabolic\"."
+        #expect(events.filter { !isDelta($0) }.map(label) == [
+            "status working",
+            "session f315f34b-c454-4ca4-85ff-dd989899a9dc claude-haiku-5-5",
+            "tool toolu_01JdDoYKwwv6g1FY54JaYfzt Write hello.txt",
+            "toolFinished toolu_01JdDoYKwwv6g1FY54JaYfzt error=false",
+            "message msg_011ChzCmxu4WYLr9K2QDSrLm:0 \(reply)",
+            "turnCompleted interrupted=false \(reply)",
+            "status idle",
+        ])
+
+        let streamed = events.compactMap { e -> String? in
+            if case .assistantDelta("msg_011ChzCmxu4WYLr9K2QDSrLm:0", let t) = e { t } else { nil }
+        }
+        #expect(streamed.joined() == reply, "deltas share the final message's id and add up to its text")
+
+        let call = try #require(events.lazy.compactMap { e -> ToolCall? in
+            if case .toolStarted(let c) = e { c } else { nil }
+        }.first)
+        let input = try JSONSerialization.jsonObject(with: Data(call.inputJSON.utf8)) as? [String: String]
+        #expect(input?["content"] == "parabolic\n")
+
+        let output = events.lazy.compactMap { e -> String? in
+            if case .toolFinished(_, let r) = e { r.output } else { nil }
+        }.first
+        #expect(output?.hasPrefix("File created successfully") == true)
+
+        let summary = try #require(turnSummaries(events).first)
+        #expect(summary.inputTokens == 4 + 23792 + 27144)
+        #expect(summary.outputTokens == 133)
+        #expect(summary.durationMs == 2039)
+        #expect(abs((summary.costUSD ?? 0) - 0.00509674) < 1e-9)
+    }
+
+    @Test func resumeFixture() throws {
+        let events = try Fixture.claudeEvents("resume.jsonl")
+        #expect(events.filter { !isDelta($0) }.map(label) == [
+            "status working",
+            "session f315f34b-c454-4ca4-85ff-dd989899a9dc claude-haiku-5-5",
+            "message msg_011ChzCn7rKEsTBDBCpMaTJ8:0 parabolic",
+            "turnCompleted interrupted=false parabolic",
+            "status idle",
+        ])
+    }
+
+    @Test func interruptFixture() throws {
+        let events = try Fixture.claudeEvents("interrupt.jsonl")
+        #expect(events.filter { !isDelta($0) }.map(label) == [
+            "status working",
+            "session f7e97d17-ce1c-4bd1-88fe-2e09f538f3d2 claude-haiku-5-5",
+            "turnCompleted interrupted=true ",
+            "status idle",
+            "status working",
+            "message msg_011ChzCnXqTfJDhbHfZ5vyci:0 ok",
+            "turnCompleted interrupted=false ok",
+            "status idle",
+        ])
+        let costs = turnSummaries(events).map { $0.costUSD ?? 0 }
+        #expect(costs.count == 2)
+        #expect(abs(costs[0] - 0.00131936) < 1e-9, "per-turn cost, not the session total")
+        #expect(abs(costs[1] - 0.00525136) < 1e-9, "per-turn cost, not the session total")
+    }
+
+    @Test func fixturesHaveNoUnknownEvents() throws {
+        for name in ["create-file.jsonl", "resume.jsonl", "interrupt.jsonl", "permission-denied.jsonl"] {
+            let unknown = try Fixture.claudeEvents(name).filter { if case .unknown = $0 { true } else { false } }
+            #expect(unknown.isEmpty, "\(name): \(unknown.map(label))")
+        }
+    }
+
+    @Test func deniedToolCallFailsItsCard() throws {
+        let events = try Fixture.claudeEvents("permission-denied.jsonl")
+        let denied = events.compactMap { e -> ToolResult? in
+            if case .toolFinished(_, let r) = e, r.isError { r } else { nil }
+        }
+        #expect(denied.map(\.output) == ["This Bash command contains multiple operations. The following part requires approval: git init"])
+        #expect(events.filter { !isDelta($0) }.map(label).suffix(2).first?.hasPrefix("turnCompleted interrupted=false I created `denied.txt`") == true)
+    }
+
+    @Test func aKnownLineWithAnOddFieldStillParses() {
+        var parser = ClaudeEventParser()
+        let line = #"{"type":"system","subtype":"init","session_id":"s1","model":"m","message":"a string where an object usually is"}"#
+        #expect(parser.parse(line: line).map(label) == ["status working", "session s1 m"])
+    }
+
+    @Test func unrecognizedLinesAreKeptAsUnknown() {
+        var parser = ClaudeEventParser()
+        #expect(parser.parse(line: #"{"type":"brand_new","x":1}"#).map(label) == ["unknown brand_new"])
+        #expect(parser.parse(line: #"{"type":"system","subtype":"brand_new"}"#).map(label) == ["unknown system/brand_new"])
+        #expect(parser.parse(line: "not json").map(label) == ["unknown invalid-json"])
+        #expect(parser.parse(line: "").isEmpty)
+    }
+
+    @Test func errorResultFailsTheTurn() {
+        var parser = ClaudeEventParser()
+        let line = #"{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"s","errors":["Reached max turns"]}"#
+        #expect(parser.parse(line: line).map(label) == ["turnFailed Reached max turns", "status idle"])
+    }
+
+    @Test(arguments: [
+        ("Bash", #"{"command":"ls -la\necho hi","description":"list"}"#, "ls -la"),
+        ("Grep", #"{"pattern":"TODO","path":"src"}"#, "TODO"),
+        ("Glob", #"{"pattern":"**/*.swift"}"#, "**/*.swift"),
+        ("Read", #"{"file_path":"/work/a/b.swift"}"#, "a/b.swift"),
+        ("Edit", #"{"file_path":"/elsewhere/c.swift","old_string":"x","new_string":"y"}"#, "/elsewhere/c.swift"),
+        ("TodoWrite", #"{"todos":[]}"#, #"{"todos":[]}"#),
+    ])
+    func toolSummaries(tool: String, input: String, summary: String) throws {
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(input.utf8))
+        #expect(ToolSummary.line(tool: tool, input: value, cwd: "/work") == summary)
+    }
+}
+
+func turnSummaries(_ events: [AgentEvent]) -> [TurnSummary] {
+    events.compactMap { if case .turnCompleted(let s) = $0 { s } else { nil } }
+}
