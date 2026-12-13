@@ -201,6 +201,31 @@ func temporaryRoot() throws -> URL {
         #expect(again.status == .idle)
     }
 
+    @Test func aConversationThatCannotBeResumedStartsFreshOnTheNextSend() async throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("hi")
+        await eventually({ agent.record.sessionID == "sess-1" && agent.status == .idle }, "first turn finishes")
+
+        let relaunched = FakeHarnesses(FakeBehavior(sessionID: "sess-2", rejectsResume: true))
+        let reopened = AgentStore(root: root, makeHarness: relaunched.make)
+        let restored = try #require(reopened.session(agent.id))
+        restored.send("still there?")
+        await eventually({ restored.record.sessionID == nil }, "the lost session is forgotten")
+        guard case .failure(_, let notice)? = restored.transcript.items.last else {
+            Issue.record("the user is told why the history is gone")
+            return
+        }
+        #expect(notice == "Couldn't resume the earlier Claude conversation. Your next message starts a new one without that history.")
+        #expect(AgentStore(root: root, makeHarness: FakeHarnesses().make).session(agent.id)?.record.sessionID == nil,
+                "forgetting the session is saved")
+
+        restored.send("hello again")
+        await eventually({ restored.record.sessionID == "sess-2" && restored.status == .idle }, "a fresh session answers")
+        #expect(relaunched.all.map { $0.calls.withLock { $0.starts.map(\.resume) } } == [[SessionRef(id: "sess-1")], [nil]])
+    }
+
     @Test func aFailedStartReportsOnceAndTheNextSendRetries() async throws {
         let root = try temporaryRoot()
         let fakes = FakeHarnesses(startError: .cliNotFound)

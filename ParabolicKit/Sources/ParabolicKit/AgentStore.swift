@@ -14,6 +14,7 @@ public final class AgentSession: Identifiable {
     private struct Connection: Sendable {
         let token = UUID()
         let harness: any Harness
+        let resuming: Bool
     }
 
     @ObservationIgnored private let folder: URL
@@ -23,6 +24,8 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored private var connection: Connection?
     /// Tail of the serial queue of harness calls; start must land before the first send.
     @ObservationIgnored private var queueTail: Task<Void, Never>?
+    /// Whether the current connection has reported its session yet.
+    @ObservationIgnored private var sessionConfirmed = false
 
     init(record: AgentRecord, folder: URL, log: EventLog,
          makeHarness: @escaping @Sendable (HarnessKind) -> any Harness,
@@ -58,10 +61,11 @@ public final class AgentSession: Identifiable {
 
     private func connect() -> Connection {
         if let connection { return connection }
-        let connection = Connection(harness: makeHarness(record.harness))
+        let resume = record.sessionID.map(SessionRef.init(id:))
+        let connection = Connection(harness: makeHarness(record.harness), resuming: resume != nil)
         self.connection = connection
-        let config = AgentConfig(agentID: id, folder: folder, model: record.model,
-                                 resume: record.sessionID.map(SessionRef.init(id:)))
+        sessionConfirmed = false
+        let config = AgentConfig(agentID: id, folder: folder, model: record.model, resume: resume)
         Task { [weak self] in
             for await event in connection.harness.events { self?.receive(event, on: connection.token) }
             self?.ended(connection.token)
@@ -73,13 +77,24 @@ public final class AgentSession: Identifiable {
     /// A stopped or replaced harness can still have events in flight; they belong to no one now.
     private func receive(_ event: AgentEvent, on token: UUID) {
         guard connection?.token == token else { return }
+        if case .sessionStarted = event { sessionConfirmed = true }
         ingest(event)
     }
 
     private func ended(_ token: UUID) {
-        guard connection?.token == token else { return }
+        guard let ending = connection, ending.token == token else { return }
         connection = nil
+        if ending.resuming && !sessionConfirmed { forgetSession() }
         abandonTurn("\(record.harness.displayName) stopped during this turn.")
+    }
+
+    /// The harness quit before confirming the session it was asked to resume, so that session is
+    /// gone; resuming it again would fail every send.
+    private func forgetSession() {
+        record.sessionID = nil
+        recordChanged()
+        ingest(.turnFailed("Couldn't resume the earlier \(record.harness.displayName) conversation. "
+                           + "Your next message starts a new one without that history."))
     }
 
     /// Ends a turn the harness never finished, in the log too, so no replay leaves a row running.
