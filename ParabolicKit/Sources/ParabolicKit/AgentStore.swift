@@ -40,12 +40,19 @@ public final class AgentSession: Identifiable {
         abandonTurn("Interrupted: Parabolic quit during this turn.")
     }
 
-    /// Starts (or resumes) the harness if needed, then sends the text as a user message.
+    /// Starts (or resumes) the harness if needed, then sends the text as a user message. Mid-turn,
+    /// the harness folds the message into the running turn (steering).
     public func send(_ text: String) {
         ingest(.userMessage(id: UUID().uuidString, text: text))
         ingest(.status(.working))
         let connection = connect()
         enqueue(on: connection) { try await connection.harness.send(UserInput(text: text)) }
+    }
+
+    public func respond(to approval: ApprovalID, _ decision: ApprovalDecision) {
+        ingest(.approvalResolved(id: approval, decision: decision))
+        guard let connection else { return }
+        enqueue(on: connection) { try await connection.harness.respond(to: approval, decision) }
     }
 
     public func interrupt() {
@@ -99,7 +106,7 @@ public final class AgentSession: Identifiable {
 
     /// Ends a turn the harness never finished, in the log too, so no replay leaves a row running.
     private func abandonTurn(_ reason: String) {
-        guard status == .working else { return }
+        guard status == .working || status == .awaitingApproval else { return }
         ingest(.turnFailed(reason))
         ingest(.status(.idle))
     }

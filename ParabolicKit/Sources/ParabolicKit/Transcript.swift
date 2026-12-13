@@ -7,6 +7,7 @@ public enum TranscriptItem: Identifiable, Hashable, Sendable {
     case assistant(id: String, text: String, isStreaming: Bool)
     case reasoning(id: String, text: String, isStreaming: Bool)
     case tool(ToolCard)
+    case approval(ApprovalCard)
     case turnEnd(id: String, summary: TurnSummary)
     case failure(id: String, message: String)
     case unknown(id: String, type: String, raw: String)
@@ -16,6 +17,7 @@ public enum TranscriptItem: Identifiable, Hashable, Sendable {
         case .user(let id, _), .assistant(let id, _, _), .reasoning(let id, _, _),
              .turnEnd(let id, _), .failure(let id, _), .unknown(let id, _, _): id
         case .tool(let card): card.call.id
+        case .approval(let card): card.id
         }
     }
 }
@@ -28,6 +30,20 @@ public struct ToolCard: Hashable, Sendable {
     public init(call: ToolCall, output: String = "", result: ToolResult? = nil) {
         self.call = call; self.output = output; self.result = result
     }
+}
+
+public struct ApprovalCard: Hashable, Sendable {
+    public enum State: Hashable, Sendable {
+        case pending
+        case decided(ApprovalDecision)
+        /// The turn ended before anyone answered.
+        case expired
+    }
+
+    public var approval: Approval
+    public var state: State
+    public var id: String { "approval-\(approval.id.raw)" }
+    public init(approval: Approval, state: State = .pending) { self.approval = approval; self.state = state }
 }
 
 /// Folds AgentEvents into rows. Pure: the same events always give the same rows.
@@ -87,7 +103,16 @@ public struct Transcript: Sendable {
             upsert(.unknown(id: nextID("unknown"), type: type, raw: raw))
         case .status(let status):
             self.status = status
-        case .sessionStarted, .fileChange, .approvalRequested:
+        case .approvalRequested(let approval):
+            upsert(.approval(ApprovalCard(approval: approval)))
+            status = .awaitingApproval
+        case .approvalResolved(let id, let decision):
+            let row = "approval-\(id.raw)"
+            guard case .approval(var card)? = self.row(row), card.state == .pending else { return }
+            card.state = decision.map(ApprovalCard.State.decided) ?? .expired
+            upsert(.approval(card))
+            if status == .awaitingApproval && !hasPendingApproval { status = .working }
+        case .sessionStarted, .fileChange:
             break
         }
     }
@@ -102,6 +127,10 @@ public struct Transcript: Sendable {
             default: nil
             }
         }
+    }
+
+    private var hasPendingApproval: Bool {
+        items.contains { if case .approval(let card) = $0 { card.state == .pending } else { false } }
     }
 
     private func row(_ id: String) -> TranscriptItem? {
@@ -129,6 +158,9 @@ public struct Transcript: Sendable {
             case .tool(var card) where card.isRunning:
                 card.result = ToolResult(output: card.output, isError: true)
                 items[i] = .tool(card)
+            case .approval(var card) where card.state == .pending:
+                card.state = .expired
+                items[i] = .approval(card)
             default: break
             }
         }

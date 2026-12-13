@@ -22,6 +22,8 @@ struct TranscriptRow: View, Equatable {
             ReasoningRow(text: text, isStreaming: isStreaming)
         case .tool(let card):
             ToolCardView(card: card)
+        case .approval:
+            EmptyView()
         case .turnEnd(_, let summary):
             TurnEndRow(summary: summary)
         case .failure(_, let message):

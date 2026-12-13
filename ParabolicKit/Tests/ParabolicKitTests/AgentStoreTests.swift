@@ -33,6 +33,7 @@ final class FakeHarness: Harness {
         var starts: [AgentConfig] = []
         var sends: [String] = []
         var interrupts = 0
+        var responses: [ApprovalID: ApprovalDecision] = [:]
         var stopped = false
     }
 
@@ -69,7 +70,10 @@ final class FakeHarness: Harness {
     }
 
     func interrupt() async throws { calls.withLock { $0.interrupts += 1 } }
-    func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {}
+    func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {
+        calls.withLock { $0.responses[approval] = decision }
+        continuation.yield(.status(.working))
+    }
     func perform(_ action: HarnessAction) async throws {}
     func stop() async {
         calls.withLock { $0.stopped = true }
@@ -285,5 +289,58 @@ func temporaryRoot() throws -> URL {
             agent.transcript.items.contains { if case .failure(_, "Codex arrives in M2") = $0 { true } else { false } }
         }, "codex placeholder fails the turn")
         store.shutdown()
+    }
+
+    @Test func answeringAnApprovalRoutesToTheHarnessAndSurvivesRelaunch() async throws {
+        let root = try temporaryRoot()
+        let approval = Approval(id: ApprovalID("req-1"), tool: "Bash", summary: "touch made.txt")
+        let fakes = FakeHarnesses(FakeBehavior(turn: { _, session in
+            [.status(.working), .sessionStarted(SessionRef(id: session), model: "m"), .approvalRequested(approval)]
+        }))
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("make a file")
+        await eventually({ agent.status == .awaitingApproval }, "the request reaches the transcript")
+
+        agent.respond(to: approval.id, .allowOnce)
+        #expect(agent.transcript.items.last == .approval(ApprovalCard(approval: approval, state: .decided(.allowOnce))))
+        await eventually({ fakes.all.first?.calls.withLock { $0.responses[approval.id] } == .allowOnce },
+                         "the decision reaches the harness")
+        await eventually({ agent.status == .working }, "work resumes")
+
+        let reopened = try #require(AgentStore(root: root, makeHarness: FakeHarnesses().make).session(agent.id))
+        guard case .approval(let card)? = reopened.transcript.items.first(where: { $0.id == "approval-req-1" }) else {
+            Issue.record("the approval card is persisted"); return
+        }
+        #expect(card.state == .decided(.allowOnce))
+    }
+
+    @Test func quittingWhileAnApprovalWaitsExpiresIt() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        let approval = Approval(id: ApprovalID("req-1"), tool: "Bash", summary: "rm -rf build")
+        for e: AgentEvent in [.userMessage(id: "u1", text: "clean"), .status(.working), .approvalRequested(approval)] {
+            agent.log.append(e)
+        }
+        let reopened = try #require(AgentStore(root: root, makeHarness: FakeHarnesses().make).session(agent.id))
+        #expect(reopened.status == .idle)
+        #expect(reopened.transcript.items[1] == .approval(ApprovalCard(approval: approval, state: .expired)))
+    }
+
+    @Test func aMessageSentMidTurnGoesStraightToTheHarness() async throws {
+        let root = try temporaryRoot()
+        let fakes = FakeHarnesses(FakeBehavior(turn: { text, session in
+            text == "long task" ? [.status(.working), .sessionStarted(SessionRef(id: session), model: "m")]
+                                : []
+        }))
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("long task")
+        await eventually({ agent.record.sessionID != nil }, "turn under way")
+        agent.send("also do X")
+        await eventually({ fakes.all.first?.calls.withLock { $0.sends } == ["long task", "also do X"] },
+                         "the steering message is sent without waiting for the turn")
+        #expect(agent.status == .working)
     }
 }

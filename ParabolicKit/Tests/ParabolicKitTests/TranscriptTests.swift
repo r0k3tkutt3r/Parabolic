@@ -82,3 +82,54 @@ import Testing
         #expect(Set(ids).count == ids.count, "\(ids)")
     }
 }
+
+@Suite struct ApprovalTranscriptTests {
+    let approval = Approval(id: ApprovalID("req-1"), tool: "Bash", summary: "touch made.txt")
+
+    @Test func aRequestAddsAPendingCardAndAwaitsApproval() {
+        var t = Transcript()
+        t.apply(.status(.working))
+        t.apply(.approvalRequested(approval))
+        #expect(t.items == [.approval(ApprovalCard(approval: approval, state: .pending))])
+        #expect(t.status == .awaitingApproval)
+    }
+
+    @Test func aDecisionSettlesTheCardAndResumesWork() {
+        var t = Transcript()
+        t.apply(.status(.working))
+        t.apply(.approvalRequested(approval))
+        t.apply(.approvalResolved(id: approval.id, decision: .allowForSession))
+        #expect(t.items == [.approval(ApprovalCard(approval: approval, state: .decided(.allowForSession)))])
+        #expect(t.status == .working)
+    }
+
+    @Test func theAgentStillAwaitsWhileAnotherRequestIsPending() {
+        let second = Approval(id: ApprovalID("req-2"), tool: "Bash", summary: "mkdir sub")
+        var t = Transcript()
+        t.apply(.approvalRequested(approval))
+        t.apply(.approvalRequested(second))
+        t.apply(.approvalResolved(id: approval.id, decision: .deny))
+        #expect(t.status == .awaitingApproval)
+    }
+
+    @Test func aTurnThatEndsExpiresUnansweredRequests() {
+        var t = Transcript()
+        t.apply(.approvalRequested(approval))
+        t.apply(.turnFailed("Claude exited"))
+        #expect(t.items.first == .approval(ApprovalCard(approval: approval, state: .expired)))
+    }
+
+    @Test func aSteeringMessageMidTurnAppendsWithoutEndingTheTurn() throws {
+        let events = try Fixture.claudeEvents("steer.jsonl")
+        var t = Transcript()
+        t.apply(.userMessage(id: "u1", text: "write three files"))
+        for (i, e) in events.enumerated() {
+            if i == 4 { t.apply(.userMessage(id: "u2", text: "c.txt must say STEERED")) }
+            t.apply(e)
+        }
+        let turnEnds = t.items.filter { if case .turnEnd = $0 { true } else { false } }
+        #expect(turnEnds.count == 1)
+        #expect(t.items.contains(.user(id: "u2", text: "c.txt must say STEERED")))
+        #expect(t.status == .idle)
+    }
+}

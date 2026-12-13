@@ -67,11 +67,16 @@ public struct ApprovalID: Hashable, Codable, Sendable {
     public init(_ raw: String) { self.raw = raw }
 }
 
+/// A request to run something the harness won't run unasked. `summary` is one line (a command, a
+/// path); `detail` is the full input when it carries more than the summary shows.
 public struct Approval: Hashable, Codable, Sendable {
     public let id: ApprovalID
     public let tool: String
     public let summary: String
-    public init(id: ApprovalID, tool: String, summary: String) { self.id = id; self.tool = tool; self.summary = summary }
+    public let detail: String?
+    public init(id: ApprovalID, tool: String, summary: String, detail: String? = nil) {
+        self.id = id; self.tool = tool; self.summary = summary; self.detail = detail
+    }
 }
 
 public enum ApprovalDecision: String, Codable, Sendable {
@@ -105,6 +110,8 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     case toolFinished(id: String, result: ToolResult)
     case fileChange(id: String, path: String, diff: String?)
     case approvalRequested(Approval)
+    /// The user's answer, or nil when the request lapsed unanswered (the turn ended, the harness withdrew it).
+    case approvalResolved(id: ApprovalID, decision: ApprovalDecision?)
     case turnCompleted(TurnSummary)
     case turnFailed(String)
     case status(AgentStatus)
