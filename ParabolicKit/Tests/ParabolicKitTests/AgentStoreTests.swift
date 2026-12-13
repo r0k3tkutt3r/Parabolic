@@ -331,4 +331,36 @@ func temporaryRoot() throws -> URL {
                          "the steering message is sent without waiting for the turn")
         #expect(agent.status == .working)
     }
+
+    @Test func switchingModelsResumesTheSameConversationOnTheNewModel() async throws {
+        let root = try temporaryRoot()
+        let fakes = FakeHarnesses()
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("hello")
+        await eventually({ agent.record.sessionID == "sess-1" && agent.status == .idle }, "first turn finishes")
+
+        agent.setModel("opus")
+        agent.send("again")
+        await eventually({ fakes.all.count == 2 && agent.status == .idle }, "second turn runs on a new harness")
+        let second = try #require(fakes.all.last).calls.withLock { $0.starts }
+        #expect(second.map(\.model) == ["opus"])
+        #expect(second.map(\.resume) == [SessionRef(id: "sess-1")])
+        #expect(AgentStore(root: root, makeHarness: fakes.make).session(agent.id)?.record.model == "opus",
+                "the choice persists")
+    }
+
+    @Test func anAgentCreatedFromEventsShowsAndPersistsThem() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let events: [AgentEvent] = [
+            .userMessage(id: "u1", text: "hi"),
+            .assistantMessage(id: "a1", text: "hello"),
+            .turnCompleted(TurnSummary(finalText: "hello")),
+        ]
+        let agent = store.createAgent(harness: .codex, model: "m", folder: root.appending(path: "p"), replaying: events)
+        #expect(agent.transcript.items.count == 3)
+        let reopened = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        #expect(reopened.session(agent.id)?.transcript.items == agent.transcript.items)
+    }
 }

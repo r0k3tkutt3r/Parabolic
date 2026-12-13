@@ -2,9 +2,15 @@ import SwiftUI
 
 struct MarkdownView: View, Equatable {
     let text: String
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.text == rhs.text }
 
     var body: some View {
         BlocksView(blocks: MarkdownParser.blocks(from: text))
+            .font(type.body)
+            .foregroundStyle(theme[.textPrimary])
     }
 }
 
@@ -12,7 +18,7 @@ private struct BlocksView: View {
     let blocks: [MarkdownBlock]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 BlockView(block: block)
             }
@@ -23,23 +29,25 @@ private struct BlocksView: View {
 
 private struct BlockView: View {
     let block: MarkdownBlock
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
 
     var body: some View {
         switch block {
         case .paragraph(let text):
-            InlineText(text).lineSpacing(3)
+            InlineText(text).lineSpacing(type.bodyLineSpacing)
         case .heading(let level, let text):
-            InlineText(text).font(Self.headingFont(level)).padding(.top, 4)
-        case .code(_, let code):
-            CodeBlockView(code: code)
+            InlineText(text).font(type.heading(level)).padding(.top, level <= 2 ? 8 : 4)
+        case .code(let language, let code):
+            CodeBlockView(language: language, code: code)
         case .quote(let blocks):
-            HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 1.5).fill(.quaternary).frame(width: 3)
-                BlocksView(blocks: blocks).foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 12) {
+                RoundedRectangle(cornerRadius: 1.5).fill(theme[.quoteBar]).frame(width: 3)
+                BlocksView(blocks: blocks).foregroundStyle(theme[.textSecondary])
             }
             .fixedSize(horizontal: false, vertical: true)
         case .list(let start, let entries):
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         marker(start: start, index: index, checked: entry.checked)
@@ -50,85 +58,119 @@ private struct BlockView: View {
         case .table(let header, let rows):
             TableView(header: header, rows: rows)
         case .rule:
-            Divider()
+            Rectangle().fill(theme[.divider]).frame(height: 1)
         }
     }
 
     @ViewBuilder
     private func marker(start: Int?, index: Int, checked: Bool?) -> some View {
         if let checked {
-            Image(systemName: checked ? "checkmark.square" : "square").foregroundStyle(.secondary)
+            Image(systemName: checked ? "checkmark.square.fill" : "square")
+                .foregroundStyle(theme[checked ? .accent : .textTertiary])
         } else if let start {
-            Text("\(start + index).").foregroundStyle(.secondary).monospacedDigit()
+            Text("\(start + index).").foregroundStyle(theme[.textSecondary]).monospacedDigit()
         } else {
-            Text("•").foregroundStyle(.secondary)
-        }
-    }
-
-    private static func headingFont(_ level: Int) -> Font {
-        switch level {
-        case 1: .title2.bold()
-        case 2: .title3.bold()
-        case 3: .headline
-        default: .subheadline.bold()
+            Text("•").foregroundStyle(theme[.textTertiary])
         }
     }
 }
 
 private struct InlineText: View {
     let text: AttributedString
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
 
-    init(_ text: AttributedString) {
-        var s = text
-        for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            s[run.range].font = .system(.callout, design: .monospaced)
-            s[run.range].backgroundColor = Color.primary.opacity(0.08)
-        }
-        self.text = s
-    }
+    init(_ text: AttributedString) { self.text = text }
 
     var body: some View {
-        Text(text).fixedSize(horizontal: false, vertical: true)
+        Text(styled).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var styled: AttributedString {
+        var s = text
+        for run in text.runs {
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                s[run.range].font = type.codeFont
+                s[run.range].backgroundColor = theme[.inlineCode]
+            }
+            if run.link != nil {
+                s[run.range].foregroundColor = theme[.accent]
+            }
+        }
+        return s
     }
 }
 
 private struct CodeBlockView: View {
+    let language: String?
     let code: String
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
 
     var body: some View {
-        ScrollView(.horizontal) {
-            Text(code)
-                .font(.system(.callout, design: .monospaced))
-                .fixedSize()
-                .padding(10)
+        let shape = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            if let language {
+                Text(language)
+                    .font(type.caption)
+                    .foregroundStyle(theme[.textTertiary])
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+            }
+            HorizontalOverflow {
+                Text(code)
+                    .font(type.codeFont)
+                    .foregroundStyle(theme[.textPrimary])
+                    .lineSpacing(2)
+                    .fixedSize()
+                    .padding(12)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .background(theme[.codeBackground], in: shape)
+        .overlay(shape.strokeBorder(theme[.cardStroke]))
     }
 }
 
 private struct TableView: View {
     let header: [AttributedString]
     let rows: [[AttributedString]]
+    @Environment(\.theme) private var theme
 
     var body: some View {
-        ScrollView(.horizontal) {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+        let shape = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+        HorizontalOverflow {
+            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
                 GridRow {
                     ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
                         InlineText(cell).bold()
                     }
                 }
-                Divider()
+                Rectangle().fill(theme[.divider]).frame(height: 1)
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, cell in InlineText(cell) }
                     }
                 }
             }
-            .padding(10)
+            .padding(12)
         }
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme[.cardFill], in: shape)
+        .overlay(shape.strokeBorder(theme[.cardStroke]))
+    }
+}
+
+/// Scrolls sideways only when the content is wider than the column. A scroll view is an AppKit
+/// view, costly to create as rows scroll into a long transcript, and most blocks fit.
+private struct HorizontalOverflow<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            content
+            ScrollView(.horizontal) { content }
+        }
     }
 }
 

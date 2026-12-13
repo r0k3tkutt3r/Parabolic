@@ -9,26 +9,34 @@ struct TranscriptView: View {
 
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isNearBottom = true
+    #if DEBUG
+    @State private var sweepUp = false
+    #endif
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+    @Environment(\.motion) private var motion
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 ForEach(items) { item in
                     TranscriptRow(item: item, isKeyTarget: item.id == keyTargetID).equatable()
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
                 }
                 if status == .working {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Working…").foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
+                    WorkingIndicator()
+                        .transition(.opacity)
                 }
             }
+            .animation(motion.spring, value: items.count)
+            .animation(motion.spring, value: status == .working)
             .padding(.horizontal, Layout.columnPadding)
-            .padding(.vertical, 20)
+            .padding(.top, 24)
+            .padding(.bottom, 12)
             .frame(maxWidth: Layout.columnWidth)
             .frame(maxWidth: .infinity)
         }
+        .background(theme[.surface])
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         // Recomputed only when a scroll gesture ends, so content growth between two layout
@@ -36,6 +44,12 @@ struct TranscriptView: View {
         .onScrollPhaseChange { _, phase, context in
             if phase == .idle { isNearBottom = Self.isNearBottom(context.geometry) }
         }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: SyntheticTranscript.scrollSweep)) { _ in
+            sweepUp.toggle()
+            withAnimation(.linear(duration: 20)) { position.scrollTo(edge: sweepUp ? .top : .bottom) }
+        }
+        #endif
         .onChange(of: items.last) { follow() }
         .onChange(of: items.count) { follow() }
         .onChange(of: status) { follow() }
@@ -53,6 +67,25 @@ struct TranscriptView: View {
 
     private static func isNearBottom(_ geometry: ScrollGeometry) -> Bool {
         geometry.visibleRect.maxY >= geometry.contentSize.height - 80
+    }
+}
+
+private struct WorkingIndicator: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+    @Environment(\.motion) private var motion
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "circle.fill")
+                .font(.system(size: 7))
+                .foregroundStyle(theme[.statusWorking])
+                .symbolEffect(.pulse, isActive: !motion.reduced)
+            Text("Working…")
+                .font(type.secondary)
+                .foregroundStyle(theme[.textSecondary])
+        }
+        .padding(.vertical, 4)
     }
 }
 

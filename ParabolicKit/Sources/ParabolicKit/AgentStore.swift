@@ -55,6 +55,23 @@ public final class AgentSession: Identifiable {
         enqueue(on: connection) { try await connection.harness.respond(to: approval, decision) }
     }
 
+    /// Takes effect on the next send, which resumes the same conversation on the new model.
+    /// Between turns only: a running turn keeps the model it started with.
+    public func setModel(_ model: String) {
+        guard model != record.model, !status.isMidTurn else { return }
+        record.model = model
+        recordChanged()
+        // On the call queue, so the next send's start waits for this stop: both name the same
+        // session, and a late stop would detach the new harness from it.
+        let harness = connection?.harness
+        connection = nil
+        let previous = queueTail
+        queueTail = Task {
+            await previous?.value
+            await harness?.stop()
+        }
+    }
+
     public func interrupt() {
         guard let connection else { return }
         enqueue(on: connection) { try await connection.harness.interrupt() }
@@ -221,11 +238,15 @@ public final class AgentStore {
         return workspace
     }
 
+    /// `replaying` seeds the agent's history, as if it had already run those events.
     @discardableResult
-    public func createAgent(harness: HarnessKind, model: String, folder: URL, name: String? = nil) -> AgentSession {
+    public func createAgent(harness: HarnessKind, model: String, folder: URL, name: String? = nil,
+                            replaying events: [AgentEvent] = []) -> AgentSession {
         let workspace = addWorkspace(folder: folder)
         let record = AgentRecord(name: name ?? nextName(for: harness), harness: harness, model: model,
                                  workspaceID: workspace.id)
+        let log = EventLog(url: sessionsDir.appending(path: "\(record.id).jsonl"))
+        log.append(contentsOf: events)
         let session = makeSession(record, folder: workspace.folder)
         sessions.append(session)
         save()

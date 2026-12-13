@@ -1,0 +1,170 @@
+import SwiftUI
+import AppKit
+import ParabolicKit
+
+enum AppearanceMode: String, Codable, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: Self { self }
+    var label: String { rawValue.capitalized }
+    /// Set on the app, not per view: `preferredColorScheme(nil)` does not hand a window back to
+    /// the system appearance once another was forced.
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+enum GlassStyle: String, Codable, CaseIterable, Identifiable {
+    case regular, clear, solid
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .regular: "Frosted"
+        case .clear: "Clear"
+        case .solid: "Off (solid)"
+        }
+    }
+}
+
+enum MotionPreference: String, Codable, CaseIterable, Identifiable {
+    case system, reduced, full
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .system: "Follow System"
+        case .reduced: "Always reduce"
+        case .full: "Always animate"
+        }
+    }
+}
+
+enum InterfaceSize: String, Codable, CaseIterable, Identifiable {
+    case small, medium, large
+    var id: Self { self }
+    var label: String { rawValue.capitalized }
+}
+
+enum SendKey: String, Codable, CaseIterable, Identifiable {
+    case commandReturn, returnKey
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .commandReturn: "⌘↩ sends, ↩ adds a line"
+        case .returnKey: "↩ sends, ⇧↩ adds a line"
+        }
+    }
+    var glyph: String { self == .commandReturn ? "⌘↩" : "↩" }
+}
+
+/// A font family and size. A nil family means the system font (monospaced, for code).
+struct FontChoice: Codable, Hashable {
+    var family: String?
+    var size: Double
+
+    func font(monospaced: Bool, scale: Double = 1, weight: Font.Weight = .regular) -> Font {
+        let size = (size * scale).rounded()
+        if let family { return .custom(family, fixedSize: size).weight(weight) }
+        return .system(size: size, weight: weight, design: monospaced ? .monospaced : .default)
+    }
+
+    func nsFont(monospaced: Bool) -> NSFont {
+        if let family, let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size) {
+            return font
+        }
+        return monospaced ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
+    }
+}
+
+/// The fonts agent output renders in, read from the environment so a change redraws every open
+/// transcript at once.
+struct Typography: Equatable {
+    var transcript = FontChoice(family: nil, size: 14)
+    var code = FontChoice(family: nil, size: 12.5)
+
+    var body: Font { transcript.font(monospaced: false) }
+    var bodyLineSpacing: CGFloat { transcript.size * 0.28 }
+    var secondary: Font { transcript.font(monospaced: false, scale: 0.9) }
+    var caption: Font { transcript.font(monospaced: false, scale: 0.8) }
+    var codeFont: Font { code.font(monospaced: true) }
+    var codeSmall: Font { code.font(monospaced: true, scale: 0.92) }
+
+    func heading(_ level: Int) -> Font {
+        switch level {
+        case 1: transcript.font(monospaced: false, scale: 1.45, weight: .bold)
+        case 2: transcript.font(monospaced: false, scale: 1.25, weight: .bold)
+        case 3: transcript.font(monospaced: false, scale: 1.1, weight: .semibold)
+        default: transcript.font(monospaced: false, weight: .semibold)
+        }
+    }
+}
+
+/// The house spring, or nothing when motion is reduced.
+struct Motion: Equatable {
+    var reduced = false
+    var spring: Animation? { reduced ? nil : .spring(response: 0.35, dampingFraction: 0.85) }
+}
+
+extension EnvironmentValues {
+    @Entry var typography = Typography()
+    @Entry var motion = Motion()
+    @Entry var glass = GlassStyle.regular
+    @Entry var sendKey = SendKey.commandReturn
+}
+
+/// Everything Settings controls, persisted in UserDefaults. Each change applies live: views read
+/// these through the environment.
+@MainActor @Observable
+final class AppSettings {
+    var appearance: AppearanceMode {
+        didSet {
+            save(appearance, "appearance")
+            NSApplication.shared.appearance = appearance.nsAppearance
+        }
+    }
+    var themeName: String { didSet { save(themeName, "themeName") } }
+    var glass: GlassStyle { didSet { save(glass, "glass") } }
+    var motion: MotionPreference { didSet { save(motion, "motion") } }
+    var typography: Typography {
+        didSet { save(typography.transcript, "transcriptFont"); save(typography.code, "codeFont") }
+    }
+    var interfaceSize: InterfaceSize { didSet { save(interfaceSize, "interfaceSize") } }
+    var defaultHarness: HarnessKind { didSet { save(defaultHarness, "defaultHarness") } }
+    var defaultModels: [String: String] { didSet { save(defaultModels, "defaultModels") } }
+    var defaultFolder: URL? { didSet { save(defaultFolder, "defaultFolder") } }
+    var sendKey: SendKey { didSet { save(sendKey, "sendKey") } }
+
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        func load<T: Decodable>(_ key: String, _ fallback: T) -> T {
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } ?? fallback
+        }
+        let fallback = Typography()
+        appearance = load("appearance", .system)
+        themeName = load("themeName", ThemeFile.parabolic.name)
+        glass = load("glass", .regular)
+        motion = load("motion", .system)
+        typography = Typography(transcript: load("transcriptFont", fallback.transcript),
+                                code: load("codeFont", fallback.code))
+        interfaceSize = load("interfaceSize", .medium)
+        defaultHarness = load("defaultHarness", HarnessKind.allCases[0])
+        defaultModels = load("defaultModels", [:])
+        defaultFolder = load("defaultFolder", URL?.none)
+        sendKey = load("sendKey", .commandReturn)
+        NSApplication.shared.appearance = appearance.nsAppearance
+    }
+
+    func defaultModel(for kind: HarnessKind) -> String? {
+        defaultModels[kind.rawValue].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    func setDefaultModel(_ model: String, for kind: HarnessKind) { defaultModels[kind.rawValue] = model }
+
+    private func save<T: Encodable>(_ value: T, _ key: String) {
+        defaults.set(try? JSONEncoder().encode(value), forKey: key)
+    }
+}

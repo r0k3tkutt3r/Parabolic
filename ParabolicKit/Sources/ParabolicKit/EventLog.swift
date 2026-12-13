@@ -4,11 +4,18 @@ import Foundation
 struct EventLog: Sendable {
     let url: URL
 
-    func append(_ event: AgentEvent) {
+    func append(_ event: AgentEvent) { append(contentsOf: [event]) }
+
+    func append(contentsOf events: [AgentEvent]) {
+        guard !events.isEmpty else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard var line = try? encoder.encode(event) else { return }
-        line.append(0x0A)
+        var line = Data()
+        for event in events {
+            guard let encoded = try? encoder.encode(event) else { continue }
+            line.append(encoded)
+            line.append(0x0A)
+        }
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()

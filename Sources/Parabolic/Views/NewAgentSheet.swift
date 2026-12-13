@@ -4,13 +4,14 @@ import ParabolicKit
 
 struct NewAgentSheet: View {
     @Environment(AgentStore.self) private var store
+    @Environment(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
     let onCreate: (AgentID) -> Void
 
     private static let firstHarness = HarnessKind.allCases[0]
 
     @State private var harness = Self.firstHarness
-    @State private var model = AgentStore.models(for: Self.firstHarness).first ?? ""
+    @State private var model = ""
     @State private var folder: URL?
     @State private var name = ""
 
@@ -28,7 +29,7 @@ struct NewAgentSheet: View {
                     TextField("Model", text: $model, prompt: Text("Model name"))
                 } else {
                     Picker("Model", selection: $model) {
-                        ForEach(models, id: \.self) { Text($0).tag($0) }
+                        ForEach(modelOptions, id: \.self) { Text($0).tag($0) }
                     }
                 }
 
@@ -61,9 +62,20 @@ struct NewAgentSheet: View {
             .padding([.horizontal, .bottom], 20)
         }
         .frame(width: 460)
-        .onAppear { folder = folder ?? store.workspaces.last?.folder }
-        .onChange(of: harness) { model = models.first ?? "" }
+        .onAppear {
+            harness = settings.defaultHarness
+            model = defaultModel
+            folder = folder ?? settings.defaultFolder ?? store.workspaces.last?.folder
+        }
+        .onChange(of: harness) { model = defaultModel }
     }
+
+    /// The harness's models, plus a default from Settings it hasn't listed.
+    private var modelOptions: [String] {
+        models.contains(model) || model.isEmpty ? models : [model] + models
+    }
+
+    private var defaultModel: String { settings.defaultModel(for: harness) ?? models.first ?? "" }
 
     /// Empty until a harness reports its models; the sheet then takes a typed name.
     private var models: [String] { AgentStore.models(for: harness) }

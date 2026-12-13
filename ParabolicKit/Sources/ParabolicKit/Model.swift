@@ -37,6 +37,9 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
 
 public enum AgentStatus: String, Codable, Sendable {
     case idle, working, awaitingApproval, finished, error
+
+    /// A turn is in flight, so a message steers it and the composer offers Stop.
+    public var isMidTurn: Bool { self == .working || self == .awaitingApproval }
 }
 
 public struct SessionRef: Hashable, Codable, Sendable {

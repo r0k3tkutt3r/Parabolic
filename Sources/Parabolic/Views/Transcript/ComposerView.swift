@@ -5,60 +5,118 @@ import ParabolicKit
 struct ComposerView: View {
     /// A turn is in flight. Sending still works and steers it.
     let isWorking: Bool
+    var harness: HarnessKind?
+    var model: ModelChoice?
     /// Non-nil while an approval card waits. Return and Escape answer it, but only while the box
     /// is empty, so they never swallow a newline or a keystroke of a message being typed.
     var answerPending: ((ApprovalDecision) -> Void)?
     let onSend: (String) -> Void
     let onStop: () -> Void
 
+    /// The agent's model and what it may switch to. Switching waits for the turn to end.
+    struct ModelChoice {
+        var current: String
+        var options: [String]
+        var change: (String) -> Void
+    }
+
     @State private var text = ""
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+    @Environment(\.glass) private var glass
+    @Environment(\.sendKey) private var sendKey
+    @Environment(\.motion) private var motion
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            ComposerTextView(text: $text, onSend: send, answerPending: answerPending)
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        VStack(alignment: .leading, spacing: 4) {
+            ComposerTextView(text: $text, font: type.transcript.nsFont(monospaced: false),
+                             textColor: NSColor(theme[.textPrimary]), returnSends: sendKey == .returnKey,
+                             onSend: send, answerPending: answerPending)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text(placeholder)
-                            .foregroundStyle(.tertiary)
+                            .font(type.body)
+                            .foregroundStyle(theme[.textTertiary])
                             .padding(.leading, ComposerTextView.horizontalInset + 5)
                             .padding(.top, ComposerTextView.verticalInset)
                             .allowsHitTesting(false)
                     }
                 }
-            actionButton
+            HStack(spacing: 8) {
+                if let harness { HarnessBadge(kind: harness) }
+                if let model { modelMenu(model) }
+                Spacer(minLength: 0)
+                actionButtons
+            }
+            .animation(motion.spring, value: isWorking)
+            .animation(motion.spring, value: trimmed.isEmpty)
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 10)
-        .padding(.vertical, 6)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator))
-        .padding(.horizontal, Layout.columnPadding)
-        .padding(.bottom, 16)
+        .padding(.horizontal, 10)
         .padding(.top, 8)
+        .padding(.bottom, 8)
+        .composerSurface(glass, shape: shape, theme: theme)
+        .padding(.horizontal, Layout.columnPadding - 8)
+        .padding(.bottom, 14)
+        .padding(.top, 6)
         .frame(maxWidth: Layout.columnWidth)
         .frame(maxWidth: .infinity)
     }
 
     private var placeholder: String {
-        if answerPending != nil { return "↩ allow once, ⎋ deny, or steer the task (⌘↩)" }
-        return isWorking ? "Steer the current task (⌘↩)" : "Message  (⌘↩ to send)"
+        if answerPending != nil { return "↩ allow once, ⎋ deny, or steer the task (\(sendKey.glyph))" }
+        return isWorking ? "Steer the current task" : "Message"
     }
 
-    @ViewBuilder private var actionButton: some View {
+    private func modelMenu(_ model: ModelChoice) -> some View {
+        Menu {
+            ForEach(model.options, id: \.self) { option in
+                Button {
+                    model.change(option)
+                } label: {
+                    if option == model.current { Label(option, systemImage: "checkmark") } else { Text(option) }
+                }
+            }
+        } label: {
+            Text(model.current)
+                .font(type.caption.weight(.medium))
+                .foregroundStyle(theme[.textSecondary])
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .disabled(isWorking || model.options.count < 2)
+        .help(isWorking ? "Change the model once this turn ends" : "Model for the next message")
+    }
+
+    @ViewBuilder private var actionButtons: some View {
         if isWorking {
             Button(action: onStop) {
-                Image(systemName: "stop.circle.fill").font(.title)
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 28, height: 28)
+                    .foregroundStyle(theme[.textPrimary])
+                    .background(theme[.cardStroke], in: Circle())
             }
+            .buttonStyle(.plain)
             .help("Stop")
+            .transition(.scale.combined(with: .opacity))
         }
         if !isWorking || !trimmed.isEmpty {
             Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill").font(.title)
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 28, height: 28)
+                    .foregroundStyle(theme[.composer])
+                    .background(theme[trimmed.isEmpty ? .textTertiary : .accent], in: Circle())
             }
+            .buttonStyle(.plain)
             .disabled(trimmed.isEmpty)
-            .help(isWorking ? "Steer (⌘↩)" : "Send (⌘↩)")
+            .help(isWorking ? "Steer (\(sendKey.glyph))" : "Send (\(sendKey.glyph))")
+            .transition(.scale.combined(with: .opacity))
         }
     }
 
@@ -69,10 +127,43 @@ struct ComposerView: View {
     }
 }
 
-// Interprets ⌘↩ as send; ↩ and ⌥↩ fall through to the text view and insert a newline, unless an
-// approval is pending and the box is empty, when ↩ and ⎋ answer it.
+/// Which harness runs the agent: a display label only.
+struct HarnessBadge: View {
+    let kind: HarnessKind
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+
+    var body: some View {
+        Label(kind.displayName, systemImage: kind.symbol)
+            .font(type.caption.weight(.medium))
+            .foregroundStyle(theme[.textSecondary])
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(theme[.cardFill], in: Capsule())
+            .overlay(Capsule().strokeBorder(theme[.cardStroke]))
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func composerSurface(_ glass: GlassStyle, shape: some Shape, theme: Theme) -> some View {
+        switch glass {
+        case .regular: glassEffect(.regular, in: shape)
+        case .clear: glassEffect(.clear, in: shape)
+        case .solid:
+            background(theme[.composer], in: shape)
+                .overlay(shape.stroke(theme[.cardStroke]))
+                .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
+        }
+    }
+}
+
+// Interprets ⌘↩ as send, or plain ↩ when Settings says so; the other Return chords fall through to
+// the text view and insert a newline, unless an approval is pending and the box is empty, when ↩
+// and ⎋ answer it.
 final class SendingTextView: NSTextView {
     var onSend: (() -> Void)?
+    var returnSends = false
     var answerPending: ((ApprovalDecision) -> Void)?
 
     override func viewDidMoveToWindow() {
@@ -82,7 +173,7 @@ final class SendingTextView: NSTextView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if isSendKey(event) {
+        if event.modifierFlags.contains(.command), isSendKey(event) {
             onSend?()
             return true
         }
@@ -90,10 +181,10 @@ final class SendingTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if isSendKey(event) {
-            onSend?()
-        } else if let decision = approvalDecision(for: event) {
+        if let decision = approvalDecision(for: event) {
             answerPending?(decision)
+        } else if isSendKey(event) {
+            onSend?()
         } else {
             super.keyDown(with: event)
         }
@@ -113,20 +204,23 @@ final class SendingTextView: NSTextView {
     private func isSendKey(_ event: NSEvent) -> Bool {
         let returnKeys: Set<UInt16> = [36, 76]
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        return event.type == .keyDown && returnKeys.contains(event.keyCode)
-            && flags.contains(.command) && !flags.contains(.option) && !hasMarkedText()
+        guard event.type == .keyDown, returnKeys.contains(event.keyCode), !hasMarkedText() else { return false }
+        if flags.contains(.command) { return !flags.contains(.option) }
+        return returnSends && flags.isDisjoint(with: [.shift, .option, .control])
     }
 }
 
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
+    let font: NSFont
+    let textColor: NSColor
+    let returnSends: Bool
     let onSend: () -> Void
     let answerPending: ((ApprovalDecision) -> Void)?
 
     static let horizontalInset: CGFloat = 4
     static let verticalInset: CGFloat = 6
     private static let maxHeight: CGFloat = 220
-    private static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize + 1)
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -135,8 +229,10 @@ struct ComposerTextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.onSend = onSend
         textView.answerPending = answerPending
-        textView.font = Self.font
-        textView.textColor = .textColor
+        textView.font = font
+        textView.textColor = textColor
+        textView.insertionPointColor = textColor
+        textView.returnSends = returnSends
         textView.isRichText = false
         textView.allowsUndo = true
         textView.drawsBackground = false
@@ -150,7 +246,7 @@ struct ComposerTextView: NSViewRepresentable {
 
         let scrollView = NSScrollView()
         scrollView.documentView = textView
-        scrollView.hasVerticalScroller = true
+        scrollView.hasVerticalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
@@ -162,6 +258,12 @@ struct ComposerTextView: NSViewRepresentable {
         guard let textView = scrollView.documentView as? SendingTextView else { return }
         textView.onSend = onSend
         textView.answerPending = answerPending
+        textView.returnSends = returnSends
+        if textView.font != font { textView.font = font }
+        if textView.textColor != textColor {
+            textView.textColor = textColor
+            textView.insertionPointColor = textColor
+        }
         if textView.string != text { textView.string = text }
     }
 
@@ -172,9 +274,12 @@ struct ComposerTextView: NSViewRepresentable {
         let width = proposal.width ?? 400
         container.size = NSSize(width: max(width - 2 * Self.horizontalInset, 1), height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: layout.documentRange)
-        let lineHeight = ceil(Self.font.ascender - Self.font.descender + Self.font.leading)
-        let content = max(layout.usageBoundsForTextContainer.height, lineHeight)
-        return CGSize(width: width, height: min(content + 2 * Self.verticalInset, Self.maxHeight))
+        let font = textView.font ?? font
+        let lineHeight = ceil(font.ascender - font.descender + font.leading)
+        let content = max(layout.usageBoundsForTextContainer.height, lineHeight) + 2 * Self.verticalInset
+        let overflows = content > Self.maxHeight
+        if nsView.hasVerticalScroller != overflows { nsView.hasVerticalScroller = overflows }
+        return CGSize(width: width, height: min(content, Self.maxHeight))
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {

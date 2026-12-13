@@ -29,16 +29,13 @@ extension AgentStatus {
         }
     }
 
-    /// A turn is in flight, so a message steers it and the composer offers Stop.
-    var isMidTurn: Bool { self == .working || self == .awaitingApproval }
-
-    var color: Color {
+    var colorToken: ColorToken {
         switch self {
-        case .idle: .secondary.opacity(0.6)
-        case .working: .blue
-        case .awaitingApproval: .orange
-        case .finished: .green
-        case .error: .red
+        case .idle: .statusIdle
+        case .working: .statusWorking
+        case .awaitingApproval: .statusAwaiting
+        case .finished: .statusFinished
+        case .error: .statusError
         }
     }
 }
@@ -61,5 +58,6 @@ extension ToolCall {
 
 enum Layout {
     static let columnWidth: CGFloat = 760
-    static let columnPadding: CGFloat = 24
+    static let columnPadding: CGFloat = 28
+    static let cardRadius: CGFloat = 10
 }

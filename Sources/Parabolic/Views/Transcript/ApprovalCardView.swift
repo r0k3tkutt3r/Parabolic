@@ -38,9 +38,9 @@ struct ApprovalCardView: View {
             PendingApprovalCard(approval: card.approval, isKeyTarget: isKeyTarget)
         case .decided(let decision):
             ApprovalRecord(approval: card.approval, symbol: decision.symbol, label: decision.recordLabel,
-                           tint: decision == .deny ? .red : .secondary)
+                           tint: decision == .deny ? .errorTint : .textTertiary)
         case .expired:
-            ApprovalRecord(approval: card.approval, symbol: "minus.circle", label: "Not answered", tint: .secondary)
+            ApprovalRecord(approval: card.approval, symbol: "minus.circle", label: "Not answered", tint: .textTertiary)
         }
     }
 }
@@ -50,16 +50,18 @@ private struct PendingApprovalCard: View {
     let isKeyTarget: Bool
 
     @Environment(\.respondToApproval) private var respond
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+    @Environment(\.motion) private var motion
     @State private var isExpanded = false
 
-    private let accent = AgentStatus.awaitingApproval.color
-    private static let code = Font.system(.callout, design: .monospaced)
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let accent = theme[.approvalTint]
+        let shape = RoundedRectangle(cornerRadius: Layout.cardRadius + 2, style: .continuous)
+        VStack(alignment: .leading, spacing: 12) {
             if approval.detail != nil {
                 Button {
-                    withAnimation(.snappy(duration: 0.2)) { isExpanded.toggle() }
+                    withAnimation(motion.spring) { isExpanded.toggle() }
                 } label: {
                     header.contentShape(.rect)
                 }
@@ -69,44 +71,45 @@ private struct PendingApprovalCard: View {
             }
             if isExpanded, let detail = approval.detail {
                 MonospacedText(text: detail, maxHeight: 240)
+                    .padding(10)
+                    .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .transition(.opacity)
             }
             HStack(spacing: 8) {
                 answerButton(.allowOnce, hint: "↩")
                     .buttonStyle(.borderedProminent)
                 answerButton(.allowForSession)
                     .buttonStyle(.bordered)
+                Spacer(minLength: 0)
                 answerButton(.deny, hint: "⎋")
                     .buttonStyle(.bordered)
             }
-            .controlSize(.small)
             .tint(accent)
         }
-        .padding(10)
-        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(accent.opacity(0.4)))
+        .padding(12)
+        .background(accent.opacity(0.08), in: shape)
+        .overlay(shape.strokeBorder(accent.opacity(0.45)))
     }
 
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "hand.raised.fill")
-                .foregroundStyle(accent)
+                .foregroundStyle(theme[.approvalTint])
                 .frame(width: 16)
             Text(approval.tool)
-                .fontWeight(.medium)
+                .font(type.secondary.weight(.semibold))
+                .foregroundStyle(theme[.textPrimary])
             Text(approval.summary)
-                .foregroundStyle(.secondary)
+                .font(type.codeSmall)
+                .foregroundStyle(theme[.textSecondary])
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(approval.summary)
             Spacer(minLength: 0)
             if approval.detail != nil {
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                DisclosureChevron(isExpanded: isExpanded)
             }
         }
-        .font(Self.code)
     }
 
     private func answerButton(_ decision: ApprovalDecision, hint: String? = nil) -> some View {
@@ -129,22 +132,24 @@ private struct ApprovalRecord: View {
     let approval: Approval
     let symbol: String
     let label: String
-    let tint: Color
+    let tint: ColorToken
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
 
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: symbol)
-                .foregroundStyle(tint)
+                .foregroundStyle(theme[tint])
                 .frame(width: 16)
             Text(label)
             Text("\(approval.tool)  \(approval.summary)")
-                .font(.system(.caption, design: .monospaced))
+                .font(type.codeSmall)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .font(.callout)
-        .foregroundStyle(.tertiary)
-        .padding(.horizontal, 10)
+        .font(type.secondary)
+        .foregroundStyle(theme[.textTertiary])
+        .padding(.horizontal, 11)
     }
 }
 

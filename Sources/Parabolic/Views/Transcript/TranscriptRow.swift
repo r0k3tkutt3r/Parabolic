@@ -5,17 +5,28 @@ struct TranscriptRow: View, Equatable {
     let item: TranscriptItem
     var isKeyTarget = false
 
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item == rhs.item && lhs.isKeyTarget == rhs.isKeyTarget
+    }
+
     var body: some View {
         switch item {
         case .user(_, let text):
             HStack(spacing: 0) {
-                Spacer(minLength: 60)
+                Spacer(minLength: 80)
                 Text(text)
+                    .font(type.body)
+                    .lineSpacing(type.bodyLineSpacing)
+                    .foregroundStyle(theme[.userBubbleText])
                     .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(theme[.userBubble], in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
+            .padding(.top, 6)
         case .assistant(_, let text, _):
             MarkdownView(text: text)
                 .textSelection(.enabled)
@@ -28,16 +39,21 @@ struct TranscriptRow: View, Equatable {
         case .turnEnd(_, let summary):
             TurnEndRow(summary: summary)
         case .failure(_, let message):
-            DisclosureCard(tint: .red) {
-                Label("Turn failed", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red)
+            DisclosureCard(tint: .errorTint) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(theme[.errorTint])
+                    .frame(width: 16)
+                Text("Turn failed").fontWeight(.medium).foregroundStyle(theme[.errorTint])
             } content: {
                 MonospacedText(text: message)
             }
         case .unknown(_, let type, let raw):
             DisclosureCard {
-                Label("Unknown event", systemImage: "questionmark.circle")
-                Text(type).foregroundStyle(.secondary).lineLimit(1)
+                Image(systemName: "questionmark.circle")
+                    .foregroundStyle(theme[.textTertiary])
+                    .frame(width: 16)
+                Text("Unknown event").fontWeight(.medium).foregroundStyle(theme[.textPrimary])
+                Text(type).foregroundStyle(theme[.textSecondary]).lineLimit(1)
             } content: {
                 MonospacedText(text: raw)
             }
@@ -45,21 +61,37 @@ struct TranscriptRow: View, Equatable {
     }
 }
 
+/// The chevron every expandable row uses, turned by the house spring.
+struct DisclosureChevron: View {
+    let isExpanded: Bool
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(theme[.textTertiary])
+            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+    }
+}
+
 private struct ReasoningRow: View {
     let text: String
     let isStreaming: Bool
     @State private var isExpanded = false
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+    @Environment(\.motion) private var motion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.snappy(duration: 0.2)) { isExpanded.toggle() }
+                withAnimation(motion.spring) { isExpanded.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    Image(systemName: "brain")
+                        .symbolEffect(.pulse, isActive: isStreaming && !motion.reduced)
                     Text(isStreaming ? "Thinking…" : "Thought")
+                    DisclosureChevron(isExpanded: isExpanded)
                 }
                 .contentShape(.rect)
             }
@@ -67,29 +99,37 @@ private struct ReasoningRow: View {
             if isExpanded {
                 Text(text)
                     .italic()
+                    .lineSpacing(type.bodyLineSpacing)
                     .textSelection(.enabled)
-                    .padding(.leading, 14)
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(theme[.quoteBar]).frame(width: 2)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .font(.callout)
-        .foregroundStyle(.tertiary)
+        .font(type.secondary)
+        .foregroundStyle(theme[.textTertiary])
     }
 }
 
 private struct ToolCardView: View {
     let card: ToolCard
+    @Environment(\.theme) private var theme
 
     private var isError: Bool { card.result?.isError == true }
     private var output: String { card.result?.output ?? card.output }
 
     var body: some View {
-        DisclosureCard(tint: isError ? .red : nil) {
+        DisclosureCard(tint: isError ? .errorTint : nil) {
             Image(systemName: card.call.symbol)
-                .foregroundStyle(isError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                .foregroundStyle(theme[isError ? .errorTint : .textSecondary])
                 .frame(width: 16)
-            Text(card.call.name).fontWeight(.medium)
+            Text(card.call.name)
+                .fontWeight(.medium)
+                .foregroundStyle(theme[.textPrimary])
             Text(card.call.summary)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme[.textSecondary])
                 .lineLimit(1)
                 .truncationMode(.middle)
             if card.isRunning {
@@ -97,9 +137,9 @@ private struct ToolCardView: View {
             }
         } content: {
             if output.isEmpty {
-                Text(card.isRunning ? "Running…" : "No output").foregroundStyle(.secondary)
+                Text(card.isRunning ? "Running…" : "No output").foregroundStyle(theme[.textTertiary])
             } else {
-                MonospacedText(text: output, maxHeight: 240)
+                MonospacedText(text: output, maxHeight: 260)
             }
         }
     }
@@ -107,17 +147,20 @@ private struct ToolCardView: View {
 
 private struct TurnEndRow: View {
     let summary: TurnSummary
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
 
     var body: some View {
-        HStack(spacing: 10) {
-            Divider()
+        HStack(spacing: 12) {
+            Rectangle().fill(theme[.divider]).frame(height: 1)
             Text(parts.joined(separator: "  ·  "))
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+                .font(type.caption)
+                .monospacedDigit()
+                .foregroundStyle(theme[.textTertiary])
                 .fixedSize()
-            Divider()
+            Rectangle().fill(theme[.divider]).frame(height: 1)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 
     private var parts: [String] {
@@ -135,10 +178,12 @@ private struct TurnEndRow: View {
     }
 }
 
-/// Selectable monospaced text that scrolls once it passes `maxHeight`.
+/// Selectable code-font text that scrolls once it passes `maxHeight`.
 struct MonospacedText: View {
     let text: String
     var maxHeight: CGFloat?
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
 
     /// Rendering hundreds of KB in one Text stalls layout.
     private static let displayLimit = 20_000
@@ -149,7 +194,8 @@ struct MonospacedText: View {
 
     var body: some View {
         let label = Text(shown)
-            .font(.system(.caption, design: .monospaced))
+            .font(type.codeSmall)
+            .foregroundStyle(theme[.textPrimary])
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         if let maxHeight {
@@ -166,37 +212,41 @@ struct MonospacedText: View {
 
 /// A rounded card whose header toggles a detail body.
 struct DisclosureCard<Header: View, Content: View>: View {
-    var tint: Color?
+    var tint: ColorToken?
     @ViewBuilder var header: Header
     @ViewBuilder var content: Content
     @State private var isExpanded = false
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+    @Environment(\.motion) private var motion
 
     var body: some View {
-        let color = tint ?? .secondary
+        let shape = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.snappy(duration: 0.2)) { isExpanded.toggle() }
+                withAnimation(motion.spring) { isExpanded.toggle() }
             } label: {
                 HStack(spacing: 8) {
                     header
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    DisclosureChevron(isExpanded: isExpanded)
                 }
-                .font(.callout)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .font(type.secondary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             if isExpanded {
-                Divider().opacity(0.5)
-                content.padding(10)
+                Rectangle().fill(theme[.cardStroke]).frame(height: 1)
+                content
+                    .padding(11)
+                    .background(theme[.codeBackground])
+                    .transition(.opacity)
             }
         }
-        .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.18)))
+        .background(tint.map { theme[$0].opacity(0.08) } ?? theme[.cardFill], in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(tint.map { theme[$0].opacity(0.35) } ?? theme[.cardStroke]))
     }
 }

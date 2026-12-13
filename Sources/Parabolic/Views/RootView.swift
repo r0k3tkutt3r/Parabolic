@@ -5,13 +5,17 @@ struct RootView: View {
     @Environment(AgentStore.self) private var store
     @State private var selection: AgentID?
     @State private var showingNewAgent = false
+    @Environment(\.theme) private var theme
 
     var body: some View {
         NavigationSplitView {
             SidebarView(selection: $selection, onNewAgent: newAgent)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240)
         } detail: {
-            detail
+            ZStack {
+                theme[.surface].ignoresSafeArea()
+                detail
+            }
         }
         .frame(minWidth: 800, minHeight: 500)
         .sheet(isPresented: $showingNewAgent) {

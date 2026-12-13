@@ -1,0 +1,204 @@
+import SwiftUI
+import AppKit
+
+/// Every color a view draws with. Views take colors only from here, so a theme is just these
+/// tokens: a JSON file users can copy and edit.
+enum ColorToken: String, CaseIterable, Codable, CodingKeyRepresentable, Identifiable {
+    case accent
+    case surface, sidebar, composer
+    case textPrimary, textSecondary, textTertiary
+    case userBubble, userBubbleText
+    case cardFill, cardStroke, divider
+    case codeBackground, inlineCode, quoteBar
+    case approvalTint, errorTint
+    case statusIdle, statusWorking, statusAwaiting, statusFinished, statusError
+    case diffAdd, diffRemove
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .accent: "Accent"
+        case .surface: "Transcript background"
+        case .sidebar: "Sidebar (solid)"
+        case .composer: "Message box (solid)"
+        case .textPrimary: "Text"
+        case .textSecondary: "Secondary text"
+        case .textTertiary: "Tertiary text"
+        case .userBubble: "Your messages"
+        case .userBubbleText: "Your message text"
+        case .cardFill: "Card fill"
+        case .cardStroke: "Card border"
+        case .divider: "Dividers"
+        case .codeBackground: "Code block"
+        case .inlineCode: "Inline code"
+        case .quoteBar: "Quote bar"
+        case .approvalTint: "Approval"
+        case .errorTint: "Error"
+        case .statusIdle: "Idle"
+        case .statusWorking: "Working"
+        case .statusAwaiting: "Awaiting approval"
+        case .statusFinished: "Finished"
+        case .statusError: "Failed"
+        case .diffAdd: "Diff added"
+        case .diffRemove: "Diff removed"
+        }
+    }
+
+    enum Group: String, CaseIterable, Identifiable {
+        case surfaces = "Surfaces", text = "Text", content = "Messages and cards", status = "Status", diff = "Diff"
+        var id: Self { self }
+    }
+
+    var group: Group {
+        switch self {
+        case .accent, .surface, .sidebar, .composer, .divider: .surfaces
+        case .textPrimary, .textSecondary, .textTertiary: .text
+        case .userBubble, .userBubbleText, .cardFill, .cardStroke, .codeBackground, .inlineCode, .quoteBar,
+             .approvalTint, .errorTint: .content
+        case .statusIdle, .statusWorking, .statusAwaiting, .statusFinished, .statusError: .status
+        case .diffAdd, .diffRemove: .diff
+        }
+    }
+}
+
+/// One token's color in each appearance, as `#RRGGBB` or `#RRGGBBAA`.
+struct ColorPair: Codable, Hashable {
+    var light: String
+    var dark: String
+}
+
+/// The on-disk shape of a theme.
+struct ThemeFile: Codable, Hashable {
+    var name: String
+    var colors: [ColorToken: ColorPair]
+
+    init(name: String, colors: [ColorToken: ColorPair]) {
+        self.name = name
+        self.colors = colors
+    }
+
+    /// Unknown keys are skipped rather than failing the file, so a typo or a token from another
+    /// version costs one color, not the whole theme.
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        let raw = try c.decode([String: ColorPair].self, forKey: .colors)
+        colors = Dictionary(uniqueKeysWithValues: raw.compactMap { key, pair in
+            ColorToken(rawValue: key).map { ($0, pair) }
+        })
+    }
+}
+
+/// A resolved theme. Each color adapts to light and dark by itself, so switching appearance
+/// needs no new theme. Equality is the token values, so rows redraw only when a color changes.
+struct Theme: Equatable {
+    let file: ThemeFile
+    private let colors: [ColorToken: Color]
+
+    init(_ file: ThemeFile) {
+        var file = file
+        for token in ColorToken.allCases where file.colors[token] == nil {
+            file.colors[token] = ThemeFile.parabolic.colors[token]
+        }
+        self.file = file
+        colors = file.colors.mapValues { pair in
+            let light = NSColor(hex: pair.light) ?? .textColor
+            let dark = NSColor(hex: pair.dark) ?? .textColor
+            return Color(nsColor: NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            })
+        }
+    }
+
+    subscript(token: ColorToken) -> Color { colors[token] ?? .primary }
+
+    static func == (lhs: Theme, rhs: Theme) -> Bool { lhs.file == rhs.file }
+
+    static let standard = Theme(.parabolic)
+}
+
+extension EnvironmentValues {
+    @Entry var theme = Theme.standard
+}
+
+extension NSColor {
+    convenience init?(hex: String) {
+        var digits = hex.trimmingCharacters(in: .whitespaces)
+        if digits.hasPrefix("#") { digits.removeFirst() }
+        guard digits.count == 6 || digits.count == 8, let value = UInt64(digits, radix: 16) else { return nil }
+        let rgba = digits.count == 6 ? (value << 8) | 0xFF : value
+        self.init(srgbRed: CGFloat((rgba >> 24) & 0xFF) / 255, green: CGFloat((rgba >> 16) & 0xFF) / 255,
+                  blue: CGFloat((rgba >> 8) & 0xFF) / 255, alpha: CGFloat(rgba & 0xFF) / 255)
+    }
+
+    var hex: String {
+        let c = usingColorSpace(.sRGB) ?? self
+        let parts = [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+        let alpha = Int((c.alphaComponent * 255).rounded())
+        let rgb = String(format: "#%02X%02X%02X", parts[0], parts[1], parts[2])
+        return alpha == 255 ? rgb : rgb + String(format: "%02X", alpha)
+    }
+}
+
+extension ThemeFile {
+    private static func file(_ name: String, _ pairs: [ColorToken: (String, String)]) -> ThemeFile {
+        ThemeFile(name: name, colors: pairs.mapValues { ColorPair(light: $0.0, dark: $0.1) })
+    }
+
+    static let parabolic = file("Parabolic", [
+        .accent: ("#2F6FDE", "#6EA2FF"),
+        .surface: ("#FCFCFB", "#1B1B1D"),
+        .sidebar: ("#F2F2F0", "#222225"),
+        .composer: ("#FFFFFF", "#26262A"),
+        .textPrimary: ("#1D1D1F", "#ECECEE"),
+        .textSecondary: ("#5E6066", "#A3A3A9"),
+        .textTertiary: ("#8E8E93", "#6F6F75"),
+        .userBubble: ("#EDF0F4", "#2B2C31"),
+        .userBubbleText: ("#1D1D1F", "#ECECEE"),
+        .cardFill: ("#F5F5F3", "#222225"),
+        .cardStroke: ("#E3E3E0", "#323238"),
+        .divider: ("#E5E5E2", "#2F2F34"),
+        .codeBackground: ("#F3F3F1", "#151517"),
+        .inlineCode: ("#EAEAE7", "#2C2C31"),
+        .quoteBar: ("#D2D2CF", "#4A4A50"),
+        .approvalTint: ("#C2680A", "#FFAA52"),
+        .errorTint: ("#C33232", "#FF7070"),
+        .statusIdle: ("#A6A6AB", "#5F5F66"),
+        .statusWorking: ("#2F6FDE", "#6EA2FF"),
+        .statusAwaiting: ("#C2680A", "#FFAA52"),
+        .statusFinished: ("#2E8B57", "#5CC98A"),
+        .statusError: ("#C33232", "#FF7070"),
+        .diffAdd: ("#E3F4E8", "#1D3527"),
+        .diffRemove: ("#FBE6E4", "#3B1F1F"),
+    ])
+
+    static let paper = file("Paper", [
+        .accent: ("#B9583A", "#E08A69"),
+        .surface: ("#FAF8F3", "#262523"),
+        .sidebar: ("#F0EDE4", "#1E1D1B"),
+        .composer: ("#FFFEFB", "#302F2C"),
+        .textPrimary: ("#2A2925", "#ECE9E1"),
+        .textSecondary: ("#69665E", "#ABA79D"),
+        .textTertiary: ("#9A968B", "#77736A"),
+        .userBubble: ("#EFEBE1", "#35332F"),
+        .userBubbleText: ("#2A2925", "#ECE9E1"),
+        .cardFill: ("#F4F1E9", "#2D2C29"),
+        .cardStroke: ("#E3DFD3", "#3B3935"),
+        .divider: ("#E6E2D7", "#393733"),
+        .codeBackground: ("#F2EEE5", "#1E1D1B"),
+        .inlineCode: ("#EAE5D9", "#3A3834"),
+        .quoteBar: ("#D5CFC0", "#55524B"),
+        .approvalTint: ("#B86A12", "#F0A85A"),
+        .errorTint: ("#B33A2E", "#F07A6C"),
+        .statusIdle: ("#ABA69A", "#625F58"),
+        .statusWorking: ("#B9583A", "#E08A69"),
+        .statusAwaiting: ("#B86A12", "#F0A85A"),
+        .statusFinished: ("#4C8A4F", "#7FC17F"),
+        .statusError: ("#B33A2E", "#F07A6C"),
+        .diffAdd: ("#E6F0DC", "#27331F"),
+        .diffRemove: ("#F6E1DA", "#3D2621"),
+    ])
+
+    static let builtIn = [parabolic, paper]
+}
