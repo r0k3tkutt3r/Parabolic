@@ -279,18 +279,6 @@ func temporaryRoot() throws -> URL {
         await eventually({ fakes.all.count == 2 }, "the next send starts a fresh harness")
     }
 
-    @Test func codexSaysItIsNotHereYet() async throws {
-        let root = try temporaryRoot()
-        let store = AgentStore(root: root)
-        let agent = store.createAgent(harness: .codex, model: "", folder: root.appending(path: "p"))
-        #expect(agent.record.name == "Codex 1")
-        agent.send("hi")
-        await eventually({
-            agent.transcript.items.contains { if case .failure(_, "Codex arrives in M2") = $0 { true } else { false } }
-        }, "codex placeholder fails the turn")
-        store.shutdown()
-    }
-
     @Test func answeringAnApprovalRoutesToTheHarnessAndSurvivesRelaunch() async throws {
         let root = try temporaryRoot()
         let approval = Approval(id: ApprovalID("req-1"), tool: "Bash", summary: "touch made.txt")

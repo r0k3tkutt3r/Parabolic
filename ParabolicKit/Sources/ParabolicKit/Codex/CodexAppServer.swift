@@ -1,0 +1,242 @@
+import Darwin
+import Foundation
+
+/// The one `codex app-server` every Codex agent shares, speaking JSON-RPC over stdio. Spawned on
+/// first use; when it dies, each attached thread hears why, and the next use spawns a fresh one.
+actor CodexAppServer {
+    /// What a thread's inbox receives: its own lines in order, then possibly the server's death.
+    enum Signal: Sendable {
+        case line(CodexLine)
+        case exited(String)
+    }
+
+    typealias Inbox = AsyncStream<Signal>.Continuation
+
+    enum Failure: Error, CustomStringConvertible {
+        case cliNotFound
+        case exited(String)
+        case rejected(method: String, message: String)
+
+        var description: String {
+            switch self {
+            case .cliNotFound: "Couldn't find the `codex` CLI on your login shell's PATH."
+            case .exited(let reason): reason
+            case .rejected(let method, let message): "Codex rejected \(method): \(message)"
+            }
+        }
+    }
+
+    private struct Pending {
+        let continuation: CheckedContinuation<Data, any Error>
+        /// Routes the thread named in the result here before the caller resumes, so no line for
+        /// the new thread arrives unrouted.
+        let attach: Inbox?
+    }
+
+    private let ledger: ProcessLedger
+    private let launch: @Sendable () throws -> ChildProcess
+    private var process: ChildProcess?
+    /// The `initialize` handshake of `process`; requests wait for it.
+    private var handshake: Task<Void, any Error>?
+    private var nextID = 0
+    private var pending: [RPCID: Pending] = [:]
+    private var threads: [String: Inbox] = [:]
+
+    init(ledger: ProcessLedger, launch: @escaping @Sendable () throws -> ChildProcess = CodexAppServer.launchCodex) {
+        self.ledger = ledger
+        self.launch = launch
+    }
+
+    static func launchCodex() throws -> ChildProcess {
+        guard let executable = LoginEnvironment.which("codex") else { throw Failure.cliNotFound }
+        return try ChildProcess.spawn(executable: executable, arguments: ["app-server"],
+                                      environment: LoginEnvironment.variables,
+                                      directory: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
+    var pid: pid_t? { process?.pid }
+
+    /// Sends a request and decodes its result. With `inbox`, the thread the result names is
+    /// attached to it.
+    func request<R: Decodable>(_ method: String, _ params: some Encodable & Sendable, as _: R.Type,
+                               attaching inbox: Inbox? = nil) async throws -> R {
+        let child = try await running()
+        let data = try await call(child, method, params, attach: inbox)
+        let response = try JSONDecoder().decode(RPCResponse<R>.self, from: data)
+        if let error = response.error { throw Failure.rejected(method: method, message: error.message) }
+        guard let result = response.result else { throw Failure.rejected(method: method, message: "no result") }
+        return result
+    }
+
+    /// Sends a request whose answer nobody waits for, if the server is up; for cleanup on the way out.
+    func post(_ method: String, _ params: some Encodable & Sendable) {
+        guard let process else { return }
+        nextID += 1
+        try? write(process, RequestLine(id: .int(nextID), method: method, params: params))
+    }
+
+    func respond(to id: RPCID, _ result: some Encodable & Sendable) throws {
+        guard let process else { throw Failure.exited("Codex isn't running.") }
+        try write(process, ResultLine(id: id, result: result))
+    }
+
+    func reject(_ id: RPCID, _ message: String) {
+        guard let process else { return }
+        try? write(process, ErrorLine(id: id, error: .init(code: -32601, message: message)))
+    }
+
+    func detach(_ threadID: String) {
+        threads.removeValue(forKey: threadID)?.finish()
+    }
+
+    private func running() async throws -> ChildProcess {
+        if process == nil { try spawn() }
+        guard let process, let handshake else { throw Failure.exited("Codex isn't running.") }
+        try await handshake.value
+        guard self.process?.pid == process.pid else { throw Failure.exited("Codex app-server exited while starting.") }
+        return process
+    }
+
+    private func spawn() throws {
+        let child = try launch()
+        ledger.record(child.pid)
+        process = child
+        let (lines, sink) = AsyncStream<ReaderEvent>.makeStream()
+        Task.detached {
+            let exit = await child.readUntilExit { sink.yield(.line($0)) }
+            sink.yield(.exit(exit))
+            sink.finish()
+        }
+        Task.detached { [weak self] in
+            for await event in lines {
+                switch event {
+                case .line(let text): await self?.receive(text)
+                case .exit(let exit): await self?.exited(child, exit)
+                }
+            }
+        }
+        handshake = Task {
+            do {
+                _ = try await call(child, "initialize",
+                                   InitializeParams(clientInfo: ClientInfo(name: "parabolic", version: "0.1")), attach: nil)
+                try write(child, NotificationLine(method: "initialized"))
+            } catch {
+                child.signalGroup(SIGTERM)
+                throw error
+            }
+        }
+    }
+
+    private enum ReaderEvent: Sendable {
+        case line(String)
+        case exit(ChildProcess.Exit)
+    }
+
+    private func call(_ child: ChildProcess, _ method: String, _ params: some Encodable & Sendable,
+                      attach: Inbox?) async throws -> Data {
+        nextID += 1
+        let id = RPCID.int(nextID)
+        return try await withCheckedThrowingContinuation { continuation in
+            pending[id] = Pending(continuation: continuation, attach: attach)
+            do {
+                try write(child, RequestLine(id: id, method: method, params: params))
+            } catch {
+                pending[id] = nil
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+
+    private func receive(_ text: String) {
+        guard let line = CodexLine(text) else { return }
+        switch line.kind {
+        case .response(let id):
+            guard let call = pending.removeValue(forKey: id) else { return }
+            if let inbox = call.attach,
+               let thread = (try? JSONDecoder().decode(RPCResponse<ThreadResult>.self, from: line.data))?.result?.thread.id {
+                threads[thread] = inbox
+            }
+            call.continuation.resume(returning: line.data)
+        case .notification:
+            guard let thread = line.threadID else { return }
+            threads[thread]?.yield(.line(line))
+        case .request(let id, let method):
+            guard let thread = line.threadID, let inbox = threads[thread] else {
+                // Unanswered, the request would stall whatever turn is waiting on it.
+                reject(id, "No Parabolic agent is attached to this thread (\(method)).")
+                return
+            }
+            inbox.yield(.line(line))
+        }
+    }
+
+    private func exited(_ child: ChildProcess, _ exit: ChildProcess.Exit) {
+        // Tool subprocesses outlive the server in its group; with the server gone nothing would stop them.
+        child.signalGroup(SIGKILL)
+        ledger.forget(child.pid)
+        guard process?.pid == child.pid else { return }
+        process = nil
+        handshake = nil
+        let detail = exit.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reason = "Codex app-server exited (\(Self.describe(exit.status)))" + (detail.isEmpty ? "" : ":\n\(detail)")
+        for call in pending.values { call.continuation.resume(throwing: Failure.exited(reason)) }
+        pending.removeAll()
+        for inbox in threads.values {
+            inbox.yield(.exited(reason))
+            inbox.finish()
+        }
+        threads.removeAll()
+    }
+
+    private static func describe(_ status: Int32) -> String {
+        let signal = status & 0x7f
+        return signal == 0 ? "status \((status >> 8) & 0xff)" : "signal \(signal)"
+    }
+
+    private func write(_ child: ChildProcess, _ message: some Encodable) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        var line = try encoder.encode(message)
+        line.append(0x0A)
+        try child.stdin.write(contentsOf: line)
+    }
+}
+
+private struct RequestLine<P: Encodable>: Encodable {
+    let id: RPCID
+    let method: String
+    let params: P
+}
+
+private struct NotificationLine: Encodable {
+    let method: String
+}
+
+private struct ResultLine<R: Encodable>: Encodable {
+    let id: RPCID
+    let result: R
+}
+
+private struct ErrorLine: Encodable {
+    struct Body: Encodable {
+        let code: Int
+        let message: String
+    }
+    let id: RPCID
+    let error: Body
+}
+
+extension CodexAppServer {
+    /// Visible model ids, the server's default first.
+    func models() async throws -> [String] {
+        var models: [ModelListResult.Model] = []
+        var cursor: String?
+        repeat {
+            let page = try await request("model/list", ModelListParams(cursor: cursor), as: ModelListResult.self)
+            models += page.data
+            cursor = page.nextCursor
+        } while cursor != nil
+        let visible = models.filter { $0.hidden != true }
+        return (visible.filter { $0.isDefault == true } + visible.filter { $0.isDefault != true }).map(\.id)
+    }
+}
