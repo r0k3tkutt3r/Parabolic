@@ -41,6 +41,13 @@ enum JSONValue: Codable, Hashable, Sendable {
     }
 }
 
+extension JSONValue: ExpressibleByStringLiteral, ExpressibleByDictionaryLiteral {
+    init(stringLiteral value: String) { self = .string(value) }
+    init(dictionaryLiteral elements: (String, JSONValue)...) {
+        self = .object(Dictionary(elements, uniquingKeysWith: { $1 }))
+    }
+}
+
 extension KeyedDecodingContainer {
     /// nil when the key is missing or holds an unexpected type, so one odd field can't sink a line.
     func lenient<T: Decodable>(_ key: Key) -> T? {
@@ -70,9 +77,18 @@ struct ClaudeLine: Decodable {
     let totalCostUSD: Double?
     let usage: Usage?
     let modelUsageSinceLastResult: [String: ModelUsage]?
+    /// Set on `control_request` and `control_cancel_request` lines.
+    let requestID: String?
+    let request: ControlRequest?
+
+    init?(json: String) {
+        guard let line = try? JSONDecoder().decode(ClaudeLine.self, from: Data(json.utf8)) else { return nil }
+        self = line
+    }
 
     enum CodingKeys: String, CodingKey {
-        case type, subtype, model, cwd, event, message, result, errors, usage
+        case type, subtype, model, cwd, event, message, result, errors, usage, request
+        case requestID = "request_id"
         case sessionID = "session_id"
         case parentToolUseID = "parent_tool_use_id"
         case apiMessageID = "api_message_id"
@@ -102,6 +118,35 @@ struct ClaudeLine: Decodable {
         totalCostUSD = c.lenient(.totalCostUSD)
         usage = c.lenient(.usage)
         modelUsageSinceLastResult = c.lenient(.modelUsageSinceLastResult)
+        requestID = c.lenient(.requestID)
+        request = c.lenient(.request)
+    }
+
+    /// What the CLI asks of us. `can_use_tool` is the only subtype seen so far.
+    struct ControlRequest: Decodable {
+        let subtype: String
+        let toolName: String?
+        let displayName: String?
+        let input: JSONValue?
+        let description: String?
+        let permissionSuggestions: [JSONValue]?
+
+        enum CodingKeys: String, CodingKey {
+            case subtype, input, description
+            case toolName = "tool_name"
+            case displayName = "display_name"
+            case permissionSuggestions = "permission_suggestions"
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            subtype = try c.decode(String.self, forKey: .subtype)
+            toolName = c.lenient(.toolName)
+            displayName = c.lenient(.displayName)
+            input = c.lenient(.input)
+            description = c.lenient(.description)
+            permissionSuggestions = c.lenient(.permissionSuggestions)
+        }
     }
 
     struct StreamEvent: Decodable {

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 
 /// One long-lived `claude -p` process speaking stream-json on stdio.
 public actor ClaudeHarness: Harness {
@@ -10,6 +11,8 @@ public actor ClaudeHarness: Harness {
     private var child: ChildProcess?
     private var stopping = false
     private var requestCount = 0
+    /// Shared with the stdout reader, which records each prompt before its event reaches the app.
+    private nonisolated let control = Mutex(ClaudeControl())
 
     public enum Failure: Error, CustomStringConvertible {
         case cliNotFound
@@ -36,8 +39,7 @@ public actor ClaudeHarness: Harness {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--include-partial-messages",
                     "--model", config.model,
-                    // M1 has no approval bridge; M2 replaces this with --permission-prompt-tool.
-                    "--permission-mode", "acceptEdits"]
+                    "--permission-prompt-tool", "stdio"]
         if let resume = config.resume { args += ["--resume", resume.id] }
         return args
     }
@@ -52,7 +54,11 @@ public actor ClaudeHarness: Harness {
         Task.detached { [continuation] in
             var parser = ClaudeEventParser()
             let exit = await child.readUntilExit { line in
-                for event in parser.parse(line: line) { continuation.yield(event) }
+                let decoded = ClaudeLine(json: line)
+                if let decoded, let reply = self.control.withLock({ $0.receive(decoded) }) {
+                    Task { try? await self.write(reply) }
+                }
+                for event in parser.parse(decoded, raw: line) { continuation.yield(event) }
             }
             await self.exited(child, exit)
         }
@@ -79,15 +85,19 @@ public actor ClaudeHarness: Harness {
     }
 
     public func send(_ input: UserInput) async throws {
-        try write(["type": "user", "message": ["role": "user", "content": input.text]])
+        try write(["type": "user", "message": ["role": "user", "content": .string(input.text)]])
     }
 
     public func interrupt() async throws {
         requestCount += 1
-        try write(["type": "control_request", "request_id": "int-\(requestCount)", "request": ["subtype": "interrupt"]])
+        try write(["type": "control_request", "request_id": .string("int-\(requestCount)"), "request": ["subtype": "interrupt"]])
     }
 
-    public func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {}
+    /// A no-op for a request the CLI has withdrawn or that was already answered.
+    public func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {
+        guard let reply = control.withLock({ $0.answer(approval, decision) }) else { return }
+        try write(reply)
+    }
 
     public func perform(_ action: HarnessAction) async throws {
         switch action {
@@ -110,9 +120,9 @@ public actor ClaudeHarness: Harness {
         if self.child != nil { child.signalGroup(SIGKILL) }
     }
 
-    private func write(_ message: [String: Any]) throws {
+    private func write(_ message: JSONValue) throws {
         guard let child, !stopping else { throw Failure.notRunning }
-        var line = try JSONSerialization.data(withJSONObject: message, options: [.withoutEscapingSlashes])
+        var line = try ClaudeControl.encode(message)
         line.append(0x0A)
         try child.stdin.write(contentsOf: line)
     }
