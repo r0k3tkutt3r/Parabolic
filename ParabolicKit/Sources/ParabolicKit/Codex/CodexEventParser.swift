@@ -1,0 +1,227 @@
+import Foundation
+
+/// Turns the notifications and server requests of one Codex thread into AgentEvents. A pure value:
+/// feed it the thread's lines in order, it returns the events each line produces.
+struct CodexEventParser: Sendable {
+    static let approvalMethods: Set<String> = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"]
+
+    /// Thread-scoped noise seen in captures. Status changes are re-derived from turn and approval
+    /// events; the turn diff repeats what each file change item carries.
+    static let ignoredMethods: Set<String> = [
+        "thread/started", "thread/status/changed", "thread/goal/cleared", "mcpServer/startupStatus/updated",
+        "hook/started", "hook/completed", "turn/diff/updated",
+    ]
+
+    private struct Turn {
+        let id: String
+        let usageBefore: TokenUsageNotification.Usage.Breakdown?
+        var finalText = ""
+        var failure: String?
+    }
+
+    private let folder: String?
+    private var turn: Turn?
+    private var usage: TokenUsageNotification.Usage.Breakdown?
+    /// Tool items by id, so an approval request (which names only the item) can describe it.
+    private var items: [String: ThreadItem] = [:]
+    /// Approval requests asked and not yet resolved, with the JSON-RPC id that answers each.
+    private var approvals: [ApprovalID: RPCID] = [:]
+    private var answered: Set<RPCID> = []
+
+    init(folder: String? = nil) {
+        self.folder = folder
+    }
+
+    var activeTurnID: String? { turn?.id }
+
+    /// The JSON-RPC id to answer, or nil when the request is no longer pending.
+    mutating func answer(_ approval: ApprovalID) -> RPCID? {
+        guard let id = approvals[approval] else { return nil }
+        answered.insert(id)
+        return id
+    }
+
+    mutating func parse(_ line: CodexLine) -> [AgentEvent] {
+        guard let method = line.method else { return [] }
+        if case .request(let id, _) = line.kind {
+            return request(id, method: method, line) ?? [.unknown(type: method, raw: line.raw)]
+        }
+        if Self.ignoredMethods.contains(method) { return [] }
+        return notification(method, line) ?? [.unknown(type: method, raw: line.raw)]
+    }
+
+    /// nil when the line isn't one this parser understands.
+    private mutating func notification(_ method: String, _ line: CodexLine) -> [AgentEvent]? {
+        switch method {
+        case "turn/started":
+            guard let p = line.params(TurnNotification.self) else { return nil }
+            turn = Turn(id: p.turn.id, usageBefore: usage)
+            return [.status(.working)]
+        case "turn/completed":
+            guard let p = line.params(TurnNotification.self) else { return nil }
+            return completed(p.turn)
+        case "thread/tokenUsage/updated":
+            guard let p = line.params(TokenUsageNotification.self) else { return nil }
+            usage = p.tokenUsage.total
+            return []
+        case "error":
+            guard let p = line.params(ErrorNotification.self) else { return nil }
+            if p.willRetry { return [] }
+            guard turn != nil else { return [.turnFailed(Self.describe(p.error))] }
+            turn?.failure = Self.describe(p.error)
+            return []
+        case "item/agentMessage/delta":
+            guard let p = line.params(DeltaNotification.self) else { return nil }
+            return [.assistantDelta(id: p.itemId, text: p.delta)]
+        case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+            guard let p = line.params(DeltaNotification.self) else { return nil }
+            return [.reasoningDelta(id: p.itemId, text: p.delta)]
+        case "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
+            guard let p = line.params(DeltaNotification.self) else { return nil }
+            return [.toolOutput(id: p.itemId, chunk: p.delta)]
+        case "item/started":
+            guard let p = line.params(ItemNotification.self) else { return nil }
+            return started(p.item)
+        case "item/completed":
+            guard let p = line.params(ItemNotification.self) else { return nil }
+            return finished(p.item, raw: line.raw)
+        case "serverRequest/resolved":
+            guard let p = line.params(ServerRequestResolved.self) else { return nil }
+            guard let approval = approvals.first(where: { $0.value == p.requestId })?.key else { return [] }
+            approvals[approval] = nil
+            return answered.remove(p.requestId) == nil ? [.approvalResolved(id: approval, decision: nil)] : []
+        default:
+            return nil
+        }
+    }
+
+    private mutating func completed(_ ended: TurnNotification.Turn) -> [AgentEvent] {
+        let open = turn
+        turn = nil
+        approvals.removeAll()
+        answered.removeAll()
+        items.removeAll()
+        if ended.status == "failed" {
+            let reason = ended.error.map(Self.describe) ?? open?.failure ?? "Codex couldn't finish this turn."
+            return [.turnFailed(reason), .status(.idle)]
+        }
+        let input = usage.map { $0.inputTokens - (open?.usageBefore?.inputTokens ?? 0) }
+        let output = usage.map { $0.outputTokens - (open?.usageBefore?.outputTokens ?? 0) }
+        let summary = TurnSummary(finalText: open?.finalText ?? "", inputTokens: input, outputTokens: output,
+                                  durationMs: ended.durationMs, interrupted: ended.status == "interrupted")
+        return [.turnCompleted(summary), .status(.idle)]
+    }
+
+    private mutating func started(_ item: ThreadItem) -> [AgentEvent] {
+        guard let call = toolCall(item) else { return [] }
+        items[item.id] = item
+        return [.toolStarted(call)]
+    }
+
+    private mutating func finished(_ item: ThreadItem, raw: String) -> [AgentEvent] {
+        switch item.type {
+        case "userMessage":
+            // AgentSession records the user's own words when it sends them.
+            return []
+        case "agentMessage":
+            let text = item.text ?? ""
+            turn?.finalText = text
+            return [.assistantMessage(id: item.id, text: text)]
+        case "reasoning":
+            let summary = (item.summary ?? []).joined(separator: "\n\n")
+            let text = summary.isEmpty ? (item.content ?? []).joined(separator: "\n\n") : summary
+            return text.isEmpty ? [] : [.reasoningMessage(id: item.id, text: text)]
+        case "commandExecution":
+            let declined = item.status == "declined"
+            let output = item.aggregatedOutput ?? (declined ? "Declined." : "")
+            let failed = item.status != "completed" || (item.exitCode ?? 0) != 0
+            return [.toolFinished(id: item.id, result: ToolResult(output: output, isError: failed))]
+        case "fileChange":
+            let changes = item.changes ?? []
+            let applied = item.status == "completed"
+            let output = item.status == "declined" ? "Declined."
+                : changes.map { "\($0.kind?.type ?? "update") \(relative($0.path))" }.joined(separator: "\n")
+            return (applied ? changes.map { .fileChange(id: item.id, path: $0.path, diff: $0.diff) } : [])
+                + [.toolFinished(id: item.id, result: ToolResult(output: output, isError: !applied))]
+        case "contextCompaction":
+            return [.toolFinished(id: item.id, result: ToolResult(output: "", isError: false))]
+        default:
+            return [.unknown(type: "item/\(item.type)", raw: raw)]
+        }
+    }
+
+    /// The card for an item that runs something; nil for messages, reasoning, and unknown types.
+    private func toolCall(_ item: ThreadItem) -> ToolCall? {
+        switch item.type {
+        case "commandExecution":
+            let input = JSONValue.object(["command": .string(item.command ?? ""), "cwd": .string(item.cwd ?? "")])
+            return ToolCall(id: item.id, name: "Shell", inputJSON: input.compactText,
+                            summary: Self.commandSummary(item.command, actions: item.commandActions))
+        case "fileChange":
+            let changes = item.changes ?? []
+            let input = JSONValue.array(changes.map { change in
+                .object(["path": .string(change.path), "kind": .string(change.kind?.type ?? "update"),
+                         "diff": .string(change.diff ?? "")])
+            })
+            let paths = changes.map { relative($0.path) }
+            let summary = paths.count > 1 ? "\(paths[0]) and \(paths.count - 1) more" : paths.first ?? ""
+            return ToolCall(id: item.id, name: "Edit", inputJSON: input.compactText, summary: Self.oneLine(summary))
+        case "contextCompaction":
+            return ToolCall(id: item.id, name: "Compact", inputJSON: "{}", summary: "Compacting the conversation")
+        default:
+            return nil
+        }
+    }
+
+    private mutating func request(_ id: RPCID, method: String, _ line: CodexLine) -> [AgentEvent]? {
+        let approval: Approval
+        switch method {
+        case "item/commandExecution/requestApproval":
+            guard let p = line.params(CommandApprovalRequest.self) else { return nil }
+            let summary = Self.commandSummary(p.command, actions: p.commandActions)
+            let command = p.command.map(Self.unwrapShell)
+            let detail = [p.reason, command == summary ? nil : command].compactMap(\.self).joined(separator: "\n\n")
+            approval = Approval(id: ApprovalID(p.approvalId ?? p.itemId), tool: "Shell", summary: summary,
+                                detail: detail.isEmpty ? nil : detail)
+        case "item/fileChange/requestApproval":
+            guard let p = line.params(FileChangeApprovalRequest.self) else { return nil }
+            let item = items[p.itemId]
+            let diffs = (item?.changes ?? []).map { "\(relative($0.path))\n\($0.diff ?? "")" }
+            let detail = ([p.reason].compactMap(\.self) + diffs).joined(separator: "\n\n")
+            approval = Approval(id: ApprovalID(p.itemId), tool: "Edit",
+                                summary: item.flatMap(toolCall)?.summary ?? "Change files",
+                                detail: detail.isEmpty ? nil : detail)
+        default:
+            return nil
+        }
+        approvals[approval.id] = id
+        return [.approvalRequested(approval)]
+    }
+
+    private func relative(_ path: String) -> String {
+        guard let folder, path.hasPrefix(folder + "/") else { return path }
+        return String(path.dropFirst(folder.count + 1))
+    }
+
+    /// The command as typed: Codex reports it wrapped in the login shell that runs it.
+    static func commandSummary(_ command: String?, actions: [ThreadItem.CommandAction]?) -> String {
+        if let actions, actions.count == 1, let typed = actions[0].command { return oneLine(typed) }
+        return oneLine(command.map(unwrapShell) ?? "")
+    }
+
+    static func unwrapShell(_ command: String) -> String {
+        let wrapped = /^(?:\S*\/)?(?:ba|z)?sh -l?c (['"])(.*)\1$/.dotMatchesNewlines()
+        return (try? wrapped.wholeMatch(in: command)).map { String($0.output.2) } ?? command
+    }
+
+    private static let maxSummary = 120
+
+    static func oneLine(_ text: String) -> String {
+        let first = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? text
+        return first.count <= maxSummary ? first : first.prefix(maxSummary - 1) + "…"
+    }
+
+    private static func describe(_ error: TurnError) -> String {
+        [error.message, error.additionalDetails].compactMap(\.self).joined(separator: "\n")
+    }
+}

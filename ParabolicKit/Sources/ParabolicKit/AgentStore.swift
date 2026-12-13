@@ -182,17 +182,23 @@ public final class AgentStore {
         }
     }
 
+    /// Every Codex agent is a thread on this one process.
+    nonisolated static let codexServer = CodexAppServer(ledger: ProcessLedger(file: defaultRoot.appending(path: "pids")))
+
     public nonisolated static func liveHarness(_ kind: HarnessKind) -> any Harness {
         switch kind {
         case .claude: ClaudeHarness(ledger: ProcessLedger(file: defaultRoot.appending(path: "pids")))
-        case .codex: UnavailableHarness(kind: .codex, reason: "Codex arrives in M2")
+        case .codex: CodexHarness(server: codexServer)
         }
     }
 
+    /// Codex's list arrives from the server; until then it's empty. Asking for any harness starts
+    /// the load, so the list is usually ready by the time someone switches the picker to Codex.
     public static func models(for kind: HarnessKind) -> [String] {
-        switch kind {
+        CodexModels.shared.load(from: codexServer)
+        return switch kind {
         case .claude: ["opus", "sonnet", "haiku"]
-        case .codex: []
+        case .codex: CodexModels.shared.ids
         }
     }
 
