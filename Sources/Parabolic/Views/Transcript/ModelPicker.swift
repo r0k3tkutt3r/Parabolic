@@ -41,6 +41,8 @@ struct ModelPickerButton: View {
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
+    private static let anchorWidth: CGFloat = 56
+
     var body: some View {
         Button {
             isPresented.toggle()
@@ -63,10 +65,17 @@ struct ModelPickerButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .keyboardShortcut("i", modifiers: .command)
         .disabled(isDisabled)
-        .help(isDisabled ? "Change the model once this turn ends" : "Model, effort and fast mode")
-        .popover(isPresented: $isPresented, arrowEdge: .top) {
-            ModelPicker(choice: choice) { isPresented = false }
+        .help(isDisabled ? "Change the model once this turn ends" : "Model, effort and fast mode (⌘I)")
+        // Anchored to a fixed strip at the leading edge: the label widens as the effort changes,
+        // and a popover on the whole button would slide with its center.
+        .background(alignment: .leading) {
+            Color.clear
+                .frame(width: Self.anchorWidth)
+                .popover(isPresented: $isPresented, arrowEdge: .top) {
+                    ModelPicker(choice: choice) { isPresented = false }
+                }
         }
     }
 }
@@ -77,6 +86,7 @@ private struct ModelPicker: View {
 
     private enum Page { case main, effort, more }
     @State private var page = Page.main
+    @FocusState private var hasFocus: Bool
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -89,6 +99,20 @@ private struct ModelPicker: View {
         }
         .padding(.vertical, 8)
         .frame(width: 320)
+        // Without focus the popover never becomes key, so plain number keys type into the composer.
+        .focusable()
+        .focusEffectDisabled()
+        .focused($hasFocus)
+        .onAppear { hasFocus = true }
+        .onKeyPress(.leftArrow) { stepEffort(-1) }
+        .onKeyPress(.rightArrow) { stepEffort(1) }
+    }
+
+    /// Left and right step the effort from the main and Effort pages, without opening the Effort page.
+    private func stepEffort(_ delta: Int) -> KeyPress.Result {
+        guard page != .more, let option = choice.currentOption, !option.efforts.isEmpty else { return .ignored }
+        choice.setEffort(option.effort(steppingFrom: choice.effort, by: delta))
+        return .handled
     }
 
     private var mainPage: some View {
@@ -110,6 +134,7 @@ private struct ModelPicker: View {
                 PickerRow(action: { page = .effort }) {
                     Text("Effort")
                 } trailing: {
+                    Text("← →").font(.caption).foregroundStyle(theme[.textTertiary])
                     Text(choice.effort.map(EffortLevel.label) ?? "Default").foregroundStyle(theme[.textSecondary])
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(theme[.textTertiary])
                 }
@@ -152,7 +177,7 @@ private struct ModelPicker: View {
     private var effortPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             BackRow(title: "Effort") { page = .main }
-            PickerRow(action: { choice.setEffort(nil); page = .main }) {
+            PickerRow(shortcut: 0, action: { choice.setEffort(nil); page = .main }) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Default")
                     if let fallback = choice.currentOption?.defaultEffort {
@@ -161,13 +186,14 @@ private struct ModelPicker: View {
                     }
                 }
             } trailing: {
-                if choice.effort == nil { checkmark }
+                if choice.effort == nil { checkmark } else { shortcutHint(0) }
             }
-            ForEach(choice.currentOption?.efforts ?? [], id: \.self) { level in
-                PickerRow(action: { choice.setEffort(level); page = .main }) {
+            ForEach(Array((choice.currentOption?.efforts ?? []).enumerated()), id: \.element) { index, level in
+                let shortcut = index < 9 ? index + 1 : nil
+                PickerRow(shortcut: shortcut, action: { choice.setEffort(level); page = .main }) {
                     Text(EffortLevel.label(level))
                 } trailing: {
-                    if choice.effort == level { checkmark }
+                    if choice.effort == level { checkmark } else if let shortcut { shortcutHint(shortcut) }
                 }
             }
         }
@@ -189,6 +215,10 @@ private struct ModelPicker: View {
             }
             .frame(maxHeight: 320)
         }
+    }
+
+    private func shortcutHint(_ key: Int) -> some View {
+        Text("\(key)").monospacedDigit().foregroundStyle(theme[.textTertiary])
     }
 
     private var checkmark: some View {

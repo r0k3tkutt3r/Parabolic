@@ -17,6 +17,23 @@ import Testing
         #expect(ClaudeModels.parse(#"{"type":"system","subtype":"init"}"#) == nil)
     }
 
+    @Test func arrowKeysStepTheEffortAndStopAtTheEnds() {
+        let opus = ModelOption(id: "opus", displayName: "Opus", efforts: ["low", "medium", "high", "xhigh", "max"],
+                               defaultEffort: "high")
+        #expect(opus.effort(steppingFrom: "medium", by: 1) == "high")
+        #expect(opus.effort(steppingFrom: "medium", by: -1) == "low")
+        #expect(opus.effort(steppingFrom: "max", by: 1) == "max", "no wrap from the top")
+        #expect(opus.effort(steppingFrom: "low", by: -1) == "low", "no wrap from the bottom")
+        #expect(opus.effort(steppingFrom: nil, by: 1) == "xhigh", "Default steps from the model's own level")
+        #expect(opus.effort(steppingFrom: nil, by: -1) == "medium")
+
+        let claude = ModelOption(id: "opus", displayName: "Opus", efforts: ["low", "medium", "high"])
+        #expect(claude.effort(steppingFrom: nil, by: 1) == "low", "an unnamed default sits below the lowest level")
+        #expect(claude.effort(steppingFrom: "low", by: -1) == nil, "so stepping down returns to Default")
+        #expect(claude.effort(steppingFrom: nil, by: -1) == nil)
+        #expect(ModelOption(id: "x", displayName: "X").effort(steppingFrom: nil, by: 1) == nil, "no levels, no change")
+    }
+
     @Test func effortAndFastModeReachClaudesCommandLine() {
         let folder = URL(filePath: "/tmp")
         let plain = ClaudeHarness.arguments(for: AgentConfig(agentID: AgentID(), folder: folder, model: "opus", resume: nil))

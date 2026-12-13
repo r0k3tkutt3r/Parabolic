@@ -173,6 +173,18 @@ public struct ModelOption: Hashable, Sendable, Identifiable {
     }
 }
 
+extension ModelOption {
+    /// The effort `delta` levels from `current`, held at the ends. Default steps from the model's own
+    /// level; when the harness doesn't name that level, Default sits below the lowest, so stepping down returns to it.
+    public func effort(steppingFrom current: String?, by delta: Int) -> String? {
+        guard !efforts.isEmpty else { return current }
+        let floor = defaultEffort.flatMap(efforts.firstIndex(of:)) == nil ? -1 : 0
+        let base = (current ?? defaultEffort).flatMap(efforts.firstIndex(of:)) ?? -1
+        let next = min(max(base + delta, floor), efforts.count - 1)
+        return next < 0 ? nil : efforts[next]
+    }
+}
+
 /// Whether the harness is running its faster tier, and if it can't, why in words.
 public struct FastModeStatus: Hashable, Codable, Sendable {
     public let isOn: Bool
