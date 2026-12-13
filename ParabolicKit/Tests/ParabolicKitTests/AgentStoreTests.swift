@@ -3,6 +3,30 @@ import Synchronization
 import Testing
 @testable import ParabolicKit
 
+/// How a fake harness behaves, shared by every harness one `FakeHarnesses` makes.
+struct FakeBehavior: Sendable {
+    var sessionID = "sess-1"
+    var startError: ClaudeHarness.Failure?
+    /// The events one send plays.
+    var turn: @Sendable (_ text: String, _ sessionID: String) -> [AgentEvent] = FakeBehavior.echo
+    /// Yielded from stop() before the stream ends, like a process's last buffered lines.
+    var lastWords: [AgentEvent] = []
+    /// Exits before reporting a session when asked to resume, as a CLI does for a session it lost.
+    var rejectsResume = false
+
+    static func echo(_ text: String, _ sessionID: String) -> [AgentEvent] {
+        let message = "msg_\(UUID().uuidString):0"
+        return [
+            .status(.working),
+            .sessionStarted(SessionRef(id: sessionID), model: "claude-haiku"),
+            .assistantDelta(id: message, text: "echo "),
+            .assistantMessage(id: message, text: "echo \(text)"),
+            .turnCompleted(TurnSummary(finalText: "echo \(text)")),
+            .status(.idle),
+        ]
+    }
+}
+
 /// Plays one scripted turn per `send`, and records what the store asked of it.
 final class FakeHarness: Harness {
     struct Calls: Sendable {
@@ -15,34 +39,33 @@ final class FakeHarness: Harness {
     let kind = HarnessKind.claude
     let events: AsyncStream<AgentEvent>
     private let continuation: AsyncStream<AgentEvent>.Continuation
-    private let sessionID: String
+    private let behavior: FakeBehavior
     let calls = Mutex(Calls())
-    private let startError: (any Error)?
 
-    init(sessionID: String, startError: (any Error)? = nil) {
-        self.sessionID = sessionID
-        self.startError = startError
+    init(_ behavior: FakeBehavior) {
+        self.behavior = behavior
         (events, continuation) = AsyncStream.makeStream()
     }
 
     func start(_ config: AgentConfig) async throws -> SessionRef? {
         calls.withLock { $0.starts.append(config) }
-        if let startError { throw startError }
+        if let startError = behavior.startError { throw startError }
         return config.resume
     }
 
     func send(_ input: UserInput) async throws {
-        calls.withLock { $0.sends.append(input.text) }
-        if startError != nil { throw ClaudeHarness.Failure.notRunning }
-        let message = "msg_\(UUID().uuidString):0"
-        for e: AgentEvent in [
-            .status(.working),
-            .sessionStarted(SessionRef(id: sessionID), model: "claude-haiku"),
-            .assistantDelta(id: message, text: "echo "),
-            .assistantMessage(id: message, text: "echo \(input.text)"),
-            .turnCompleted(TurnSummary(finalText: "echo \(input.text)")),
-            .status(.idle),
-        ] { continuation.yield(e) }
+        let resuming = calls.withLock { calls in
+            calls.sends.append(input.text)
+            return calls.starts.last?.resume != nil
+        }
+        if behavior.startError != nil { throw ClaudeHarness.Failure.notRunning }
+        if behavior.rejectsResume && resuming {
+            continuation.yield(.turnFailed("No conversation found"))
+            continuation.yield(.status(.error))
+            continuation.finish()
+            return
+        }
+        for e in behavior.turn(input.text, behavior.sessionID) { continuation.yield(e) }
     }
 
     func interrupt() async throws { calls.withLock { $0.interrupts += 1 } }
@@ -50,22 +73,22 @@ final class FakeHarness: Harness {
     func perform(_ action: HarnessAction) async throws {}
     func stop() async {
         calls.withLock { $0.stopped = true }
+        for e in behavior.lastWords { continuation.yield(e) }
         continuation.finish()
     }
 }
 
 final class FakeHarnesses: Sendable {
     let made = Mutex<[FakeHarness]>([])
-    let sessionID: String
-    let startError: ClaudeHarness.Failure?
-    init(sessionID: String = "sess-1", startError: ClaudeHarness.Failure? = nil) {
-        self.sessionID = sessionID
-        self.startError = startError
+    let behavior: FakeBehavior
+    init(_ behavior: FakeBehavior = FakeBehavior()) { self.behavior = behavior }
+    convenience init(sessionID: String = "sess-1", startError: ClaudeHarness.Failure? = nil) {
+        self.init(FakeBehavior(sessionID: sessionID, startError: startError))
     }
 
     var make: @Sendable (HarnessKind) -> any Harness {
         { [self] _ in
-            let h = FakeHarness(sessionID: sessionID, startError: startError)
+            let h = FakeHarness(behavior)
             made.withLock { $0.append(h) }
             return h
         }
@@ -143,7 +166,7 @@ func temporaryRoot() throws -> URL {
 
     @Test func removingAnAgentStopsItAndDeletesItsHistory() async throws {
         let root = try temporaryRoot()
-        let fakes = FakeHarnesses()
+        let fakes = FakeHarnesses(FakeBehavior(lastWords: [.assistantMessage(id: "late", text: "still talking")]))
         let store = AgentStore(root: root, makeHarness: fakes.make)
         let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
         agent.send("hi")
@@ -152,7 +175,10 @@ func temporaryRoot() throws -> URL {
         #expect(store.sessions.isEmpty)
         await eventually({ fakes.all.first?.calls.withLock { $0.stopped } == true }, "harness stopped")
         #expect(AgentStore(root: root, makeHarness: fakes.make).sessions.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "sessions/\(agent.id).jsonl").path))
+        let log = root.appending(path: "sessions/\(agent.id).jsonl").path
+        await eventually({ !FileManager.default.fileExists(atPath: log) }, "history deleted")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!FileManager.default.fileExists(atPath: log), "an event in flight at removal doesn't write the log back")
     }
 
     @Test func aFailedStartReportsOnceAndTheNextSendRetries() async throws {

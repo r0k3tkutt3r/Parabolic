@@ -64,11 +64,17 @@ public final class AgentSession: Identifiable {
         let config = AgentConfig(agentID: id, folder: folder, model: record.model,
                                  resume: record.sessionID.map(SessionRef.init(id:)))
         Task { [weak self] in
-            for await event in connection.harness.events { self?.ingest(event) }
+            for await event in connection.harness.events { self?.receive(event, on: connection.token) }
             self?.ended(connection.token)
         }
         enqueue(on: connection) { _ = try await connection.harness.start(config) }
         return connection
+    }
+
+    /// A stopped or replaced harness can still have events in flight; they belong to no one now.
+    private func receive(_ event: AgentEvent, on token: UUID) {
+        guard connection?.token == token else { return }
+        ingest(event)
     }
 
     private func ended(_ token: UUID) {
@@ -83,11 +89,12 @@ public final class AgentSession: Identifiable {
         queueTail = Task { [weak self] in
             await previous?.value
             guard self?.connection?.token == connection.token else { return }
-            do { try await call() } catch { await self?.failed(error) }
+            do { try await call() } catch { await self?.failed(error, on: connection.token) }
         }
     }
 
-    private func failed(_ error: any Error) async {
+    private func failed(_ error: any Error, on token: UUID) async {
+        guard connection?.token == token else { return }
         ingest(.turnFailed(String(describing: error)))
         ingest(.status(.error))
         await disconnect()
@@ -190,9 +197,12 @@ public final class AgentStore {
     public func removeAgent(_ id: AgentID) {
         guard let session = session(id) else { return }
         sessions.removeAll { $0.id == id }
-        try? FileManager.default.removeItem(at: session.log.url)
         save()
-        Task { await session.disconnect() }
+        Task {
+            await session.disconnect()
+            // Only once disconnected: until then an event in flight could write the log back.
+            try? FileManager.default.removeItem(at: session.log.url)
+        }
     }
 
     /// Stops every harness process. Call from applicationWillTerminate.
