@@ -1,5 +1,6 @@
 import SwiftUI
 import ParabolicKit
+import ThinkingOrbs
 
 /// The app's mark: a parabola's arc with its vertex marked.
 struct BrandMark: View {
@@ -76,17 +77,20 @@ struct AgentAvatar: View {
 /// The agent's state in words, tinted by status.
 struct StatusPill: View {
     let status: AgentStatus
+    var activity: AgentActivity? = nil
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle()
-                .fill(theme[status.colorToken])
-                .frame(width: 7, height: 7)
-                .phaseAnimator([false, true], trigger: status) { dot, phase in
-                    dot.opacity(status == .working && !motion.reduced && phase ? 0.35 : 1)
-                }
+            if status == .working, let activity {
+                ThinkingOrb(activity.orb, size: .small, diameter: 14, isPaused: motion.reduced)
+                    .accessibilityHidden(true)
+            } else {
+                Circle()
+                    .fill(theme[status.colorToken])
+                    .frame(width: 7, height: 7)
+            }
             Text(status.label)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(theme[.textSecondary])

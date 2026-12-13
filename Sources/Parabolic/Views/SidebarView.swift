@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import ParabolicKit
+import ThinkingOrbs
 
 struct SidebarView: View {
     @Environment(AgentStore.self) private var store
@@ -100,7 +101,7 @@ struct SidebarView: View {
     /// the user asked, so agents are told apart by their work rather than their names.
     private func detail(for session: AgentSession) -> AgentRow.Detail {
         switch session.status {
-        case .working: return .status("Working…")
+        case .working: return .activity(session.transcript.activity ?? .thinking)
         case .awaitingApproval: return .status("Needs your approval")
         case .error: return .status("Stopped with an error")
         case .idle, .finished:
@@ -171,6 +172,7 @@ private struct WorkspaceHeader: View {
 struct AgentRow: View {
     enum Detail: Equatable {
         case status(String)
+        case activity(AgentActivity)
         case prompt(String)
     }
 
@@ -179,6 +181,7 @@ struct AgentRow: View {
     let status: AgentStatus
     let detail: Detail
     @Environment(\.theme) private var theme
+    @Environment(\.motion) private var motion
 
     var body: some View {
         HStack(spacing: 10) {
@@ -194,6 +197,11 @@ struct AgentRow: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(theme[status.colorToken])
                         .lineLimit(1)
+                case .activity(let activity):
+                    ThinkingOrbLabel(activity.label + "…", design: activity.orb, size: .small, diameter: 12,
+                                     isPaused: motion.reduced)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme[status.colorToken])
                 case .prompt(let text):
                     Text(text)
                         .font(.caption)
@@ -208,7 +216,7 @@ struct AgentRow: View {
 
 #Preview("Rows") {
     List {
-        AgentRow(name: "Refactor parser", harness: .claude, status: .working, detail: .status("Working…"))
+        AgentRow(name: "Refactor parser", harness: .claude, status: .working, detail: .activity(.tool(.searching)))
         AgentRow(name: "Fix flaky test", harness: .codex, status: .idle, detail: .prompt("Why does the second test fail on CI?"))
         AgentRow(name: "Upgrade deps", harness: .claude, status: .error, detail: .status("Stopped with an error"))
         AgentRow(name: "Write docs", harness: .codex, status: .awaitingApproval, detail: .status("Needs your approval"))

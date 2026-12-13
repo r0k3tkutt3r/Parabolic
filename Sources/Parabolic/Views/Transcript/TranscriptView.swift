@@ -1,9 +1,11 @@
 import SwiftUI
 import ParabolicKit
+import ThinkingOrbs
 
 struct TranscriptView: View {
     let items: [TranscriptItem]
     let status: AgentStatus
+    var activity: AgentActivity?
     /// The pending approval Return and Escape answer, if any.
     var keyTargetID: String?
 
@@ -24,14 +26,23 @@ struct TranscriptView: View {
                         .equatable()
                         .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
                 }
-                if status == .working {
-                    WorkingIndicator()
-                        .padding(.top, 14)
-                        .transition(.opacity)
+                // A streaming reasoning row already carries its own orb, so the banner steps aside.
+                if status == .working, activity != .reasoning {
+                    let current = activity ?? .thinking
+                    ZStack(alignment: .leading) {
+                        ThinkingOrbLabel(current.label + "…", design: current.orb, isPaused: motion.reduced)
+                            .font(type.secondary)
+                            .foregroundStyle(theme[.textSecondary])
+                            .id(current.orb)
+                            .transition(.opacity.animation(.easeInOut(duration: 0.25)))
+                    }
+                    .padding(.top, 14)
+                    .padding(.vertical, 4)
+                    .transition(.opacity)
                 }
             }
             .animation(motion.spring, value: items.count)
-            .animation(motion.spring, value: status == .working)
+            .animation(motion.spring, value: status == .working && activity != .reasoning)
             .padding(.horizontal, Layout.columnPadding)
             .padding(.top, 24)
             .padding(.bottom, 12)
@@ -72,38 +83,8 @@ struct TranscriptView: View {
     }
 }
 
-/// Three dots that rise in turn while the agent works; still when motion is reduced.
-private struct WorkingIndicator: View {
-    @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
-    @Environment(\.motion) private var motion
-
-    var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 4) {
-                ForEach(0..<3, id: \.self) { index in
-                    Circle()
-                        .fill(theme[.statusWorking])
-                        .frame(width: 6, height: 6)
-                        .phaseAnimator(motion.reduced ? [0.0] : [0.0, 1.0]) { dot, phase in
-                            dot.offset(y: -3 * phase).opacity(0.45 + 0.55 * phase)
-                        } animation: { _ in
-                            .easeInOut(duration: 0.45).delay(Double(index) * 0.15)
-                        }
-                }
-            }
-            Text("Working")
-                .font(type.secondary)
-                .foregroundStyle(theme[.textSecondary])
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Working")
-    }
-}
-
 #Preview("Transcript") {
-    TranscriptView(items: PreviewData.items, status: .working)
+    TranscriptView(items: PreviewData.items, status: .working, activity: .tool(.searching))
         .frame(width: 800, height: 700)
 }
 

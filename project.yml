@@ -15,6 +15,9 @@ packages:
   Markdown:
     url: https://github.com/swiftlang/swift-markdown
     from: "0.6.0"
+  ThinkingOrbs:
+    url: https://github.com/haplollc/ThinkingOrbs
+    from: "1.1.0"
 targets:
   Parabolic:
     type: application
@@ -23,6 +26,7 @@ targets:
     dependencies:
       - package: ParabolicKit
       - package: Markdown
+      - package: ThinkingOrbs
     info:
       path: Sources/Parabolic/Info.plist
       properties:

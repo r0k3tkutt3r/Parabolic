@@ -1,5 +1,6 @@
 import SwiftUI
 import ParabolicKit
+import ThinkingOrbs
 
 /// Display-only strings, icons and colors. Views never branch on harness kind for behavior.
 extension HarnessKind {
@@ -36,6 +37,41 @@ extension AgentStatus {
         case .awaitingApproval: .statusAwaiting
         case .finished: .statusFinished
         case .error: .statusError
+        }
+    }
+}
+
+extension AgentActivity {
+    var orb: OrbDesign {
+        switch self {
+        case .thinking: .breathing
+        case .reasoning: .solving
+        case .writing: .composing
+        case .awaitingApproval: .listening
+        case .tool(.reading), .tool(.searching), .tool(.browsing): .searching
+        case .tool(.editing): .shaping
+        case .tool(.running): .working
+        case .tool(.delegating), .tool(.planning): .weaving
+        case .tool(.compacting): .breathing
+        case .tool(.other): .connecting
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .thinking: "Thinking"
+        case .reasoning: "Reasoning"
+        case .writing: "Writing"
+        case .awaitingApproval: "Waiting for you"
+        case .tool(.reading): "Reading"
+        case .tool(.searching): "Searching"
+        case .tool(.browsing): "Searching the web"
+        case .tool(.editing): "Editing"
+        case .tool(.running): "Running a command"
+        case .tool(.delegating): "Running a subagent"
+        case .tool(.planning): "Planning"
+        case .tool(.compacting): "Compacting"
+        case .tool(.other): "Calling a tool"
         }
     }
 }

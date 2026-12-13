@@ -1,5 +1,6 @@
 import SwiftUI
 import ParabolicKit
+import ThinkingOrbs
 
 /// Who is replying, for the header over each reply. Display only.
 struct AgentIdentity: Equatable {
@@ -180,8 +181,12 @@ private struct ReasoningRow: View {
                 withAnimation(motion.spring) { isExpanded.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "brain")
-                        .symbolEffect(.pulse, isActive: isStreaming && !motion.reduced)
+                    if isStreaming {
+                        ThinkingOrb(.solving, size: .small, diameter: 14, isPaused: motion.reduced)
+                            .accessibilityHidden(true)
+                    } else {
+                        Image(systemName: "brain")
+                    }
                     Text(isStreaming ? "Thinking…" : "Thought process")
                     DisclosureChevron(isExpanded: isExpanded)
                 }
@@ -269,7 +274,8 @@ private struct ToolStep: View {
 
     @ViewBuilder private var statusMark: some View {
         if card.isRunning {
-            ProgressView().controlSize(.mini)
+            ThinkingOrb(AgentActivity.tool(card.call.activity).orb, size: .small, diameter: 16, isPaused: motion.reduced)
+                .accessibilityLabel("Running")
         } else if isError {
             Image(systemName: "xmark.circle.fill")
                 .foregroundStyle(theme[.errorTint])

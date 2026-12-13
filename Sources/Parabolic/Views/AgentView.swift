@@ -15,7 +15,8 @@ struct AgentView: View {
             if items.isEmpty && session.status != .working {
                 AgentWelcome(session: session, folder: workspace?.name)
             } else {
-                TranscriptView(items: items, status: session.status, keyTargetID: pending?.id)
+                TranscriptView(items: items, status: session.status, activity: session.transcript.activity,
+                               keyTargetID: pending?.id)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -35,7 +36,7 @@ struct AgentView: View {
         .navigationSubtitle(workspace?.name ?? "")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                StatusPill(status: session.status)
+                StatusPill(status: session.status, activity: session.transcript.activity)
                 if let folder = workspace?.folder {
                     Button("Show in Finder", systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([folder])
