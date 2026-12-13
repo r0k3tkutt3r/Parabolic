@@ -236,7 +236,10 @@ struct ItemNotification: Decodable {
 
 /// A `ThreadItem`, flattened: each `type` fills a different subset of these fields.
 struct ThreadItem: Decodable {
-    struct CommandAction: Decodable { let command: String? }
+    struct CommandAction: Decodable {
+        let type: String?
+        let command: String?
+    }
     struct FileUpdate: Decodable {
         struct Kind: Decodable { let type: String }
         let path: String

@@ -69,8 +69,28 @@ enum CodexFixture {
         let call = try #require(events.lazy.compactMap { e -> ToolCall? in
             if case .toolStarted(let c) = e { c } else { nil }
         }.first)
-        let input = try JSONSerialization.jsonObject(with: Data(call.inputJSON.utf8)) as? [String: String]
-        #expect(input?["command"] == "/bin/zsh -lc 'touch made.txt && test -f made.txt'")
+        let input = try JSONSerialization.jsonObject(with: Data(call.inputJSON.utf8)) as? [String: Any]
+        #expect(input?["command"] as? String == "/bin/zsh -lc 'touch made.txt && test -f made.txt'")
+    }
+
+    @Test(arguments: [
+        (#"[{"type":"search","command":"rg foo"}]"#, ToolActivity.searching),
+        (#"[{"type":"read","command":"cat a"},{"type":"read","command":"cat b"}]"#, .reading),
+        (#"[{"type":"listFiles","command":"ls"},{"type":"search","command":"rg x"}]"#, .searching),
+        (#"[{"type":"read","command":"cat a"},{"type":"search","command":"rg x"}]"#, .running),
+        (#"[{"type":"unknown","command":"make"}]"#, .running),
+        ("[]", .running),
+    ])
+    func aCommandIsNamedForWhatItsActionsDo(actions: String, expected: ToolActivity) throws {
+        var parser = CodexEventParser()
+        let line = try #require(CodexLine("""
+        {"method":"item/started","params":{"item":{"type":"commandExecution","id":"exec-1","command":"/bin/zsh -lc 'x'","cwd":"/w","commandActions":\(actions),"status":"inProgress"},"threadId":"t","turnId":"u"}}
+        """))
+        let call = try #require(parser.parse(line).compactMap { e -> ToolCall? in
+            if case .toolStarted(let c) = e { c } else { nil }
+        }.first)
+        #expect(call.name == "Shell")
+        #expect(call.activity == expected)
     }
 
     @Test func anApprovalNobodyAnsweredLapsesWhenTheServerResolvesIt() throws {

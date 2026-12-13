@@ -154,7 +154,9 @@ struct CodexEventParser: Sendable {
     private func toolCall(_ item: ThreadItem) -> ToolCall? {
         switch item.type {
         case "commandExecution":
-            let input = JSONValue.object(["command": .string(item.command ?? ""), "cwd": .string(item.cwd ?? "")])
+            let kinds = (item.commandActions ?? []).compactMap(\.type)
+            let input = JSONValue.object(["command": .string(item.command ?? ""), "cwd": .string(item.cwd ?? ""),
+                                          "actions": .array(kinds.map(JSONValue.string))])
             return ToolCall(id: item.id, name: "Shell", inputJSON: input.compactText,
                             summary: Self.commandSummary(item.command, actions: item.commandActions))
         case "fileChange":

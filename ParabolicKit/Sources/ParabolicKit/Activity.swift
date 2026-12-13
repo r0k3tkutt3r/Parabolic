@@ -1,0 +1,59 @@
+import Foundation
+
+/// What a running tool is doing, independent of which harness named it.
+public enum ToolActivity: Hashable, Sendable {
+    case reading, searching, browsing, editing, running, delegating, planning, compacting, other
+}
+
+/// What the agent is doing right now, for indicators that should say more than "working".
+public enum AgentActivity: Hashable, Sendable {
+    case thinking, reasoning, writing, tool(ToolActivity), awaitingApproval
+}
+
+extension ToolCall {
+    public var activity: ToolActivity {
+        switch name.lowercased() {
+        case "read", "notebookread": .reading
+        case "grep", "glob", "ls", "toolsearch": .searching
+        case "websearch", "webfetch": .browsing
+        case "edit", "multiedit", "write", "notebookedit": .editing
+        case "bash", "bashoutput", "shell": commandActivity
+        case "task", "agent": .delegating
+        case "todowrite", "exitplanmode": .planning
+        case "compact": .compacting
+        default: .other
+        }
+    }
+
+    /// Codex tags each shell command with what it does; a command that only reads or searches is that, not "running".
+    private var commandActivity: ToolActivity {
+        guard let data = inputJSON.data(using: .utf8),
+              let input = try? JSONDecoder().decode(JSONValue.self, from: data),
+              case .array(let actions)? = input["actions"] else { return .running }
+        let kinds = actions.compactMap(\.string)
+        guard !kinds.isEmpty, kinds.count == actions.count else { return .running }
+        if kinds.allSatisfy({ $0 == "read" }) { return .reading }
+        if kinds.allSatisfy({ $0 == "search" || $0 == "listFiles" }) { return .searching }
+        return .running
+    }
+}
+
+extension Transcript {
+    /// nil unless a turn is in flight. The last live row says what is happening; with none, the model is thinking.
+    public var activity: AgentActivity? {
+        switch status {
+        case .awaitingApproval: return .awaitingApproval
+        case .working: break
+        default: return nil
+        }
+        for item in items.reversed() {
+            switch item {
+            case .assistant(_, _, true): return .writing
+            case .reasoning(_, _, true): return .reasoning
+            case .tool(let card) where card.isRunning: return .tool(card.call.activity)
+            default: continue
+            }
+        }
+        return .thinking
+    }
+}
