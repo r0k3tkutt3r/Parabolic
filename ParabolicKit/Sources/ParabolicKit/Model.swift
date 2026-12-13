@@ -1,0 +1,152 @@
+import Foundation
+
+public enum HarnessKind: String, Codable, Sendable, CaseIterable {
+    case claude, codex
+}
+
+public struct AgentID: Hashable, Codable, Sendable, CustomStringConvertible {
+    public let raw: UUID
+    public init(_ raw: UUID = UUID()) { self.raw = raw }
+    public var description: String { raw.uuidString.lowercased() }
+}
+
+public struct Workspace: Identifiable, Hashable, Codable, Sendable {
+    public let id: UUID
+    public var folder: URL
+    public var name: String { folder.lastPathComponent }
+    public init(id: UUID = UUID(), folder: URL) { self.id = id; self.folder = folder }
+}
+
+/// What persists in workspaces.json for one agent.
+public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
+    public let id: AgentID
+    public var name: String
+    public var harness: HarnessKind
+    public var model: String
+    public var workspaceID: UUID
+    /// Harness session/thread id, set once the harness reports it; used to resume.
+    public var sessionID: String?
+    public var createdAt: Date
+
+    public init(id: AgentID = AgentID(), name: String, harness: HarnessKind, model: String,
+                workspaceID: UUID, sessionID: String? = nil, createdAt: Date = .now) {
+        self.id = id; self.name = name; self.harness = harness; self.model = model
+        self.workspaceID = workspaceID; self.sessionID = sessionID; self.createdAt = createdAt
+    }
+}
+
+public enum AgentStatus: String, Codable, Sendable {
+    case idle, working, awaitingApproval, finished, error
+}
+
+public struct SessionRef: Hashable, Codable, Sendable {
+    public let id: String
+    public init(id: String) { self.id = id }
+}
+
+public struct ToolCall: Hashable, Codable, Sendable {
+    public let id: String
+    public let name: String
+    /// Raw input JSON as the harness sent it.
+    public let inputJSON: String
+    /// One-line human summary (a path, a command), computed by the harness so views stay harness-agnostic.
+    public let summary: String
+    public init(id: String, name: String, inputJSON: String, summary: String) {
+        self.id = id; self.name = name; self.inputJSON = inputJSON; self.summary = summary
+    }
+}
+
+public struct ToolResult: Hashable, Codable, Sendable {
+    public let output: String
+    public let isError: Bool
+    public init(output: String, isError: Bool) { self.output = output; self.isError = isError }
+}
+
+public struct ApprovalID: Hashable, Codable, Sendable {
+    public let raw: String
+    public init(_ raw: String) { self.raw = raw }
+}
+
+public struct Approval: Hashable, Codable, Sendable {
+    public let id: ApprovalID
+    public let tool: String
+    public let summary: String
+    public init(id: ApprovalID, tool: String, summary: String) { self.id = id; self.tool = tool; self.summary = summary }
+}
+
+public enum ApprovalDecision: String, Codable, Sendable {
+    case allowOnce, allowForSession, deny
+}
+
+public struct TurnSummary: Hashable, Codable, Sendable {
+    public let finalText: String
+    public let inputTokens: Int?
+    public let outputTokens: Int?
+    public let costUSD: Double?
+    public let durationMs: Int?
+    public let interrupted: Bool
+    public init(finalText: String, inputTokens: Int? = nil, outputTokens: Int? = nil,
+                costUSD: Double? = nil, durationMs: Int? = nil, interrupted: Bool = false) {
+        self.finalText = finalText; self.inputTokens = inputTokens; self.outputTokens = outputTokens
+        self.costUSD = costUSD; self.durationMs = durationMs; self.interrupted = interrupted
+    }
+}
+
+/// The normalized event model. Nothing above the harness boundary sees CLI JSON.
+public enum AgentEvent: Hashable, Codable, Sendable {
+    case sessionStarted(SessionRef, model: String)
+    case userMessage(id: String, text: String)
+    case assistantDelta(id: String, text: String)
+    case assistantMessage(id: String, text: String)
+    case reasoningDelta(id: String, text: String)
+    case toolStarted(ToolCall)
+    case toolOutput(id: String, chunk: String)
+    case toolFinished(id: String, result: ToolResult)
+    case fileChange(id: String, path: String, diff: String?)
+    case approvalRequested(Approval)
+    case turnCompleted(TurnSummary)
+    case turnFailed(String)
+    case status(AgentStatus)
+    /// An event the parser did not recognize, kept raw so protocol drift is visible.
+    case unknown(type: String, raw: String)
+
+    /// Streaming deltas are rebuilt from the final message; they are not persisted.
+    public var isPersisted: Bool {
+        switch self {
+        case .assistantDelta, .reasoningDelta, .toolOutput: false
+        default: true
+        }
+    }
+}
+
+public struct AgentConfig: Sendable {
+    public let agentID: AgentID
+    public let folder: URL
+    public let model: String
+    /// Non-nil resumes this harness session instead of starting a new one.
+    public let resume: SessionRef?
+    public init(agentID: AgentID, folder: URL, model: String, resume: SessionRef?) {
+        self.agentID = agentID; self.folder = folder; self.model = model; self.resume = resume
+    }
+}
+
+public struct UserInput: Sendable {
+    public let text: String
+    public init(text: String) { self.text = text }
+}
+
+public enum HarnessAction: Sendable {
+    case compact
+}
+
+public protocol Harness: Sendable {
+    var kind: HarnessKind { get }
+    func start(_ config: AgentConfig) async throws -> SessionRef?
+    func send(_ input: UserInput) async throws
+    func interrupt() async throws
+    func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws
+    func perform(_ action: HarnessAction) async throws
+    /// Terminates the underlying process. Idempotent.
+    func stop() async
+    var events: AsyncStream<AgentEvent> { get }
+}
