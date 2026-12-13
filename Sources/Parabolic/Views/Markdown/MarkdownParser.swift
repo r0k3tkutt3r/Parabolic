@@ -1,5 +1,6 @@
 import Foundation
 import Markdown
+import ParabolicKit
 
 // This file deliberately does not import SwiftUI: swift-markdown's Text, Link, Image and Table
 // would collide with SwiftUI's. The views consume only MarkdownBlock.
@@ -85,7 +86,7 @@ enum MarkdownParser {
             return adding(.strikethrough, to: inline(s))
         case let l as Markdown.Link:
             var s = inline(l)
-            if let url = l.destination.flatMap({ URL(string: $0) }) { s.link = url }
+            if let url = LinkPolicy.url(l.destination) { s.link = url }
             return s
         case let i as Markdown.Image:
             return AttributedString(i.plainText)
