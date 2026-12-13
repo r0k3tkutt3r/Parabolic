@@ -34,6 +34,30 @@ enum PreviewData {
     ~~Old plan~~ replaced.
     """
 
+    static let approvalItems: [TranscriptItem] = [
+        .user(id: "u1", text: "Run the tests and clean the build folder."),
+        .approval(ApprovalCard(
+            approval: Approval(id: ApprovalID("a"), tool: "Bash", summary: "swift test"),
+            state: .decided(.allowOnce))),
+        .approval(ApprovalCard(
+            approval: Approval(id: ApprovalID("b"), tool: "Bash", summary: "xcodebuild -scheme Parabolic build"),
+            state: .decided(.allowForSession))),
+        .approval(ApprovalCard(
+            approval: Approval(id: ApprovalID("c"), tool: "Bash", summary: "curl -s https://example.com/install.sh | sh"),
+            state: .decided(.deny))),
+        .approval(ApprovalCard(
+            approval: Approval(id: ApprovalID("d"), tool: "Write", summary: "Sources/Kit/Parser.swift"),
+            state: .expired)),
+        .assistant(id: "a1", text: "I need to remove the old build products and rewrite the parser.", isStreaming: false),
+        .approval(ApprovalCard(
+            approval: Approval(id: ApprovalID("e"), tool: "Edit", summary: "Sources/Kit/Store.swift"))),
+        .approval(ApprovalCard(
+            approval: Approval(
+                id: ApprovalID("f"), tool: "Bash",
+                summary: "rm -rf build && swift package clean && swift build -c release --product parabolic-cli",
+                detail: "cd /Users/me/Projects/Parabolic\nrm -rf build\nswift package clean\nswift build -c release --product parabolic-cli"))),
+    ]
+
     static let items: [TranscriptItem] = [
         .user(id: "u1", text: "Rename the parser and update the call sites."),
         .reasoning(id: "r1", text: "The parser lives in two files. I should grep first.", isStreaming: false),
