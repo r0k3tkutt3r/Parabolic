@@ -50,23 +50,23 @@ public actor ClaudeHarness: Harness {
         ledger.record(child.pid)
         self.child = child
         Task.detached { [continuation] in
-            async let stderr = child.stderrTail()
             var parser = ClaudeEventParser()
-            await child.forEachLine { line in
+            let exit = await child.readUntilExit { line in
                 for event in parser.parse(line: line) { continuation.yield(event) }
             }
-            let status = await child.waitForExit()
-            await self.exited(child, status: status, stderr: await stderr)
+            await self.exited(child, exit)
         }
         // Claude reports its session id with the first turn, not at launch.
         return config.resume
     }
 
-    private func exited(_ exitedChild: ChildProcess, status: Int32, stderr: String) {
+    private func exited(_ exitedChild: ChildProcess, _ exit: ChildProcess.Exit) {
+        // Tool subprocesses outlive the CLI in its group; with the CLI gone nothing would stop them.
+        exitedChild.signalGroup(SIGKILL)
         ledger.forget(exitedChild.pid)
         if !stopping {
-            let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            continuation.yield(.turnFailed("Claude exited (\(Self.describe(status)))" + (detail.isEmpty ? "" : ":\n\(detail)")))
+            let detail = exit.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            continuation.yield(.turnFailed("Claude exited (\(Self.describe(exit.status)))" + (detail.isEmpty ? "" : ":\n\(detail)")))
             continuation.yield(.status(.error))
         }
         child = nil

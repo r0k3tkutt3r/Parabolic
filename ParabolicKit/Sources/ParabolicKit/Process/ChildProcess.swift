@@ -71,22 +71,29 @@ struct ChildProcess: Sendable {
         kill(-pid, signal)
     }
 
-    /// Exit status from waitpid; call once stdout has closed, so the wait is brief.
-    func waitForExit() async -> Int32 {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global().async {
-                var status: Int32 = 0
-                while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
-                continuation.resume(returning: status)
-            }
-        }
+    struct Exit: Sendable {
+        let status: Int32
+        /// The last bytes the child wrote to stderr.
+        let stderr: String
     }
 
-    /// Calls `body` with each newline-terminated line of stdout. Splits on 0x0A only: JSON text may
-    /// legally contain U+2028, which `AsyncLineSequence` would treat as a line break.
-    func forEachLine(_ body: (String) -> Void) async {
+    /// Feeds each stdout line to `body` until the child exits. Exit, not pipe EOF, ends the read: a
+    /// grandchild that inherited stdout or stderr (a dev server a tool started) can hold the pipes
+    /// open long after the child is gone. Splits on 0x0A only: JSON text may legally contain U+2028,
+    /// which `AsyncLineSequence` would treat as a line break.
+    func readUntilExit(_ body: (String) -> Void) async -> Exit {
+        let out = PipeReader(stdout), err = PipeReader(stderr)
+        let status = Task { await waitForExit() }
+        let closer = Task {
+            _ = await status.value
+            // Time for the readers to drain what the child wrote just before it exited.
+            try? await Task.sleep(for: .milliseconds(300))
+            out.close()
+            err.close()
+        }
+        async let tail = Self.tail(of: err.chunks)
         var line: [UInt8] = []
-        for await chunk in Self.chunks(of: stdout) {
+        for await chunk in out.chunks {
             var rest = chunk[...]
             while let newline = rest.firstIndex(of: 0x0A) {
                 line.append(contentsOf: rest[..<newline])
@@ -97,38 +104,62 @@ struct ChildProcess: Sendable {
             line.append(contentsOf: rest)
         }
         if !line.isEmpty { body(String(decoding: line, as: UTF8.self)) }
+        let stderr = await tail
+        closer.cancel()
+        return Exit(status: await status.value, stderr: stderr)
     }
 
-    /// The last `limit` bytes of stderr, read until the child closes it.
-    func stderrTail(limit: Int = 8192) async -> String {
+    /// Exit status from waitpid, on a thread of its own so it never waits on the pipes.
+    func waitForExit() async -> Int32 {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                var status: Int32 = 0
+                while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+                continuation.resume(returning: status)
+            }
+        }
+    }
+
+    private static func tail(of chunks: AsyncStream<[UInt8]>, limit: Int = 8192) async -> String {
         var tail: [UInt8] = []
-        for await chunk in Self.chunks(of: stderr) {
+        for await chunk in chunks {
             tail.append(contentsOf: chunk)
             if tail.count > limit * 2 { tail.removeFirst(tail.count - limit) }
         }
         return String(decoding: tail.suffix(limit), as: UTF8.self)
     }
+}
 
-    /// Blocking reads on a dedicated thread: each chunk arrives as soon as the child writes it.
-    private static func chunks(of handle: FileHandle) -> AsyncStream<[UInt8]> {
-        AsyncStream { continuation in
-            Thread {
-                let fd = handle.fileDescriptor
-                var buffer = [UInt8](repeating: 0, count: 65536)
-                while true {
-                    let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
-                    if n > 0 {
-                        continuation.yield(Array(buffer[..<n]))
-                    } else if n < 0 && errno == EINTR {
-                        continue
-                    } else {
-                        break
-                    }
-                }
-                continuation.finish()
-            }.start()
+/// Drains a pipe from a dispatch source rather than a blocked thread, so it can be closed while
+/// another process still holds the write end.
+private final class PipeReader: Sendable {
+    let chunks: AsyncStream<[UInt8]>
+    private let source: any DispatchSourceRead
+
+    init(_ handle: FileHandle) {
+        let fd = handle.fileDescriptor
+        let (chunks, continuation) = AsyncStream<[UInt8]>.makeStream()
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: DispatchQueue(label: "ChildProcess.pipe"))
+        source.setEventHandler {
+            var buffer = [UInt8](repeating: 0, count: 65536)
+            let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            if n > 0 {
+                continuation.yield(Array(buffer[..<n]))
+            } else if n == 0 || (errno != EINTR && errno != EAGAIN) {
+                source.cancel()
+            }
         }
+        // Holding the handle keeps the descriptor open until the source stops reading it.
+        source.setCancelHandler { [handle] in
+            _ = handle
+            continuation.finish()
+        }
+        source.activate()
+        self.chunks = chunks
+        self.source = source
     }
+
+    func close() { source.cancel() }
 }
 
 /// The user's login-shell environment, read once. A GUI app launched from Finder gets a bare
