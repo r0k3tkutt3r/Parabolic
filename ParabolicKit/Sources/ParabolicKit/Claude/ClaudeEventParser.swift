@@ -44,22 +44,28 @@ public struct ClaudeEventParser: Sendable {
     public init() {}
 
     public mutating func parse(line: String) -> [AgentEvent] {
-        guard !line.allSatisfy(\.isWhitespace) else { return [] }
-        guard let decoded = try? JSONDecoder().decode(ClaudeLine.self, from: Data(line.utf8)) else {
-            return [.unknown(type: "invalid-json", raw: line)]
-        }
-        // Subagent (Task tool) internals stream with a parent id; the parent's tool card covers them.
-        if decoded.parentToolUseID != nil { return [] }
-        return parse(decoded, raw: line)
+        parse(ClaudeLine(json: line), raw: line)
     }
 
-    private mutating func parse(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
+    /// For a caller that has already decoded the line; nil means it wasn't valid JSON.
+    mutating func parse(_ decoded: ClaudeLine?, raw: String) -> [AgentEvent] {
+        guard !raw.allSatisfy(\.isWhitespace) else { return [] }
+        guard let decoded else { return [.unknown(type: "invalid-json", raw: raw)] }
+        // Subagent (Task tool) internals stream with a parent id; the parent's tool card covers them.
+        if decoded.parentToolUseID != nil { return [] }
+        return route(decoded, raw: raw)
+    }
+
+    private mutating func route(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
         switch line.type {
         case "system": system(line, raw: raw)
         case "stream_event": line.event.map { stream($0, message: line.apiMessageID, raw: raw) } ?? []
         case "assistant": line.message.map { opening() + assistant($0, raw: raw) } ?? [.unknown(type: line.type, raw: raw)]
         case "user": line.message.map { opening() + user($0) } ?? [.unknown(type: line.type, raw: raw)]
         case "result": result(line)
+        case "control_request": controlRequest(line, raw: raw)
+        case "control_cancel_request":
+            line.requestID.map { [.approvalResolved(id: ApprovalID($0), decision: nil)] } ?? [.unknown(type: line.type, raw: raw)]
         case let type where Self.ignoredTypes.contains(type): []
         default: [.unknown(type: line.type, raw: raw)]
         }
@@ -69,6 +75,20 @@ public struct ClaudeEventParser: Sendable {
         guard case .idle = turn else { return [] }
         turn = .open(interrupted: false)
         return [.status(.working)]
+    }
+
+    private func controlRequest(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
+        guard let id = line.requestID, let request = line.request else { return [.unknown(type: line.type, raw: raw)] }
+        guard request.subtype == "can_use_tool", let tool = request.toolName else {
+            return [.unknown(type: "control_request/\(request.subtype)", raw: raw)]
+        }
+        let input = request.input ?? .object([:])
+        let detail = [request.description, ToolSummary.overflow(tool: tool, input: input)]
+            .compactMap { $0?.isEmpty == false ? $0 : nil }
+            .joined(separator: "\n\n")
+        return [.approvalRequested(Approval(id: ApprovalID(id), tool: request.displayName ?? tool,
+                                            summary: ToolSummary.line(tool: tool, input: input, cwd: cwd),
+                                            detail: detail.isEmpty ? nil : detail))]
     }
 
     private mutating func system(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
@@ -214,6 +234,12 @@ enum ToolSummary {
             return truncated(String(firstLine.dropFirst(cwd.count + 1)))
         }
         return truncated(firstLine)
+    }
+
+    /// The input's primary value in full, when the one-line summary cuts it short.
+    static func overflow(tool: String, input: JSONValue) -> String? {
+        let value = primaryField[tool].flatMap { input[$0]?.string } ?? input.compactText
+        return value.contains("\n") || value.count > maxLength ? value : nil
     }
 
     private static func truncated(_ s: String) -> String {
