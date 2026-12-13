@@ -16,9 +16,6 @@ extension HarnessKind {
         case .codex: "chevron.left.forwardslash.chevron.right"
         }
     }
-
-    /// Gates the new-agent picker until the Codex harness lands in M2.
-    var isAvailable: Bool { self == .claude }
 }
 
 extension AgentStatus {
@@ -31,6 +28,9 @@ extension AgentStatus {
         case .error: "Error"
         }
     }
+
+    /// A turn is in flight, so a message steers it and the composer offers Stop.
+    var isMidTurn: Bool { self == .working || self == .awaitingApproval }
 
     var color: Color {
         switch self {
