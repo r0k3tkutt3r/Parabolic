@@ -4,6 +4,8 @@ import ParabolicKit
 struct TranscriptView: View {
     let items: [TranscriptItem]
     let status: AgentStatus
+    /// The pending approval Return and Escape answer, if any.
+    var keyTargetID: String?
 
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isNearBottom = true
@@ -12,7 +14,7 @@ struct TranscriptView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 ForEach(items) { item in
-                    TranscriptRow(item: item).equatable()
+                    TranscriptRow(item: item, isKeyTarget: item.id == keyTargetID).equatable()
                 }
                 if status == .working {
                     HStack(spacing: 8) {
@@ -56,5 +58,11 @@ struct TranscriptView: View {
 
 #Preview("Transcript") {
     TranscriptView(items: PreviewData.items, status: .working)
+        .frame(width: 800, height: 700)
+}
+
+#Preview("Approvals") {
+    TranscriptView(items: PreviewData.approvalItems, status: .awaitingApproval,
+                   keyTargetID: PreviewData.approvalItems.newestPendingApproval?.id)
         .frame(width: 800, height: 700)
 }

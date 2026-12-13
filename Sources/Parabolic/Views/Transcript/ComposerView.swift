@@ -1,8 +1,13 @@
 import SwiftUI
 import AppKit
+import ParabolicKit
 
 struct ComposerView: View {
+    /// A turn is in flight. Sending still works and steers it.
     let isWorking: Bool
+    /// Non-nil while an approval card waits. Return and Escape answer it, but only while the box
+    /// is empty, so they never swallow a newline or a keystroke of a message being typed.
+    var answerPending: ((ApprovalDecision) -> Void)?
     let onSend: (String) -> Void
     let onStop: () -> Void
 
@@ -12,10 +17,10 @@ struct ComposerView: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            ComposerTextView(text: $text, onSend: send)
+            ComposerTextView(text: $text, onSend: send, answerPending: answerPending)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
-                        Text(isWorking ? "Working…" : "Message  (⌘↩ to send)")
+                        Text(placeholder)
                             .foregroundStyle(.tertiary)
                             .padding(.leading, ComposerTextView.horizontalInset + 5)
                             .padding(.top, ComposerTextView.verticalInset)
@@ -36,31 +41,39 @@ struct ComposerView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private var placeholder: String {
+        if answerPending != nil { return "↩ allow once, ⎋ deny, or steer the task (⌘↩)" }
+        return isWorking ? "Steer the current task (⌘↩)" : "Message  (⌘↩ to send)"
+    }
+
     @ViewBuilder private var actionButton: some View {
         if isWorking {
             Button(action: onStop) {
                 Image(systemName: "stop.circle.fill").font(.title)
             }
             .help("Stop")
-        } else {
+        }
+        if !isWorking || !trimmed.isEmpty {
             Button(action: send) {
                 Image(systemName: "arrow.up.circle.fill").font(.title)
             }
             .disabled(trimmed.isEmpty)
-            .help("Send (⌘↩)")
+            .help(isWorking ? "Steer (⌘↩)" : "Send (⌘↩)")
         }
     }
 
     private func send() {
-        guard !isWorking, !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return }
         onSend(trimmed)
         text = ""
     }
 }
 
-// Interprets ⌘↩ as send; ↩ and ⌥↩ fall through to the text view and insert a newline.
+// Interprets ⌘↩ as send; ↩ and ⌥↩ fall through to the text view and insert a newline, unless an
+// approval is pending and the box is empty, when ↩ and ⎋ answer it.
 final class SendingTextView: NSTextView {
     var onSend: (() -> Void)?
+    var answerPending: ((ApprovalDecision) -> Void)?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -79,8 +92,21 @@ final class SendingTextView: NSTextView {
     override func keyDown(with event: NSEvent) {
         if isSendKey(event) {
             onSend?()
+        } else if let decision = approvalDecision(for: event) {
+            answerPending?(decision)
         } else {
             super.keyDown(with: event)
+        }
+    }
+
+    private func approvalDecision(for event: NSEvent) -> ApprovalDecision? {
+        guard answerPending != nil, string.isEmpty, !hasMarkedText(),
+              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        else { return nil }
+        switch event.keyCode {
+        case 36, 76: return .allowOnce
+        case 53: return .deny
+        default: return nil
         }
     }
 
@@ -95,6 +121,7 @@ final class SendingTextView: NSTextView {
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     let onSend: () -> Void
+    let answerPending: ((ApprovalDecision) -> Void)?
 
     static let horizontalInset: CGFloat = 4
     static let verticalInset: CGFloat = 6
@@ -107,6 +134,7 @@ struct ComposerTextView: NSViewRepresentable {
         let textView = SendingTextView(frame: .zero)
         textView.delegate = context.coordinator
         textView.onSend = onSend
+        textView.answerPending = answerPending
         textView.font = Self.font
         textView.textColor = .textColor
         textView.isRichText = false
@@ -133,6 +161,7 @@ struct ComposerTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? SendingTextView else { return }
         textView.onSend = onSend
+        textView.answerPending = answerPending
         if textView.string != text { textView.string = text }
     }
 
@@ -164,6 +193,7 @@ struct ComposerTextView: NSViewRepresentable {
     VStack {
         ComposerView(isWorking: false, onSend: { _ in }, onStop: {})
         ComposerView(isWorking: true, onSend: { _ in }, onStop: {})
+        ComposerView(isWorking: true, answerPending: { _ in }, onSend: { _ in }, onStop: {})
     }
     .frame(width: 700)
 }

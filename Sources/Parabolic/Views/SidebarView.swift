@@ -67,10 +67,17 @@ struct AgentRow: View {
                 .help(status.label)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).lineLimit(1)
-                Text(model)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if status == .awaitingApproval {
+                    Text(status.label)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(status.color)
+                        .lineLimit(1)
+                } else {
+                    Text(model)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         }
     }

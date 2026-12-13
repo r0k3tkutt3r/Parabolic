@@ -7,8 +7,10 @@ struct NewAgentSheet: View {
     @Environment(\.dismiss) private var dismiss
     let onCreate: (AgentID) -> Void
 
-    @State private var harness: HarnessKind = .claude
-    @State private var model = AgentStore.models(for: .claude).first ?? ""
+    private static let firstHarness = HarnessKind.allCases[0]
+
+    @State private var harness = Self.firstHarness
+    @State private var model = AgentStore.models(for: Self.firstHarness).first ?? ""
     @State private var folder: URL?
     @State private var name = ""
 
@@ -17,16 +19,17 @@ struct NewAgentSheet: View {
             Form {
                 Picker("Agent", selection: $harness) {
                     ForEach(HarnessKind.allCases, id: \.self) { kind in
-                        Label(kind.isAvailable ? kind.displayName : "\(kind.displayName)  (coming in M2)",
-                              systemImage: kind.symbol)
-                            .tag(kind)
-                            .disabled(!kind.isAvailable)
+                        Label(kind.displayName, systemImage: kind.symbol).tag(kind)
                     }
                 }
                 .pickerStyle(.radioGroup)
 
-                Picker("Model", selection: $model) {
-                    ForEach(AgentStore.models(for: harness), id: \.self) { Text($0).tag($0) }
+                if models.isEmpty {
+                    TextField("Model", text: $model, prompt: Text("Model name"))
+                } else {
+                    Picker("Model", selection: $model) {
+                        ForEach(models, id: \.self) { Text($0).tag($0) }
+                    }
                 }
 
                 LabeledContent("Folder") {
@@ -53,14 +56,17 @@ struct NewAgentSheet: View {
                 Button("Create", action: create)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
-                    .disabled(folder == nil || model.isEmpty)
+                    .disabled(folder == nil || model.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding([.horizontal, .bottom], 20)
         }
         .frame(width: 460)
         .onAppear { folder = folder ?? store.workspaces.last?.folder }
-        .onChange(of: harness) { model = AgentStore.models(for: harness).first ?? "" }
+        .onChange(of: harness) { model = models.first ?? "" }
     }
+
+    /// Empty until a harness reports its models; the sheet then takes a typed name.
+    private var models: [String] { AgentStore.models(for: harness) }
 
     /// Recent workspace folders, newest first, plus a folder picked from the panel.
     private var folderOptions: [URL] {
@@ -87,7 +93,8 @@ struct NewAgentSheet: View {
     private func create() {
         guard let folder else { return }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        let session = store.createAgent(harness: harness, model: model, folder: folder,
+        let session = store.createAgent(harness: harness, model: model.trimmingCharacters(in: .whitespaces),
+                                        folder: folder,
                                         name: trimmed.isEmpty ? nil : trimmed)
         onCreate(session.id)
         dismiss()

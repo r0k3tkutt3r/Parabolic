@@ -3,6 +3,7 @@ import ParabolicKit
 
 struct TranscriptRow: View, Equatable {
     let item: TranscriptItem
+    var isKeyTarget = false
 
     var body: some View {
         switch item {
@@ -22,8 +23,8 @@ struct TranscriptRow: View, Equatable {
             ReasoningRow(text: text, isStreaming: isStreaming)
         case .tool(let card):
             ToolCardView(card: card)
-        case .approval:
-            EmptyView()
+        case .approval(let card):
+            ApprovalCardView(card: card, isKeyTarget: isKeyTarget)
         case .turnEnd(_, let summary):
             TurnEndRow(summary: summary)
         case .failure(_, let message):
@@ -135,7 +136,7 @@ private struct TurnEndRow: View {
 }
 
 /// Selectable monospaced text that scrolls once it passes `maxHeight`.
-private struct MonospacedText: View {
+struct MonospacedText: View {
     let text: String
     var maxHeight: CGFloat?
 

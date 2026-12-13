@@ -5,17 +5,22 @@ struct AgentView: View {
     @Environment(AgentStore.self) private var store
     let session: AgentSession
 
+    private var items: [TranscriptItem] { session.transcript.items }
+    private var pending: ApprovalCard? { items.newestPendingApproval }
+
     var body: some View {
         VStack(spacing: 0) {
-            if session.transcript.items.isEmpty && session.status != .working {
+            if items.isEmpty && session.status != .working {
                 emptyState
             } else {
-                TranscriptView(items: session.transcript.items, status: session.status)
+                TranscriptView(items: items, status: session.status, keyTargetID: pending?.id)
             }
-            ComposerView(isWorking: session.status == .working,
+            ComposerView(isWorking: session.status.isMidTurn,
+                         answerPending: pending.map { card in { session.respond(to: card.approval.id, $0) } },
                          onSend: { session.send($0) },
                          onStop: { session.interrupt() })
         }
+        .environment(\.respondToApproval, ApprovalResponder(key: session.id) { session.respond(to: $0, $1) })
         .navigationTitle(session.record.name)
         .navigationSubtitle(session.record.model)
     }
