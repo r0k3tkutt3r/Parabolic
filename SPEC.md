@@ -102,9 +102,15 @@ Make it look professionally designed, and close to the Claude desktop app's layo
 - **Glass**: sidebar and composer use the system Liquid Glass material (`.glassEffect` / `NSVisualEffectView` fallback); the transcript sits on a quiet solid surface so text contrast never depends on what's behind the window.
 - **Motion**: spring animations (`.spring(response: 0.35, dampingFraction: 0.85)` as the house curve) for pane open/close, tool-card expand, and message arrival. Streaming text appends without layout jumps. Honour Reduce Motion.
 - **Fonts**: Settings has a transcript font and a code font (`NSFontManager` family picker + size). All agent output renders in them, live-updating open transcripts.
+- **Settings window** (⌘,): everything the user sees or picks by default is customizable here, and every change applies live with no relaunch. Sections:
+  - **Appearance**: theme (light, dark, system, plus user themes), accent color, and every semantic color the views use (surfaces, text, user bubble, status dots, tool-card and approval tints, diff add/remove). Views read colors only from one theme token set, never literals, so a theme is a plain JSON file of tokens in Application Support that users can copy and edit. Glass intensity and Reduce Motion override.
+  - **Fonts**: transcript font, code font, UI size.
+  - **Agents**: default harness, default model per harness, default permission mode per harness (including each harness's auto mode, see M13), default folder.
+  - **Composer**: send key (⌘↩ or ↩) and the default slash-command set (M6).
+  - Later milestones add their own sections (notifications in M5, filters in M7, updates in M12) to the same window instead of scattering toggles.
 - **Performance**: a 2,000-message transcript scrolls at display refresh rate. Use a lazy list keyed by event id; never re-layout earlier messages on a delta.
 
-**Done when** the transcript font change applies live to every open pane, and a 2,000-message synthetic transcript scrolls without dropped frames in Instruments' Animation Hitches template.
+**Done when** the transcript font change and a theme color change apply live to every open pane, new agents pick up the default model set in Settings, and a 2,000-message synthetic transcript scrolls without dropped frames in Instruments' Animation Hitches template.
 
 ### M4: Split view and finish highlighting
 
@@ -213,7 +219,7 @@ The user wants every agent to do what the Claude Code CLI and desktop app do. Mo
 
 ## Out of MVP
 
-Defer until every milestone above is done: MCP server management UI, multi-window, themes beyond light/dark, editing chain templates in UI (edit the JSON), a terminal pane, cost dashboards, cloud sync.
+Defer until every milestone above is done: MCP server management UI, multi-window, editing chain templates in UI (edit the JSON), a terminal pane, cost dashboards, cloud sync.
 
 ## Working rules
 
