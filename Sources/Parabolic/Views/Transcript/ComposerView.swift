@@ -13,13 +13,6 @@ struct ComposerView: View {
     let onSend: (String) -> Void
     let onStop: () -> Void
 
-    /// The agent's model and what it may switch to. Switching waits for the turn to end.
-    struct ModelChoice {
-        var current: String
-        var options: [String]
-        var change: (String) -> Void
-    }
-
     @State private var text = ""
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
@@ -47,7 +40,7 @@ struct ComposerView: View {
                 }
             HStack(spacing: 8) {
                 if let harness { HarnessBadge(kind: harness) }
-                if let model { modelMenu(model) }
+                if let model { ModelPickerButton(choice: model, isDisabled: isWorking) }
                 Spacer(minLength: 0)
                 if !trimmed.isEmpty {
                     Text("\(sendKey.glyph) to \(isWorking ? "steer" : "send")")
@@ -74,28 +67,6 @@ struct ComposerView: View {
     private var placeholder: String {
         if answerPending != nil { return "↩ allow once, ⎋ deny, or steer the task (\(sendKey.glyph))" }
         return isWorking ? "Steer the current task" : "Message"
-    }
-
-    private func modelMenu(_ model: ModelChoice) -> some View {
-        Menu {
-            ForEach(model.options, id: \.self) { option in
-                Button {
-                    model.change(option)
-                } label: {
-                    if option == model.current { Label(option, systemImage: "checkmark") } else { Text(option) }
-                }
-            }
-        } label: {
-            Text(model.current)
-                .font(type.caption.weight(.medium))
-                .foregroundStyle(theme[.textSecondary])
-        }
-        .menuStyle(.button)
-        .buttonStyle(.borderless)
-        .menuIndicator(.visible)
-        .fixedSize()
-        .disabled(isWorking || model.options.count < 2)
-        .help(isWorking ? "Change the model once this turn ends" : "Model for the next message")
     }
 
     @ViewBuilder private var actionButtons: some View {

@@ -10,6 +10,8 @@ actor CodexHarness: Harness {
     private var thread: String?
     /// The running turn, known from the turn/start answer before its turn/started arrives.
     private var turn: String?
+    /// Codex takes effort per turn, so each turn/start carries the one the agent was started with.
+    private var effort: String?
     private var stopped = false
 
     /// `untrusted` is what makes Codex ask before a command that writes, even inside the
@@ -32,6 +34,7 @@ actor CodexHarness: Harness {
         if let thread { return SessionRef(id: thread) }
         guard !stopped else { return config.resume }
         parser = CodexEventParser(folder: config.folder.path)
+        effort = config.effort
         let (inbox, sink) = AsyncStream<CodexAppServer.Signal>.makeStream()
         Task { for await signal in inbox { await self.receive(signal) } }
         let cwd = config.folder.path
@@ -72,7 +75,7 @@ actor CodexHarness: Harness {
                 // The turn ended before the steer landed; the message starts the next one.
             }
         }
-        let started = try await server.request("turn/start", TurnStartParams(threadId: thread, input: text),
+        let started = try await server.request("turn/start", TurnStartParams(threadId: thread, input: text, effort: effort),
                                                as: TurnStartResult.self)
         turn = started.turn.id
     }

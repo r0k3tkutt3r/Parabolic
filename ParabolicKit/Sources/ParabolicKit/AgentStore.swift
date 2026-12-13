@@ -8,6 +8,8 @@ public final class AgentSession: Identifiable {
     public internal(set) var record: AgentRecord
     public internal(set) var transcript = Transcript()
     public var status: AgentStatus { transcript.status }
+    /// What the running session said about fast mode; nil until it starts, or when it's simply off.
+    public private(set) var fastModeStatus: FastModeStatus?
 
     /// A running harness plus a token, so a late exit or queued call from a replaced harness
     /// can't act on its successor.
@@ -55,11 +57,17 @@ public final class AgentSession: Identifiable {
         enqueue(on: connection) { try await connection.harness.respond(to: approval, decision) }
     }
 
-    /// Takes effect on the next send, which resumes the same conversation on the new model.
-    /// Between turns only: a running turn keeps the model it started with.
-    public func setModel(_ model: String) {
-        guard model != record.model, !status.isMidTurn else { return }
-        record.model = model
+    /// Model, effort and fast mode take effect on the next send, which resumes the same
+    /// conversation with them. Between turns only: a running turn keeps what it started with.
+    public func setModel(_ model: String) { reconfigure { $0.model = model } }
+    public func setEffort(_ effort: String?) { reconfigure { $0.effort = effort } }
+    public func setFastMode(_ on: Bool) { reconfigure { $0.fastMode = on ? true : nil } }
+
+    private func reconfigure(_ change: (inout AgentRecord) -> Void) {
+        var updated = record
+        change(&updated)
+        guard updated != record, !status.isMidTurn else { return }
+        record = updated
         recordChanged()
         // On the call queue, so the next send's start waits for this stop: both name the same
         // session, and a late stop would detach the new harness from it.
@@ -89,7 +97,9 @@ public final class AgentSession: Identifiable {
         let connection = Connection(harness: makeHarness(record.harness), resuming: resume != nil)
         self.connection = connection
         sessionConfirmed = false
-        let config = AgentConfig(agentID: id, folder: folder, model: record.model, resume: resume)
+        let config = AgentConfig(agentID: id, folder: folder, model: record.model, resume: resume,
+                                 effort: record.effort, fastMode: record.fastMode == true)
+        fastModeStatus = nil
         Task { [weak self] in
             for await event in connection.harness.events { self?.receive(event, on: connection.token) }
             self?.ended(connection.token)
@@ -102,6 +112,7 @@ public final class AgentSession: Identifiable {
     private func receive(_ event: AgentEvent, on token: UUID) {
         guard connection?.token == token else { return }
         if case .sessionStarted = event { sessionConfirmed = true }
+        if case .fastMode(let status) = event { fastModeStatus = status }
         ingest(event)
     }
 
@@ -209,14 +220,9 @@ public final class AgentStore {
         }
     }
 
-    /// Codex's list arrives from the server; until then it's empty. Asking for any harness starts
-    /// the load, so the list is usually ready by the time someone switches the picker to Codex.
+    /// The main (not overflow) model ids, default first.
     public static func models(for kind: HarnessKind) -> [String] {
-        CodexModels.shared.load(from: codexServer)
-        return switch kind {
-        case .claude: ["opus", "sonnet", "haiku"]
-        case .codex: CodexModels.shared.ids
-        }
+        ModelCatalog.shared.options(for: kind).filter { !$0.isOverflow }.map(\.id)
     }
 
     public func agents(in workspace: Workspace) -> [AgentSession] {

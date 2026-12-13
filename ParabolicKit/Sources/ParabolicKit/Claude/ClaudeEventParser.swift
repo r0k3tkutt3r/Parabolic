@@ -100,10 +100,26 @@ public struct ClaudeEventParser: Sendable {
                 sessionID = id
                 events.append(.sessionStarted(SessionRef(id: id), model: line.model ?? ""))
             }
+            if let status = Self.fastMode(state: line.fastModeState, reason: line.fastModeDisabledReason) {
+                events.append(.fastMode(status))
+            }
             return events
         }
         if Self.ignoredSystemSubtypes.contains(subtype) || subtype.hasPrefix("hook_") { return [] }
         return [.unknown(type: "system/\(subtype)", raw: raw)]
+    }
+
+    /// Nil for the ordinary case, off because nobody asked; otherwise on, or refused and why.
+    static func fastMode(state: String?, reason: String?) -> FastModeStatus? {
+        guard let state else { return nil }
+        if state != "off" { return FastModeStatus(isOn: true) }
+        switch reason {
+        case nil, "sdk_opt_in_required": return nil
+        case "extra_usage_disabled":
+            return FastModeStatus(isOn: false, unavailableReason: "Fast mode needs extra usage turned on for your Claude account.")
+        case let other?:
+            return FastModeStatus(isOn: false, unavailableReason: "Claude didn't turn fast mode on (\(other.replacingOccurrences(of: "_", with: " "))).")
+        }
     }
 
     private mutating func stream(_ event: ClaudeLine.StreamEvent, message: String?, raw: String) -> [AgentEvent] {

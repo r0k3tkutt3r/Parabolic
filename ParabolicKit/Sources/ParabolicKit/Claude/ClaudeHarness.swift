@@ -41,6 +41,9 @@ public actor ClaudeHarness: Harness {
                     "--model", config.model,
                     "--permission-prompt-tool", "stdio"]
         if let resume = config.resume { args += ["--resume", resume.id] }
+        if let effort = config.effort { args += ["--effort", effort] }
+        // Fast mode is a setting, not a flag; the CLI reports in system/init whether it took.
+        if config.fastMode { args += ["--settings", #"{"fastMode":true}"#] }
         return args
     }
 

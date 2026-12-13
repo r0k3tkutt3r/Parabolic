@@ -27,6 +27,10 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     /// Harness session/thread id, set once the harness reports it; used to resume.
     public var sessionID: String?
     public var createdAt: Date
+    /// A reasoning effort the model lists, or nil for the model's own default.
+    public var effort: String?
+    /// Asks the harness for its faster tier; nil and false both mean off.
+    public var fastMode: Bool?
 
     public init(id: AgentID = AgentID(), name: String, harness: HarnessKind, model: String,
                 workspaceID: UUID, sessionID: String? = nil, createdAt: Date = .now) {
@@ -118,13 +122,15 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     case turnCompleted(TurnSummary)
     case turnFailed(String)
     case status(AgentStatus)
+    /// Reported at session start when fast mode is on, or was asked for and refused.
+    case fastMode(FastModeStatus)
     /// An event the parser did not recognize, kept raw so protocol drift is visible.
     case unknown(type: String, raw: String)
 
     /// Streaming deltas are rebuilt from the final message; they are not persisted.
     public var isPersisted: Bool {
         switch self {
-        case .assistantDelta, .reasoningDelta, .toolOutput: false
+        case .assistantDelta, .reasoningDelta, .toolOutput, .fastMode: false
         default: true
         }
     }
@@ -136,8 +142,43 @@ public struct AgentConfig: Sendable {
     public let model: String
     /// Non-nil resumes this harness session instead of starting a new one.
     public let resume: SessionRef?
-    public init(agentID: AgentID, folder: URL, model: String, resume: SessionRef?) {
+    public let effort: String?
+    public let fastMode: Bool
+    public init(agentID: AgentID, folder: URL, model: String, resume: SessionRef?,
+                effort: String? = nil, fastMode: Bool = false) {
         self.agentID = agentID; self.folder = folder; self.model = model; self.resume = resume
+        self.effort = effort; self.fastMode = fastMode
+    }
+}
+
+/// One model a harness offers, as the harness itself lists it.
+public struct ModelOption: Hashable, Sendable, Identifiable {
+    /// What the harness takes as its model argument.
+    public let id: String
+    public let displayName: String
+    public let detail: String?
+    public let isDefault: Bool
+    /// Older or rarer models, listed apart from the main ones.
+    public let isOverflow: Bool
+    public let efforts: [String]
+    public let defaultEffort: String?
+    public let supportsFastMode: Bool
+
+    public init(id: String, displayName: String, detail: String? = nil, isDefault: Bool = false,
+                isOverflow: Bool = false, efforts: [String] = [], defaultEffort: String? = nil,
+                supportsFastMode: Bool = false) {
+        self.id = id; self.displayName = displayName; self.detail = detail; self.isDefault = isDefault
+        self.isOverflow = isOverflow; self.efforts = efforts; self.defaultEffort = defaultEffort
+        self.supportsFastMode = supportsFastMode
+    }
+}
+
+/// Whether the harness is running its faster tier, and if it can't, why in words.
+public struct FastModeStatus: Hashable, Codable, Sendable {
+    public let isOn: Bool
+    public let unavailableReason: String?
+    public init(isOn: Bool, unavailableReason: String? = nil) {
+        self.isOn = isOn; self.unavailableReason = unavailableReason
     }
 }
 

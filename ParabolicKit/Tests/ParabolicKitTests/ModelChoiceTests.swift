@@ -1,0 +1,68 @@
+import Foundation
+import Testing
+@testable import ParabolicKit
+
+@Suite struct ModelChoiceTests {
+    @Test func claudesInitializeListBecomesThePickersModels() throws {
+        let line = try #require(Fixture.lines("initialize.jsonl").first)
+        let options = try #require(ClaudeModels.parse(line))
+        let main = options.filter { !$0.isOverflow }
+
+        #expect(main.map(\.id) == ["opus", "sonnet", "fable", "haiku"], "the default alias is a badge, not a row")
+        #expect(main.filter(\.isDefault).map(\.id) == ["opus"], "Default marks what the alias resolves to")
+        #expect(main.first?.displayName == "Opus 5.5")
+        #expect(main.first?.efforts == ["low", "medium", "high", "xhigh", "max"])
+        #expect(main.filter(\.supportsFastMode).map(\.id) == ["opus", "fable"])
+        #expect(options.contains { $0.isOverflow && $0.id == "claude-opus-4-6" }, "older models go under More models")
+        #expect(ClaudeModels.parse(#"{"type":"system","subtype":"init"}"#) == nil)
+    }
+
+    @Test func effortAndFastModeReachClaudesCommandLine() {
+        let folder = URL(filePath: "/tmp")
+        let plain = ClaudeHarness.arguments(for: AgentConfig(agentID: AgentID(), folder: folder, model: "opus", resume: nil))
+        #expect(!plain.contains("--effort") && !plain.contains("--settings"))
+
+        let tuned = ClaudeHarness.arguments(for: AgentConfig(agentID: AgentID(), folder: folder, model: "opus",
+                                                             resume: nil, effort: "high", fastMode: true))
+        let effort = try? #require(tuned.firstIndex(of: "--effort"))
+        #expect(effort.map { tuned[$0 + 1] } == "high")
+        let settings = try? #require(tuned.firstIndex(of: "--settings"))
+        #expect(settings.map { tuned[$0 + 1] } == #"{"fastMode":true}"#)
+    }
+
+    @Test func fastModeIsReportedOnlyWhenOnOrRefused() {
+        #expect(ClaudeEventParser.fastMode(state: "off", reason: "sdk_opt_in_required") == nil)
+        #expect(ClaudeEventParser.fastMode(state: "on", reason: nil) == FastModeStatus(isOn: true))
+        let refused = ClaudeEventParser.fastMode(state: "off", reason: "extra_usage_disabled")
+        #expect(refused?.isOn == false)
+        #expect(refused?.unavailableReason?.contains("extra usage") == true)
+    }
+
+    @Test func codexTurnsCarryTheEffortOnlyWhenOneIsChosen() throws {
+        let input = [TextInput(text: "hi")]
+        let chosen = String(decoding: try JSONEncoder().encode(TurnStartParams(threadId: "t", input: input, effort: "high")), as: UTF8.self)
+        let unset = String(decoding: try JSONEncoder().encode(TurnStartParams(threadId: "t", input: input)), as: UTF8.self)
+        #expect(chosen.contains(#""effort":"high""#))
+        #expect(!unset.contains("effort"), "the model's own default applies")
+    }
+
+    @MainActor @Test func effortAndFastModeResumeTheSameConversation() async throws {
+        let root = try temporaryRoot()
+        let fakes = FakeHarnesses()
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        let agent = store.createAgent(harness: .claude, model: "opus", folder: root.appending(path: "p"))
+        agent.send("hello")
+        await eventually({ agent.record.sessionID == "sess-1" && agent.status == .idle }, "first turn finishes")
+
+        agent.setEffort("high")
+        agent.setFastMode(true)
+        agent.send("again")
+        await eventually({ fakes.all.count == 2 && agent.status == .idle }, "second turn runs on a new harness")
+        let start = try #require(fakes.all.last?.calls.withLock { $0.starts.first })
+        #expect(start.effort == "high")
+        #expect(start.fastMode)
+        #expect(start.resume == SessionRef(id: "sess-1"))
+        let reopened = AgentStore(root: root, makeHarness: fakes.make).session(agent.id)?.record
+        #expect(reopened?.effort == "high" && reopened?.fastMode == true, "the choices persist")
+    }
+}

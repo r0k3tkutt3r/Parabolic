@@ -160,7 +160,7 @@ func isTurnEnd(_ event: AgentEvent) -> Bool {
 
     @Test func modelsListTheDefaultFirstAndSkipHiddenOnes() async throws {
         let fake = try FakeCodex()
-        #expect(try await fake.server.models() == ["big", "small"])
+        #expect(try await fake.server.models().map(\.id) == ["big", "small"])
     }
 
     @MainActor @Test func aCodexAgentRunsThroughTheStoreLikeAnyOther() async throws {

@@ -228,7 +228,7 @@ private struct ErrorLine: Encodable {
 
 extension CodexAppServer {
     /// Visible model ids, the server's default first.
-    func models() async throws -> [String] {
+    func models() async throws -> [ModelOption] {
         var models: [ModelListResult.Model] = []
         var cursor: String?
         repeat {
@@ -237,6 +237,12 @@ extension CodexAppServer {
             cursor = page.nextCursor
         } while cursor != nil
         let visible = models.filter { $0.hidden != true }
-        return (visible.filter { $0.isDefault == true } + visible.filter { $0.isDefault != true }).map(\.id)
+        // Service tiers are listed but no model offers one yet, so fast mode stays unsupported here.
+        return (visible.filter { $0.isDefault == true } + visible.filter { $0.isDefault != true }).map { model in
+            ModelOption(id: model.id, displayName: model.displayName ?? model.id, detail: model.description,
+                        isDefault: model.isDefault == true,
+                        efforts: model.supportedReasoningEfforts?.map(\.reasoningEffort) ?? [],
+                        defaultEffort: model.defaultReasoningEffort)
+        }
     }
 }

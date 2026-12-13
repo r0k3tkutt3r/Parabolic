@@ -64,6 +64,8 @@ struct ClaudeLine: Decodable {
     let sessionID: String?
     let model: String?
     let cwd: String?
+    let fastModeState: String?
+    let fastModeDisabledReason: String?
     let parentToolUseID: String?
     /// Stream lines carry their message id beside the event, not inside it.
     let apiMessageID: String?
@@ -97,6 +99,8 @@ struct ClaudeLine: Decodable {
         case durationMs = "duration_ms"
         case totalCostUSD = "total_cost_usd"
         case modelUsageSinceLastResult = "model_usage_since_last_result"
+        case fastModeState = "fast_mode_state"
+        case fastModeDisabledReason = "fast_mode_disabled_reason"
     }
 
     init(from decoder: any Decoder) throws {
@@ -106,6 +110,8 @@ struct ClaudeLine: Decodable {
         sessionID = c.lenient(.sessionID)
         model = c.lenient(.model)
         cwd = c.lenient(.cwd)
+        fastModeState = c.lenient(.fastModeState)
+        fastModeDisabledReason = c.lenient(.fastModeDisabledReason)
         parentToolUseID = c.lenient(.parentToolUseID)
         apiMessageID = c.lenient(.apiMessageID)
         event = c.lenient(.event)

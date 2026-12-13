@@ -50,10 +50,17 @@ struct AgentView: View {
         store.workspaces.first { $0.id == session.record.workspaceID }
     }
 
-    private var modelChoice: ComposerView.ModelChoice {
-        var options = AgentStore.models(for: session.record.harness)
-        if !options.contains(session.record.model) { options.insert(session.record.model, at: 0) }
-        return .init(current: session.record.model, options: options) { session.setModel($0) }
+    private var modelChoice: ModelChoice {
+        var options = ModelCatalog.shared.options(for: session.record.harness)
+        if !options.contains(where: { $0.id == session.record.model }) {
+            options.insert(ModelOption(id: session.record.model, displayName: session.record.model), at: 0)
+        }
+        return ModelChoice(current: session.record.model, effort: session.record.effort,
+                           fastMode: session.record.fastMode == true, fastStatus: session.fastModeStatus,
+                           options: options,
+                           setModel: { session.setModel($0) },
+                           setEffort: { session.setEffort($0) },
+                           setFastMode: { session.setFastMode($0) })
     }
 }
 

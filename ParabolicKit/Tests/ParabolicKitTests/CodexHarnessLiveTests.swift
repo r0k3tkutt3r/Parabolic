@@ -13,7 +13,7 @@ struct CodexHarnessLiveTests {
         let root = try temporaryRoot()
         let folder = root.appending(path: "work")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let models = try await AgentStore.codexServer.models()
+        let models = try await AgentStore.codexServer.models().map(\.id)
         print("live codex models:", models)
         let model = models.contains("gpt-5.6-luna") ? "gpt-5.6-luna" : try #require(models.first)
 

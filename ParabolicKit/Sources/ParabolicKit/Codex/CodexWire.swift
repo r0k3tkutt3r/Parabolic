@@ -131,6 +131,7 @@ struct TextInput: Encodable {
 struct TurnStartParams: Encodable {
     let threadId: String
     let input: [TextInput]
+    var effort: String?
 }
 
 struct TurnSteerParams: Encodable {
@@ -178,6 +179,12 @@ struct ModelListResult: Decodable {
         let id: String
         let hidden: Bool?
         let isDefault: Bool?
+        let displayName: String?
+        let description: String?
+        let defaultReasoningEffort: String?
+        let supportedReasoningEfforts: [Effort]?
+
+        struct Effort: Decodable { let reasoningEffort: String }
     }
     let data: [Model]
     let nextCursor: String?
