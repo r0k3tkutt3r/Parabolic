@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Records the approval fixtures from the real `claude` CLI.
+
+usage: capture-approvals.py <scenario|all> [--no-init] [--keep]
+Writes Fixtures/claude/<scenario>.jsonl (stdout only, home and cwd scrubbed) and prints every
+control message in both directions. --no-init skips the `initialize` control request.
+"""
+import json, os, re, subprocess, sys, tempfile, threading, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HOME = os.path.expanduser("~")
+
+def allow(req): return {"behavior": "allow", "updatedInput": req["input"]}
+def allow_session(req):
+    # setMode would widen "this command" to every edit for the rest of the session.
+    perms = [dict(s, destination="session") for s in req.get("permission_suggestions", []) if s.get("type") != "setMode"]
+    return dict(allow(req), updatedPermissions=perms)
+def deny(req): return {"behavior": "deny", "message": "The user denied this action."}
+
+TOUCH = "Run exactly this with the Bash tool: `touch {name}`. Then reply with only the word: done."
+SCENARIOS = {
+    "approval-allow-once": [(TOUCH.format(name="once.txt"), allow)],
+    "approval-allow-session": [
+        (TOUCH.format(name="again.txt"), allow_session),
+        ("Run exactly the same command again with the Bash tool: `touch again.txt`. Then reply with only the word: done.", None),
+    ],
+    "approval-deny": [(TOUCH.format(name="denied.txt") + " If it is denied, do not retry; reply with only the word: denied.", deny)],
+    "approval-interrupt": [(TOUCH.format(name="pending.txt"), "interrupt"), ("Reply with only the word: ok", None)],
+    "steer-after-result": [("Reply with only the word: one", None), ("Reply with only the word: two", None)],
+}
+
+def run(name, init=True, keep=False):
+    cwd = os.path.realpath(tempfile.mkdtemp(prefix="parabolic-capture-"))
+    args = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--include-partial-messages", "--permission-prompt-tool", "stdio", "--model", "haiku",
+            "--setting-sources", "project"]
+    p = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    turns = SCENARIOS[name]
+    lines, results, lock = [], [0], threading.Lock()
+    current = [None]  # the permission handler of the turn in flight
+
+    def send(o):
+        print("  >>", json.dumps(o)[:400], flush=True)
+        with lock:
+            p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
+
+    def user(text): send({"type": "user", "message": {"role": "user", "content": text}})
+
+    def reader():
+        for l in p.stdout:
+            lines.append(l)
+            o = json.loads(l)
+            t = o.get("type")
+            if t in ("control_request", "control_cancel_request", "control_response"):
+                print("  <<", l.strip()[:600], flush=True)
+            if t == "control_request" and o["request"].get("subtype") == "can_use_tool":
+                handler = current[0]
+                if handler == "interrupt":
+                    send({"type": "control_request", "request_id": "int-1", "request": {"subtype": "interrupt"}})
+                elif handler is None:
+                    print("  !! unexpected prompt", flush=True)
+                    send({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": deny(o["request"])}})
+                else:
+                    send({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": handler(o["request"])}})
+            elif t == "control_request":
+                print("  !! unknown inbound control_request", flush=True)
+            if t == "result":
+                results[0] += 1
+                # steer-after-result: the next message goes out the moment the turn ends.
+                if name == "steer-after-result" and results[0] == 1:
+                    current[0] = turns[1][1]; user(turns[1][0])
+
+    threading.Thread(target=reader, daemon=True).start()
+    if init:
+        send({"type": "control_request", "request_id": "init-1", "request": {"subtype": "initialize"}})
+    for i, (text, handler) in enumerate(turns):
+        if name == "steer-after-result" and i == 1: break
+        current[0] = handler
+        user(text)
+        end = time.time() + 120
+        while results[0] < i + 1 and time.time() < end: time.sleep(0.1)
+    end = time.time() + 120
+    while results[0] < len(turns) and time.time() < end: time.sleep(0.1)
+    p.stdin.close(); p.wait(timeout=30)
+
+    print("  files:", sorted(os.listdir(cwd)), "settings:", os.path.exists(os.path.join(cwd, ".claude")))
+    text = "".join(lines).replace(cwd, "/Users/me/scratch").replace(HOME, "/Users/me")
+    text = re.sub(r"/(private/)?(var/folders|tmp)/[^\"\s]*parabolic-capture-[A-Za-z0-9_]+", "/Users/me/scratch", text)
+    text = re.sub(r"-(private-)?(var-folders|tmp)-[A-Za-z0-9-]*parabolic-capture-[A-Za-z0-9_]+", "-Users-me-scratch", text)
+    if keep:
+        with open(os.path.join(HERE, name + ".jsonl"), "w") as f: f.write(text)
+    print(f"{name}: {len(lines)} lines, {results[0]} results", flush=True)
+
+if __name__ == "__main__":
+    which = sys.argv[1]
+    for n in (SCENARIOS if which == "all" else [which]):
+        print("==", n, flush=True)
+        run(n, init="--no-init" not in sys.argv, keep="--keep" in sys.argv)
