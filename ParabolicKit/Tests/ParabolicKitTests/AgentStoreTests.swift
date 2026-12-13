@@ -181,6 +181,26 @@ func temporaryRoot() throws -> URL {
         #expect(!FileManager.default.fileExists(atPath: log), "an event in flight at removal doesn't write the log back")
     }
 
+    @Test func aTurnCutShortByQuittingIsClosedForGood() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        let call = ToolCall(id: "t1", name: "Bash", inputJSON: "{}", summary: "npm test")
+        for e: AgentEvent in [.userMessage(id: "u1", text: "run the tests"), .status(.working), .toolStarted(call)] {
+            agent.log.append(e)
+        }
+
+        let reopened = try #require(AgentStore(root: root, makeHarness: FakeHarnesses().make).session(agent.id))
+        #expect(reopened.status == .idle)
+        guard case .tool(let card) = reopened.transcript.items[1] else { Issue.record("expected tool card"); return }
+        #expect(!card.isRunning, "the tool card isn't left spinning")
+        #expect(reopened.transcript.items.last == .failure(id: "failure-2", message: "Interrupted: Parabolic quit during this turn."))
+
+        let again = try #require(AgentStore(root: root, makeHarness: FakeHarnesses().make).session(agent.id))
+        #expect(again.transcript.items == reopened.transcript.items, "the settled turn was persisted, so it isn't settled twice")
+        #expect(again.status == .idle)
+    }
+
     @Test func aFailedStartReportsOnceAndTheNextSendRetries() async throws {
         let root = try temporaryRoot()
         let fakes = FakeHarnesses(startError: .cliNotFound)

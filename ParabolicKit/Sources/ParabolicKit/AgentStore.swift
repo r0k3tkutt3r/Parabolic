@@ -34,8 +34,7 @@ public final class AgentSession: Identifiable {
         self.makeHarness = makeHarness
         self.recordChanged = recordChanged
         transcript = Transcript(replaying: log.read())
-        // The app quit mid-turn; nothing is running now.
-        if transcript.status == .working { transcript.apply(.status(.idle)) }
+        abandonTurn("Interrupted: Parabolic quit during this turn.")
     }
 
     /// Starts (or resumes) the harness if needed, then sends the text as a user message.
@@ -80,7 +79,14 @@ public final class AgentSession: Identifiable {
     private func ended(_ token: UUID) {
         guard connection?.token == token else { return }
         connection = nil
-        if status == .working { ingest(.status(.idle)) }
+        abandonTurn("\(record.harness.displayName) stopped during this turn.")
+    }
+
+    /// Ends a turn the harness never finished, in the log too, so no replay leaves a row running.
+    private func abandonTurn(_ reason: String) {
+        guard status == .working else { return }
+        ingest(.turnFailed(reason))
+        ingest(.status(.idle))
     }
 
     /// Runs calls in order; a call whose connection has since failed or stopped is dropped.
