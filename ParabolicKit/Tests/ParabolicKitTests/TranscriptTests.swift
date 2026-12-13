@@ -132,4 +132,14 @@ import Testing
         #expect(t.items.contains(.user(id: "u2", text: "c.txt must say STEERED")))
         #expect(t.status == .idle)
     }
+
+    @Test func workingNewsDoesNotHideAPendingRequest() {
+        var t = Transcript()
+        t.apply(.approvalRequested(approval))
+        t.apply(.userMessage(id: "u2", text: "also do X"))
+        t.apply(.status(.working))
+        #expect(t.status == .awaitingApproval)
+        t.apply(.approvalResolved(id: approval.id, decision: .allowOnce))
+        #expect(t.status == .working)
+    }
 }

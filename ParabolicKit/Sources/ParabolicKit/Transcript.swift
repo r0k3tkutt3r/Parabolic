@@ -102,7 +102,8 @@ public struct Transcript: Sendable {
         case .unknown(let type, let raw):
             upsert(.unknown(id: nextID("unknown"), type: type, raw: raw))
         case .status(let status):
-            self.status = status
+            // A steering message or tool progress mid-turn mustn't hide a question still waiting on the user.
+            self.status = status == .working && hasPendingApproval ? .awaitingApproval : status
         case .approvalRequested(let approval):
             upsert(.approval(ApprovalCard(approval: approval)))
             status = .awaitingApproval

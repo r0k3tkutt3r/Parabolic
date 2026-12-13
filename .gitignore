@@ -6,3 +6,4 @@ DerivedData/
 .DS_Store
 todo.md
 .audit/
+.claude/worktrees/
