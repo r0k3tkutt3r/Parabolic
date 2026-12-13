@@ -178,32 +178,88 @@ enum LoginEnvironment {
     }
 
     private static let marker = "__PARABOLIC_ENV__"
+    static let command = "printf '\(marker)'; /usr/bin/env -0"
 
     private static func load() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         let shell = env["SHELL"].flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
-        let process = Process()
-        process.executableURL = URL(filePath: shell)
         // Interactive too: many people set PATH in .zshrc, which a login-only shell skips.
-        process.arguments = ["-l", "-i", "-c", "printf '\(marker)'; /usr/bin/env -0"]
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return env }
-        let watchdog = DispatchWorkItem { process.terminate() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: watchdog)
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        watchdog.cancel()
+        if let captured = capture(shell: shell, arguments: ["-l", "-i", "-c", command], environment: env, timeout: .seconds(10)) {
+            env.merge(captured) { $1 }
+        } else {
+            env["PATH"] = fallbackPATH(current: env["PATH"], home: FileManager.default.homeDirectoryForCurrentUser.path)
+        }
+        for shellOnly in ["PWD", "OLDPWD", "SHLVL", "_"] { env[shellOnly] = nil }
+        return env
+    }
 
-        let text = String(decoding: data, as: UTF8.self)
-        guard let start = text.range(of: marker)?.upperBound else { return env }
+    /// Runs `shell` in a process group of its own and parses what `command` printed, or returns nil
+    /// if it failed or overran `timeout`. Reading stops once the shell exits, and the group is then
+    /// killed: a background job an rc file started would otherwise hold stdout open forever.
+    static func capture(shell: String, arguments: [String], environment: [String: String],
+                        timeout: Duration) -> [String: String]? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        guard let child = try? ChildProcess.spawn(executable: shell, arguments: arguments,
+                                                  environment: environment, directory: home) else { return nil }
+        try? child.stdin.close()
+        defer {
+            child.signalGroup(SIGKILL)
+            var status: Int32 = 0
+            while waitpid(child.pid, &status, 0) == -1 && errno == EINTR {}
+        }
+        guard let output = readUntilExit(child, deadline: .now + timeout) else { return nil }
+
+        let text = String(decoding: output, as: UTF8.self)
+        guard let start = text.range(of: marker)?.upperBound else { return nil }
+        var env: [String: String] = [:]
         for pair in text[start...].split(separator: "\0") {
             guard let eq = pair.firstIndex(of: "=") else { continue }
             env[String(pair[..<eq])] = String(pair[pair.index(after: eq)...])
         }
-        for shellOnly in ["PWD", "OLDPWD", "SHLVL", "_"] { env[shellOnly] = nil }
         return env
+    }
+
+    /// Stdout until EOF or, once the child has exited, until the pipe is drained; nil past the deadline.
+    /// Stderr is read and dropped so rc-file noise can't fill its pipe and stall the shell.
+    private static func readUntilExit(_ child: ChildProcess, deadline: ContinuousClock.Instant) -> [UInt8]? {
+        var fds = [pollfd(fd: child.stdout.fileDescriptor, events: Int16(POLLIN), revents: 0),
+                   pollfd(fd: child.stderr.fileDescriptor, events: Int16(POLLIN), revents: 0)]
+        var output: [UInt8] = []
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        var exited = false
+        while true {
+            if !exited {
+                var status: Int32 = 0
+                exited = waitpid(child.pid, &status, WNOHANG) == child.pid
+            }
+            let remaining = deadline - .now
+            guard remaining > .zero else { return nil }
+            let wait = exited ? 0 : Int32(min(remaining, .milliseconds(50)) / .milliseconds(1))
+            let ready = poll(&fds, nfds_t(fds.count), wait)
+            if ready < 0 && errno == EINTR { continue }
+            if ready <= 0 {
+                if exited || ready < 0 { return output }
+                continue
+            }
+            for i in fds.indices where fds[i].revents != 0 && fds[i].fd >= 0 {
+                let n = buffer.withUnsafeMutableBytes { read(fds[i].fd, $0.baseAddress, $0.count) }
+                if n > 0 {
+                    if i == 0 { output.append(contentsOf: buffer[..<n]) }
+                } else if n == 0 || errno != EINTR {
+                    if i == 0 { return output }
+                    fds[i].fd = -1
+                }
+            }
+        }
+    }
+
+    /// PATH when the login shell can't be read: where the Claude installer, Homebrew and npm put CLIs,
+    /// ahead of whatever PATH the app inherited.
+    static func fallbackPATH(current: String?, home: String) -> String {
+        let inherited = (current ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+        var seen = Set<String>()
+        return (["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] + inherited)
+            .filter { seen.insert($0).inserted }
+            .joined(separator: ":")
     }
 }
