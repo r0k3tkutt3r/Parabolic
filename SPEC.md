@@ -12,7 +12,9 @@ Work the milestones in order. Each one is a **tracer bullet**: a thin slice thro
 | Project | XcodeGen `project.yml` generates the `.xcodeproj` (commit `project.yml`, gitignore the `.xcodeproj`). Logic lives in a local Swift package `ParabolicKit`; the app target is thin UI. | Agents edit YAML and Swift, never pbxproj. `ParabolicKit` builds and tests with `swift test`, no UI. |
 | Dependencies | Sparkle 2 (updates). Everything else first-party: `Foundation.Process`, `Network`/sockets, `WebKit`, `UserNotifications`. Markdown via `swift-markdown` (Apple) parsed to our own views. | Every dependency is one more thing to keep alive. |
 | Agent processes | Claude: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`, one long-lived process per agent. Codex: one `codex app-server` process shared by all Codex agents, one thread per agent. | GOAL item 2. |
-| App ↔ agent control | Parabolic runs an **MCP server** (the **bridge**) that both harnesses load. Inter-agent messaging, pane control, browser control, and Claude permission prompts all go through it. | One mechanism serves GOAL items 10, 12, 13, and approvals, for both harnesses. |
+| App ↔ agent control | Parabolic runs an **MCP server** (the **bridge**) that both harnesses load. Inter-agent messaging, pane control, browser control all go through it. | One mechanism serves GOAL items 10, 12, 13 for both harnesses. |
+| Approvals | Claude: `--permission-prompt-tool stdio`, the CLI's SDK control protocol (`can_use_tool` control requests answered on stdin; allow-for-session sends the CLI's own suggestions scoped to `session`). Codex: the app-server's approval server requests. | Decided in M2 by experiment: the stdio route needs no socket or shim, and it is what the official Agent SDK uses. The bridge still ships in M8. |
+| Steering | A message sent mid-turn goes to the harness at once: Claude folds a mid-turn user line into the running turn (`Fixtures/claude/steer.jsonl`); Codex uses `turn/steer`. | The composer never waits for a turn to end. |
 | Persistence | `~/Library/Application Support/Parabolic/`: `workspaces.json`, and one `sessions/<agent-id>.jsonl` of **normalized events** per agent. The CLIs keep their own transcripts; we store the harness session/thread id to resume. | Plain files, readable in a terminal, no schema migrations. |
 | Updates | Sparkle 2, appcast attached to each GitHub release, fed from `https://github.com/<owner>/Parabolic/releases/latest/download/appcast.xml`. | GOAL item 15 with no server to run. |
 
@@ -69,7 +71,7 @@ Extend these as protocols demand; keep the shape (one enum, harness-agnostic nam
 The installed CLIs are the source of truth. Read them, don't recall them:
 
 - **Codex**: `codex app-server generate-json-schema --out <dir>` writes the full protocol (`ClientRequest.json`, `ServerNotification.json`, `ServerRequest.json`, `v2/*Params.json`). Generate Swift `Codable` types for the subset you use from these files, and regenerate when `codex --version` changes. Transport is JSON-RPC 2.0, one JSON object per line on stdio. Lifecycle: `initialize` → `thread/start` (or `thread/resume`) → `turn/start` per user message; stream `item/*` and `turn/*` notifications; answer `ServerRequest`s (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, …) as approvals. `ThreadStartParams` carries `config` (per-thread overrides, used to inject the bridge MCP server) and `developerInstructions`.
-- **Claude**: `claude --help`, and a captured transcript. Before writing `ClaudeHarness`, run one real session with the flags above, save stdout to `Fixtures/claude/*.jsonl`, and write the parser against that file. Input is one line per message: `{"type":"user","message":{"role":"user","content":"…"}}`. Resume with `--resume <session_id>` (the id arrives in the `system/init` event). Permissions: `--permission-prompt-tool mcp__parabolic__permission_prompt`, which routes every prompt to the bridge.
+- **Claude**: `claude --help`, and a captured transcript. Before writing `ClaudeHarness`, run one real session with the flags above, save stdout to `Fixtures/claude/*.jsonl`, and write the parser against that file. Input is one line per message: `{"type":"user","message":{"role":"user","content":"…"}}`. Resume with `--resume <session_id>` (the id arrives in the `system/init` event). Permissions: `--permission-prompt-tool stdio`; the CLI writes `control_request`/`can_use_tool` lines and reads our `control_response`.
 
 Captured fixtures double as parser tests: every harness parser test replays a real `.jsonl` from `Fixtures/` and asserts the `AgentEvent` sequence.
 
@@ -89,7 +91,7 @@ Captured fixtures double as parser tests: every harness parser test replays a re
 
 ### M2: Codex agent, same UI
 
-`CodexHarness` over one shared `app-server` process, multiplexing threads by id. Same `TranscriptView`, no Codex-specific view code. Approvals: both harnesses raise `.approvalRequested`; the transcript shows an inline approval card (Allow once / Allow for session / Deny), and `respond` routes the answer back (Codex: JSON-RPC response to the server request; Claude: the bridge's `permission_prompt` tool result, which means the bridge ships its first tool here).
+`CodexHarness` over one shared `app-server` process, multiplexing threads by id. Same `TranscriptView`, no Codex-specific view code. Approvals: both harnesses raise `.approvalRequested`; the transcript shows an inline approval card (Allow once / Allow for session / Deny), and `respond` routes the answer back (Codex: JSON-RPC response to the server request; Claude: a `control_response` to the CLI's `can_use_tool` request). A message sent while an agent works steers the running turn.
 
 **Done when** a Claude agent and a Codex agent, each in its own folder, both complete a task that requires an approved shell command, both resume after relaunch, and `grep -r "codex\|claude" Sources/Parabolic/Views` (case-insensitive, excluding display strings and icons) finds no harness branching in views.
 
@@ -159,7 +161,6 @@ Tools (server name `parabolic`):
 | `read_transcript(agent, last_n)` | final assistant messages of another agent |
 | `open_pane(kind, agent?, url?)` | opens an agent, diff, or browser pane in the grid |
 | `spawn_agent(harness, model, folder, prompt)` | creates and starts a new agent in a new pane |
-| `permission_prompt` | Claude's permission hook (from M2) |
 
 Inject a short **developer instruction** into every agent (`--append-system-prompt` / `developerInstructions`) naming its own id and these tools.
 
@@ -195,9 +196,24 @@ Sparkle 2 with `SUFeedURL` = the `releases/latest/download/appcast.xml` URL and 
 
 **Done when** publishing release `v0.1.1` while `v0.1.0` is installed makes the installed app offer and install the update.
 
+### M13: Claude Code parity
+
+The user wants every agent to do what the Claude Code CLI and desktop app do. Most of it rides the same control protocol M2 uses (`initialize` lists the CLI's commands, models, effort levels and permission mode). Each item at its thinnest working depth, for both harnesses where the harness has it:
+
+- **Mode and model mid-session**: model, effort, and permission mode (default, accept edits, plan) switch from the composer without restarting the agent (Claude: `set_model`, `set_permission_mode` control requests; Codex: per-turn overrides on `turn/start`).
+- **Plan mode**: a plan the agent proposes renders as a card with Approve / Keep planning.
+- **Questions**: the agent's multiple-choice questions (Claude's `AskUserQuestion`, Codex's `item/tool/requestUserInput`) render as an inline card the user answers.
+- **Subagents**: a subagent's tool calls nest under its parent tool card instead of being dropped (Claude lines with a `parent_tool_use_id`).
+- **Attachments and mentions**: paste or drop images and files into the composer; `@` opens a fuzzy file picker for the agent's folder.
+- **Context and usage**: the pane header shows context used and the turn's cost; the rate-limit events feed GOAL's usage-at-a-glance meter.
+- **Todo list**: the agent's todo or plan updates render as one live checklist pinned above the composer.
+- **Session control**: rename, fork, rewind to an earlier message, and `/clear` start a new session in the same pane.
+
+**Done when** each bullet works on a Claude agent in the running app and, where Codex has the feature, on a Codex agent too.
+
 ## Out of MVP
 
-Defer until every milestone above is done: image/file attachments in the composer, MCP server management UI, multi-window, themes beyond light/dark, editing chain templates in UI (edit the JSON), a terminal pane, cost dashboards, cloud sync.
+Defer until every milestone above is done: MCP server management UI, multi-window, themes beyond light/dark, editing chain templates in UI (edit the JSON), a terminal pane, cost dashboards, cloud sync.
 
 ## Working rules
 
