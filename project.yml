@@ -1,0 +1,40 @@
+name: Parabolic
+options:
+  bundleIdPrefix: dev.parabolic
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  ParabolicKit:
+    path: ParabolicKit
+  Markdown:
+    url: https://github.com/swiftlang/swift-markdown
+    from: "0.6.0"
+targets:
+  Parabolic:
+    type: application
+    platform: macOS
+    sources: [Sources/Parabolic]
+    dependencies:
+      - package: ParabolicKit
+      - package: Markdown
+    info:
+      path: Sources/Parabolic/Info.plist
+      properties:
+        CFBundleDisplayName: Parabolic
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSHumanReadableCopyright: ""
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.parabolic.Parabolic
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: NO
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES

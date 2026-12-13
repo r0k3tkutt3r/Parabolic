@@ -1,0 +1,8 @@
+*.xcodeproj/
+build/
+.build/
+DerivedData/
+.swiftpm/
+.DS_Store
+todo.md
+.audit/
