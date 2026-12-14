@@ -135,6 +135,8 @@ final class AppSettings {
     var defaultModels: [String: String] { didSet { save(defaultModels, "defaultModels") } }
     var defaultFolder: URL? { didSet { save(defaultFolder, "defaultFolder") } }
     var sendKey: SendKey { didSet { save(sendKey, "sendKey") } }
+    var notifyOn: Set<AgentAlert.Kind> { didSet { save(notifyOn, "notifyOn") } }
+    var notificationSound: Bool { didSet { save(notificationSound, "notificationSound") } }
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -155,6 +157,8 @@ final class AppSettings {
         defaultModels = load("defaultModels", [:])
         defaultFolder = load("defaultFolder", URL?.none)
         sendKey = load("sendKey", .commandReturn)
+        notifyOn = load("notifyOn", Set(AgentAlert.Kind.allCases))
+        notificationSound = load("notificationSound", true)
         NSApplication.shared.appearance = appearance.nsAppearance
     }
 

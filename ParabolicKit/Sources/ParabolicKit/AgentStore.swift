@@ -26,16 +26,20 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
     @ObservationIgnored private let recordChanged: @MainActor () -> Void
     @ObservationIgnored private let isFocused: @MainActor (AgentID) -> Bool
+    @ObservationIgnored private let alert: @MainActor (AgentAlert) -> Void
     @ObservationIgnored private var connection: Connection?
     /// Tail of the serial queue of harness calls; start must land before the first send.
     @ObservationIgnored private var queueTail: Task<Void, Never>?
     /// Whether the current connection has reported its session yet.
     @ObservationIgnored private var sessionConfirmed = false
+    /// A sent turn hasn't ended yet, so its end is still news.
+    @ObservationIgnored private var awaitingTurnEnd = false
 
     init(record: AgentRecord, folder: URL, log: EventLog,
          makeHarness: @escaping @Sendable (HarnessKind) -> any Harness,
          recordChanged: @escaping @MainActor () -> Void,
-         isFocused: @escaping @MainActor (AgentID) -> Bool) {
+         isFocused: @escaping @MainActor (AgentID) -> Bool,
+         alert: @escaping @MainActor (AgentAlert) -> Void) {
         self.id = record.id
         self.record = record
         self.folder = folder
@@ -43,13 +47,16 @@ public final class AgentSession: Identifiable {
         self.makeHarness = makeHarness
         self.recordChanged = recordChanged
         self.isFocused = isFocused
+        self.alert = alert
         transcript = Transcript(replaying: log.read())
-        abandonTurn("Interrupted: Parabolic quit during this turn.")
+        // Replaying a turn that quitting cut short is not news.
+        abandonTurn("Interrupted: Parabolic quit during this turn.", notify: false)
     }
 
     /// Starts (or resumes) the harness if needed, then sends the text as a user message. Mid-turn,
     /// the harness folds the message into the running turn (steering).
     public func send(_ text: String) {
+        awaitingTurnEnd = true
         ingest(.userMessage(id: UUID().uuidString, text: text))
         ingest(.status(.working))
         let connection = connect()
@@ -138,9 +145,9 @@ public final class AgentSession: Identifiable {
     }
 
     /// Ends a turn the harness never finished, in the log too, so no replay leaves a row running.
-    private func abandonTurn(_ reason: String) {
+    private func abandonTurn(_ reason: String, notify: Bool = true) {
         guard status == .working || status == .awaitingApproval else { return }
-        ingest(.turnFailed(reason))
+        ingest(.turnFailed(reason), notify: notify)
         ingest(.status(.idle))
     }
 
@@ -161,10 +168,10 @@ public final class AgentSession: Identifiable {
         await disconnect()
     }
 
-    private func ingest(_ event: AgentEvent) {
+    private func ingest(_ event: AgentEvent, notify: Bool = true) {
         switch event {
         case .turnCompleted, .turnFailed:
-            transcript.unfinishedMessages.forEach(ingest)
+            transcript.unfinishedMessages.forEach { ingest($0) }
             if !isFocused(id) { hasUnseenResult = true }
         default: break
         }
@@ -174,6 +181,15 @@ public final class AgentSession: Identifiable {
             record.sessionID = ref.id
             recordChanged()
         }
+        guard notify, let news = AgentAlert(event: event, agentID: id, agentName: record.name,
+                                            folder: folder.lastPathComponent) else { return }
+        // One end-of-turn alert per sent turn: a harness can report the same stop twice, and a
+        // process dying under an idle agent is no turn ending.
+        if news.kind != .approval {
+            guard awaitingTurnEnd else { return }
+            awaitingTurnEnd = false
+        }
+        alert(news)
     }
 }
 
@@ -195,6 +211,8 @@ public final class AgentStore {
     @ObservationIgnored private let root: URL
     @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
     @ObservationIgnored private let ledger: ProcessLedger
+    /// Told when an agent finishes, fails or asks for approval, whether or not anyone is looking.
+    @ObservationIgnored public var onAlert: (@MainActor (AgentAlert) -> Void)?
 
     public nonisolated static var defaultRoot: URL {
         URL.applicationSupportDirectory.appending(path: "Parabolic", directoryHint: .isDirectory)
@@ -306,7 +324,8 @@ public final class AgentStore {
                      log: EventLog(url: sessionsDir.appending(path: "\(record.id).jsonl")),
                      makeHarness: makeHarness,
                      recordChanged: { [weak self] in self?.save() },
-                     isFocused: { [weak self] in self?.layout.focusedAgent == $0 })
+                     isFocused: { [weak self] in self?.layout.focusedAgent == $0 },
+                     alert: { [weak self] in self?.onAlert?($0) })
     }
 
     /// "Claude 3" when Claude 1 and 2 exist; never reuses a number still on screen.

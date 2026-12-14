@@ -8,6 +8,7 @@ struct SettingsView: View {
             Tab("Appearance", systemImage: "paintpalette") { AppearanceSettings() }
             Tab("Fonts", systemImage: "textformat") { FontSettings() }
             Tab("Agents", systemImage: "sparkles") { AgentSettings() }
+            Tab("Notifications", systemImage: "bell") { NotificationSettings() }
             Tab("Composer", systemImage: "keyboard") { ComposerSettings() }
         }
         .frame(width: 580)
@@ -289,5 +290,47 @@ private struct ComposerSettings: View {
         }
         .formStyle(.grouped)
         .frame(height: 180)
+    }
+}
+
+private struct NotificationSettings: View {
+    @Environment(AppSettings.self) private var settings
+    @State private var denied = false
+
+    var body: some View {
+        @Bindable var settings = settings
+        Form {
+            Section {
+                toggle("When an agent finishes", .finished)
+                toggle("When a turn fails", .failed)
+                toggle("When an agent needs approval", .approval)
+                Toggle("Play a sound", isOn: $settings.notificationSound)
+            } footer: {
+                Text("Notifications only appear while Parabolic isn't the frontmost app. One per agent: a newer one replaces the last.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if denied {
+                Section {
+                    LabeledContent("Notifications are turned off for Parabolic in System Settings.") {
+                        Button("Open System Settings", action: Notifier.openSystemSettings)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(height: denied ? 300 : 240)
+        .task { denied = await Notifier.isDenied }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { denied = await Notifier.isDenied }
+        }
+    }
+
+    private func toggle(_ title: String, _ kind: AgentAlert.Kind) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { settings.notifyOn.contains(kind) },
+            set: { on in
+                if on { settings.notifyOn.insert(kind) } else { settings.notifyOn.remove(kind) }
+            }))
     }
 }

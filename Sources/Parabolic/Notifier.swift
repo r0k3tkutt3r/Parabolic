@@ -1,0 +1,109 @@
+import AppKit
+import UserNotifications
+import ParabolicKit
+
+/// Posts a macOS notification when an agent needs you and Parabolic isn't frontmost, and
+/// brings that agent's pane forward when it is clicked.
+@MainActor
+final class Notifier: NSObject, UNUserNotificationCenterDelegate {
+    private let store: AgentStore
+    private let settings: AppSettings
+    private let center = UNUserNotificationCenter.current()
+    var openMainWindow: (() -> Void)?
+
+    static let mainWindowID = "main"
+
+    /// SwiftUI names a group's windows after its id ("main-AppWindow-1"), which tells them from Settings.
+    private static func isMain(_ window: NSWindow) -> Bool {
+        window.identifier?.rawValue.hasPrefix(mainWindowID) == true
+    }
+
+    init(store: AgentStore, settings: AppSettings) {
+        self.store = store
+        self.settings = settings
+        super.init()
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        store.onAlert = { [weak self] in self?.post($0) }
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clearFocusedAgent() }
+        }
+        watchFocus()
+    }
+
+    private func post(_ alert: AgentAlert) {
+        guard !NSApp.isActive, settings.notifyOn.contains(alert.kind) else { return }
+        let id = alert.agentID.raw.uuidString
+        let content = UNMutableNotificationContent()
+        content.title = alert.title
+        content.subtitle = alert.folder
+        content.body = alert.body
+        content.sound = settings.notificationSound ? .default : nil
+        content.userInfo = [Self.agentKey: id]
+        content.threadIdentifier = id
+        // The agent's id is the request id, so a newer alert replaces the older one: one per agent.
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+
+    private func open(_ agent: AgentID) {
+        NSApp.activate()
+        if let window = NSApp.windows.first(where: { Self.isMain($0) && ($0.isVisible || $0.isMiniaturized) }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openMainWindow?()
+        }
+        guard store.session(agent) != nil else { return }
+        store.arrange { $0.show(agent) }
+    }
+
+    /// Once you're looking at an agent its notification is stale.
+    private func clearFocusedAgent() {
+        guard NSApp.isActive, let agent = store.layout.focusedAgent else { return }
+        center.removeDeliveredNotifications(withIdentifiers: [agent.raw.uuidString])
+    }
+
+    private func watchFocus() {
+        withObservationTracking {
+            _ = store.layout.focusedAgent
+        } onChange: { [weak self] in
+            // onChange runs before the new value lands, so read it a turn later.
+            Task { @MainActor in
+                self?.clearFocusedAgent()
+                self?.watchFocus()
+            }
+        }
+    }
+
+    // UNUserNotificationCenter calls these off the main actor.
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse) async {
+        let raw = response.notification.request.content.userInfo[Self.agentKey] as? String
+        guard let agent = raw.flatMap(UUID.init(uuidString:)) else { return }
+        await open(AgentID(agent))
+    }
+
+    /// The app is frontmost when this runs, and the pane's own ring already says it.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions { [] }
+
+    private nonisolated static let agentKey = "agentID"
+
+    static var isDenied: Bool {
+        get async {
+            await withCheckedContinuation { continuation in
+                UNUserNotificationCenter.current().getNotificationSettings {
+                    continuation.resume(returning: $0.authorizationStatus == .denied)
+                }
+            }
+        }
+    }
+
+    static func openSystemSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") else { return }
+        NSWorkspace.shared.open(url)
+    }
+}

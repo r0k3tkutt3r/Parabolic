@@ -4,18 +4,19 @@ import ParabolicKit
 @main
 struct ParabolicApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var store = AgentStore()
-    @State private var settings = AppSettings()
     @State private var themes = ThemeLibrary()
 
+    private var store: AgentStore { delegate.store }
+    private var settings: AppSettings { delegate.settings }
+
     var body: some Scene {
-        WindowGroup("Parabolic") {
+        WindowGroup("Parabolic", id: Notifier.mainWindowID) {
             RootView()
                 .styledEnvironment()
                 .environment(store)
                 .environment(settings)
                 .environment(themes)
-                .onAppear { delegate.store = store }
+                .modifier(LendsOpenWindow(notifier: delegate.notifier))
         }
         .windowToolbarStyle(.unified)
         .commands {
@@ -43,10 +44,20 @@ struct ParabolicApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var store: AgentStore?
+    let store = AgentStore()
+    let settings = AppSettings()
+    /// Built with the delegate, ahead of applicationDidFinishLaunching: UNUserNotificationCenter needs
+    /// its delegate by then, or a click that launched the app is never delivered. A View's onAppear
+    /// would come too late.
+    let notifier: Notifier
+
+    override init() {
+        notifier = Notifier(store: store, settings: settings)
+        super.init()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
-        store?.shutdown()
+        store.shutdown()
     }
 }
 
@@ -105,5 +116,15 @@ private struct FocusPaneCommands: View {
                 .disabled((store?.layout.panes.count ?? 0) <= index)
         }
         Divider()
+    }
+}
+
+/// Hands the notifier a way to open the main window, for a click that arrives after it was closed.
+private struct LendsOpenWindow: ViewModifier {
+    let notifier: Notifier
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onAppear { [openWindow] in notifier.openMainWindow = { openWindow(id: Notifier.mainWindowID) } }
     }
 }

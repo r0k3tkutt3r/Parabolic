@@ -399,4 +399,83 @@ func temporaryRoot() throws -> URL {
         #expect(reopened.layout == store.layout)
         #expect(reopened.layout.panes.map(\.content) == [.agent(kept.id), .newChat(folder: nil)])
     }
+
+    @Test func aCompletedTurnAlertsOnceWithTheAgentsNameAndFirstLine() async throws {
+        let root = try temporaryRoot()
+        let fakes = FakeHarnesses(FakeBehavior(turn: { _, session in
+            [.status(.working), .sessionStarted(SessionRef(id: session), model: "m"),
+             .turnCompleted(TurnSummary(finalText: "## Fixed the race\n\nIt was the queue.")), .status(.idle)]
+        }))
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        var alerts: [AgentAlert] = []
+        store.onAlert = { alerts.append($0) }
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("go")
+        await eventually({ !alerts.isEmpty }, "the finished turn alerts")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(alerts == [AgentAlert(event: .turnCompleted(TurnSummary(finalText: "Fixed the race")),
+                                      agentID: agent.id, agentName: agent.record.name, folder: "p")])
+        #expect(alerts.first?.title == agent.record.name)
+        #expect(alerts.first?.folder == "p")
+        #expect(alerts.first?.body == "Finished: Fixed the race")
+    }
+
+    @Test func aFailedTurnAlerts() async throws {
+        let root = try temporaryRoot()
+        let fakes = FakeHarnesses(startError: .cliNotFound)
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        var alerts: [AgentAlert] = []
+        store.onAlert = { alerts.append($0) }
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("hi")
+        await eventually({ !alerts.isEmpty }, "the failure alerts")
+        #expect(alerts.map(\.kind) == [.failed])
+        #expect(alerts.first?.body == "Stopped: \(ClaudeHarness.Failure.cliNotFound.description)")
+    }
+
+    @Test func aStopReportedTwiceAlertsOnce() async throws {
+        let root = try temporaryRoot()
+        let fakes = FakeHarnesses(FakeBehavior(turn: { _, session in
+            [.status(.working), .sessionStarted(SessionRef(id: session), model: "m"),
+             .turnFailed("Claude exited"), .turnFailed("Couldn't resume"), .status(.idle)]
+        }))
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        var alerts: [AgentAlert] = []
+        store.onAlert = { alerts.append($0) }
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("go")
+        await eventually({ agent.status == .idle }, "the turn ends")
+        #expect(alerts.map(\.body) == ["Stopped: Claude exited"])
+    }
+
+    @Test func anApprovalRequestAlerts() async throws {
+        let root = try temporaryRoot()
+        let approval = Approval(id: ApprovalID("req-1"), tool: "Bash", summary: "touch made.txt")
+        let fakes = FakeHarnesses(FakeBehavior(turn: { _, session in
+            [.status(.working), .sessionStarted(SessionRef(id: session), model: "m"), .approvalRequested(approval)]
+        }))
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        var alerts: [AgentAlert] = []
+        store.onAlert = { alerts.append($0) }
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("make a file")
+        await eventually({ !alerts.isEmpty }, "the approval alerts")
+        #expect(alerts.map(\.kind) == [.approval])
+        #expect(alerts.first?.body == "Needs approval: touch made.txt")
+    }
+
+    @Test func aTurnCutShortByQuittingDoesNotAlertOnRelaunch() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        var alerts: [AgentAlert] = []
+        store.onAlert = { alerts.append($0) }
+        let cutShort: [AgentEvent] = [.userMessage(id: "u1", text: "run the tests"), .status(.working)]
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"),
+                                      replaying: cutShort)
+        guard case .failure(_, let message)? = agent.transcript.items.last else {
+            Issue.record("the cut-short turn is closed"); return
+        }
+        #expect(message == "Interrupted: Parabolic quit during this turn.")
+        #expect(alerts.isEmpty)
+    }
 }
