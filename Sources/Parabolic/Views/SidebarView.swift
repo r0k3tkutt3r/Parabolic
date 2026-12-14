@@ -19,7 +19,8 @@ struct SidebarView: View {
                 Section {
                     ForEach(agents) { session in
                         AgentRow(name: session.record.name, harness: session.record.harness,
-                                 status: session.status, detail: detail(for: session))
+                                 status: session.status, attention: Attention(session),
+                                 detail: detail(for: session))
                             .tag(session.id)
                             .contextMenu {
                                 Button("Remove Agent", systemImage: "trash", role: .destructive) {
@@ -105,6 +106,7 @@ struct SidebarView: View {
         case .awaitingApproval: return .status("Needs your approval")
         case .error: return .status("Stopped with an error")
         case .idle, .finished:
+            if session.hasUnseenResult { return .status(Attention.finished.label) }
             for item in session.transcript.items.reversed() {
                 if case .user(_, let text) = item { return .prompt(text) }
             }
@@ -179,13 +181,14 @@ struct AgentRow: View {
     let name: String
     let harness: HarnessKind
     let status: AgentStatus
+    var attention: Attention? = nil
     let detail: Detail
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
 
     var body: some View {
         HStack(spacing: 10) {
-            AgentAvatar(harness: harness, status: status, size: 26)
+            AgentAvatar(harness: harness, status: status, attention: attention, size: 26)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
                     .font(.body.weight(.medium))
@@ -195,7 +198,7 @@ struct AgentRow: View {
                 case .status(let text):
                     Text(text)
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(theme[status.colorToken])
+                        .foregroundStyle(theme[attention?.token ?? status.colorToken])
                         .lineLimit(1)
                 case .activity(let activity):
                     ThinkingOrbLabel(activity.label + "…", design: activity.orb, size: .small, diameter: 12,

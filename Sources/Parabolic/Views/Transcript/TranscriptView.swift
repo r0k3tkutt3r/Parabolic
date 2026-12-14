@@ -11,6 +11,7 @@ struct TranscriptView: View {
 
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isNearBottom = true
+    @State private var isScrolling = false
     #if DEBUG
     @State private var sweepUp = false
     #endif
@@ -52,10 +53,18 @@ struct TranscriptView: View {
         .background(theme[.surface])
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        // Recomputed only when a scroll gesture ends, so content growth between two layout
-        // passes cannot flip it and stop following a streaming reply.
-        .onScrollPhaseChange { _, phase, context in
-            if phase == .idle { isNearBottom = Self.isNearBottom(context.geometry) }
+        // Recomputed only when the reader's own scroll ends, never a programmatic one, so content
+        // growth between two layout passes cannot flip it and stop following a streaming reply.
+        .onScrollPhaseChange { old, phase, context in
+            isScrolling = phase != .idle
+            if phase == .idle, old != .animating { isNearBottom = Self.isNearBottom(context.geometry) }
+        }
+        // The bottom anchor lands on estimated row heights; once rows are measured it can sit past
+        // the content, which in a short split pane shows nothing at all. Scrolling to the last row
+        // by id measures it. While a reply streams, `follow` keeps the edge in view instead.
+        .onScrollGeometryChange(for: [CGFloat].self, of: { [$0.containerSize.height, $0.contentSize.height] }) { _, _ in
+            guard !isScrolling, isNearBottom, status != .working, let last = items.last else { return }
+            position.scrollTo(id: last.id, anchor: .bottom)
         }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: SyntheticTranscript.scrollSweep)) { _ in

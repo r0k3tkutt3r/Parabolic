@@ -20,12 +20,16 @@ struct NewChatView: View {
     @State private var folder: URL?
 
     var body: some View {
-        VStack(spacing: 18) {
-            BrandMark(size: 40)
-            ProjectPicker(folder: $folder, folders: recentFolders)
-                .frame(maxWidth: 380)
+        // A short split pane drops the mark, then scrolls the list, so the message box stays in view.
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 18) {
+                BrandMark(size: 40)
+                projectPicker
+            }
+            .padding(32)
+            projectPicker.padding(12)
+            ScrollView { projectPicker.padding(12) }
         }
-        .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ComposerView(isWorking: false,
@@ -38,14 +42,17 @@ struct NewChatView: View {
                          onStop: {})
         }
         .background(theme[.surface])
-        .navigationTitle("New chat")
-        .navigationSubtitle(folder?.lastPathComponent ?? "")
         .onAppear {
             harness = settings.defaultHarness
             folder = initialFolder ?? settings.defaultFolder ?? store.workspaces.last?.folder
             resetModel()
         }
         .onChange(of: initialFolder) { if let initialFolder { folder = initialFolder } }
+    }
+
+    private var projectPicker: some View {
+        ProjectPicker(folder: $folder, folders: recentFolders)
+            .frame(maxWidth: 380)
     }
 
     /// Recent workspace folders, newest first, plus one chosen from the panel.

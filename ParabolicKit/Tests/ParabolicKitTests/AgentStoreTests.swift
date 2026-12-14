@@ -364,3 +364,39 @@ func temporaryRoot() throws -> URL {
         #expect(reopened.session(agent.id)?.transcript.items == agent.transcript.items)
     }
 }
+
+@MainActor @Suite struct PaneFocusTests {
+    @Test func aTurnEndingOutsideTheFocusedPaneStaysMarkedUntilFocused() async throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let watched = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        let background = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        store.arrange { $0.show(watched.id) }
+        store.arrange { $0.split(.row, content: .agent(background.id)) }
+        store.arrange { $0.focus(index: 0) }
+
+        watched.send("hi")
+        background.send("hi")
+        await eventually({ watched.status == .idle && background.status == .idle && background.transcript.items.count == 3 },
+                         "both turns finish")
+        #expect(!watched.hasUnseenResult, "the focused pane's result was seen as it arrived")
+        #expect(background.hasUnseenResult)
+
+        store.arrange { $0.focus(index: 1) }
+        #expect(!background.hasUnseenResult, "focusing the pane marks it seen")
+    }
+
+    @Test func theLayoutSurvivesRelaunchWithoutRemovedAgents() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let kept = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        let removed = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        store.arrange { $0.show(kept.id) }
+        store.arrange { $0.split(.column, content: .agent(removed.id)) }
+        store.removeAgent(removed.id)
+
+        let reopened = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        #expect(reopened.layout == store.layout)
+        #expect(reopened.layout.panes.map(\.content) == [.agent(kept.id), .newChat(folder: nil)])
+    }
+}

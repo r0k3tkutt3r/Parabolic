@@ -20,6 +20,8 @@ struct ParabolicApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) { NewAgentCommand() }
+            CommandGroup(after: .newItem) { PaneCommands() }
+            CommandGroup(before: .windowArrangement) { FocusPaneCommands() }
             #if DEBUG
             CommandMenu("Debug") {
                 Button("Add Agent with 2,000 Synthetic Messages") { SyntheticTranscript.addAgent(to: store) }
@@ -65,5 +67,43 @@ private struct NewAgentCommand: View {
         Button("New Agent") { newAgent?.perform() }
             .keyboardShortcut("n")
             .disabled(newAgent == nil)
+    }
+}
+
+private struct PaneCommands: View {
+    @FocusedValue(AgentStore.self) private var store
+
+    var body: some View {
+        Divider()
+        Button("Split Right") { store?.split(.row) }
+            .keyboardShortcut("d")
+            .disabled(store?.layout.canSplit != true)
+        Button("Split Down") { store?.split(.column) }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            .disabled(store?.layout.canSplit != true)
+        Button("Close Pane") { closePane() }
+            .keyboardShortcut("w")
+    }
+
+    /// The last pane closes the window, as ⌘W does everywhere else.
+    private func closePane() {
+        guard let store, store.layout.panes.count > 1 else {
+            NSApp.keyWindow?.performClose(nil)
+            return
+        }
+        store.arrange { $0.close($0.focusedID) }
+    }
+}
+
+private struct FocusPaneCommands: View {
+    @FocusedValue(AgentStore.self) private var store
+
+    var body: some View {
+        ForEach(0..<PaneLayout.maxPanes, id: \.self) { index in
+            Button("Focus Pane \(index + 1)") { store?.arrange { $0.focus(index: index) } }
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+                .disabled((store?.layout.panes.count ?? 0) <= index)
+        }
+        Divider()
     }
 }

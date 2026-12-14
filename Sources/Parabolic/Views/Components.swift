@@ -56,6 +56,8 @@ struct IconTile: View {
 struct AgentAvatar: View {
     let harness: HarnessKind
     let status: AgentStatus
+    /// Overrides the status colour, so an agent waiting on a look reads the same here as on its pane.
+    var attention: Attention? = nil
     var size: CGFloat = 28
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
@@ -64,13 +66,13 @@ struct AgentAvatar: View {
         IconTile(symbol: harness.symbol, size: size)
             .overlay(alignment: .bottomTrailing) {
                 Circle()
-                    .fill(theme[status.colorToken])
+                    .fill(theme[attention?.token ?? status.colorToken])
                     .frame(width: size * 0.32, height: size * 0.32)
                     .overlay(Circle().strokeBorder(theme[.sidebar], lineWidth: 2))
                     .offset(x: size * 0.08, y: size * 0.08)
                     .symbolEffect(.pulse, isActive: status == .working && !motion.reduced)
             }
-            .help(status.label)
+            .help(attention?.label ?? status.label)
     }
 }
 

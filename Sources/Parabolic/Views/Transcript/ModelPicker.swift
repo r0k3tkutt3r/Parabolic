@@ -40,6 +40,7 @@ struct ModelPickerButton: View {
     @State private var isPresented = false
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
+    @Environment(\.isFocusedPane) private var isFocusedPane
 
     private static let anchorWidth: CGFloat = 56
 
@@ -65,7 +66,7 @@ struct ModelPickerButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .keyboardShortcut("i", modifiers: .command)
+        .keyboardShortcut(isFocusedPane ? KeyboardShortcut("i", modifiers: .command) : nil)
         .disabled(isDisabled)
         .help(isDisabled ? "Change the model once this turn ends" : "Model, effort and fast mode (⌘I)")
         // Anchored to a fixed strip at the leading edge: the label widens as the effort changes,

@@ -1,44 +1,56 @@
 import SwiftUI
+import AppKit
 import ParabolicKit
 
 struct RootView: View {
     @Environment(AgentStore.self) private var store
-    @State private var selection: AgentID?
-    /// The new chat shown while no agent is selected. A fresh id clears what was typed.
-    @State private var newChat = NewChat()
     @Environment(\.theme) private var theme
-
-    struct NewChat {
-        var id = UUID()
-        var folder: URL?
-    }
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(selection: $selection) { startNewChat(in: $0) }
+            SidebarView(selection: selection) { startNewChat(in: $0) }
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260)
         } detail: {
+            let isSplit = store.layout.panes.count > 1
             ZStack {
-                theme[.surface].ignoresSafeArea()
-                detail
+                theme[isSplit ? .sidebar : .surface].ignoresSafeArea()
+                PaneGrid(node: store.layout.root)
+                    .padding(isSplit ? PaneGrid.gap : 0)
+            }
+            .navigationTitle(focused?.record.name ?? "New chat")
+            .navigationSubtitle(workspace?.name ?? "")
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if let focused {
+                        StatusPill(status: focused.status, activity: focused.transcript.activity)
+                    }
+                    if let folder = workspace?.folder {
+                        Button("Show in Finder", systemImage: "folder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([folder])
+                        }
+                        .help("Show \(folder.lastPathComponent) in Finder")
+                    }
+                }
             }
         }
         .frame(minWidth: 820, minHeight: 520)
         .focusedSceneValue(\.newAgent, NewAgentAction { startNewChat(in: nil) })
+        .focusedSceneValue(store)
+    }
+
+    private var focused: AgentSession? { store.layout.focusedAgent.flatMap(store.session) }
+
+    private var workspace: Workspace? {
+        focused.flatMap { session in store.workspaces.first { $0.id == session.record.workspaceID } }
+    }
+
+    /// The sidebar selects the focused pane's agent; picking one already on screen focuses its pane.
+    private var selection: Binding<AgentID?> {
+        Binding(get: { store.layout.focusedAgent },
+                set: { id in if let id { store.arrange { $0.show(id) } } })
     }
 
     private func startNewChat(in folder: URL?) {
-        newChat = NewChat(folder: folder)
-        selection = nil
-    }
-
-    @ViewBuilder private var detail: some View {
-        if let id = selection, let session = store.session(id) {
-            AgentView(session: session)
-                .id(id)
-        } else {
-            NewChatView(initialFolder: newChat.folder) { selection = $0 }
-                .id(newChat.id)
-        }
+        store.arrange { $0.set(.newChat(folder: folder), in: $0.focusedID) }
     }
 }

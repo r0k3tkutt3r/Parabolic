@@ -23,6 +23,7 @@ struct ComposerView: View {
     @Environment(\.glass) private var glass
     @Environment(\.sendKey) private var sendKey
     @Environment(\.motion) private var motion
+    @Environment(\.isFocusedPane) private var isFocusedPane
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -31,7 +32,7 @@ struct ComposerView: View {
         VStack(alignment: .leading, spacing: 4) {
             ComposerTextView(text: $text, font: type.transcript.nsFont(monospaced: false),
                              textColor: NSColor(theme[.textPrimary]), returnSends: sendKey == .returnKey,
-                             onSend: send, answerPending: answerPending)
+                             onSend: send, answerPending: answerPending, wantsFocus: isFocusedPane)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text(placeholderText)
@@ -166,15 +167,27 @@ final class SendingTextView: NSTextView {
     var onSend: (() -> Void)?
     var returnSends = false
     var answerPending: ((ApprovalDecision) -> Void)?
+    /// In the focused pane: takes the keyboard on appearing and when its pane gains focus.
+    var wantsFocus = true
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil else { return }
-        Task { @MainActor in self.window?.makeFirstResponder(self) }
+        if window != nil, wantsFocus { takeFocus() }
+    }
+
+    /// Unless a click put the keyboard in other text, such as a transcript selection being copied,
+    /// or opened a popover, a child window that holds the keyboard itself.
+    func takeFocus() {
+        Task { @MainActor in
+            guard let window, window.childWindows?.isEmpty ?? true else { return }
+            if let other = window.firstResponder as? NSTextView, !(other is SendingTextView) { return }
+            window.makeFirstResponder(self)
+        }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.contains(.command), isSendKey(event) {
+        // Key equivalents visit every view in the window; only the composer being typed in sends.
+        if window?.firstResponder === self, event.modifierFlags.contains(.command), isSendKey(event) {
             onSend?()
             return true
         }
@@ -218,6 +231,7 @@ struct ComposerTextView: NSViewRepresentable {
     let returnSends: Bool
     let onSend: () -> Void
     let answerPending: ((ApprovalDecision) -> Void)?
+    var wantsFocus = true
 
     static let horizontalInset: CGFloat = 4
     static let verticalInset: CGFloat = 6
@@ -230,6 +244,7 @@ struct ComposerTextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.onSend = onSend
         textView.answerPending = answerPending
+        textView.wantsFocus = wantsFocus
         textView.font = font
         textView.textColor = textColor
         textView.insertionPointColor = textColor
@@ -260,6 +275,9 @@ struct ComposerTextView: NSViewRepresentable {
         textView.onSend = onSend
         textView.answerPending = answerPending
         textView.returnSends = returnSends
+        let gainedFocus = wantsFocus && !textView.wantsFocus
+        textView.wantsFocus = wantsFocus
+        if gainedFocus { textView.takeFocus() }
         if textView.font != font { textView.font = font }
         if textView.textColor != textColor {
             textView.textColor = textColor

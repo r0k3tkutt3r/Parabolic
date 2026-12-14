@@ -10,6 +10,8 @@ public final class AgentSession: Identifiable {
     public var status: AgentStatus { transcript.status }
     /// What the running session said about fast mode; nil until it starts, or when it's simply off.
     public private(set) var fastModeStatus: FastModeStatus?
+    /// A turn ended while this agent wasn't in the focused pane, and it hasn't been focused since.
+    public internal(set) var hasUnseenResult = false
 
     /// A running harness plus a token, so a late exit or queued call from a replaced harness
     /// can't act on its successor.
@@ -23,6 +25,7 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored let log: EventLog
     @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
     @ObservationIgnored private let recordChanged: @MainActor () -> Void
+    @ObservationIgnored private let isFocused: @MainActor (AgentID) -> Bool
     @ObservationIgnored private var connection: Connection?
     /// Tail of the serial queue of harness calls; start must land before the first send.
     @ObservationIgnored private var queueTail: Task<Void, Never>?
@@ -31,13 +34,15 @@ public final class AgentSession: Identifiable {
 
     init(record: AgentRecord, folder: URL, log: EventLog,
          makeHarness: @escaping @Sendable (HarnessKind) -> any Harness,
-         recordChanged: @escaping @MainActor () -> Void) {
+         recordChanged: @escaping @MainActor () -> Void,
+         isFocused: @escaping @MainActor (AgentID) -> Bool) {
         self.id = record.id
         self.record = record
         self.folder = folder
         self.log = log
         self.makeHarness = makeHarness
         self.recordChanged = recordChanged
+        self.isFocused = isFocused
         transcript = Transcript(replaying: log.read())
         abandonTurn("Interrupted: Parabolic quit during this turn.")
     }
@@ -158,7 +163,9 @@ public final class AgentSession: Identifiable {
 
     private func ingest(_ event: AgentEvent) {
         switch event {
-        case .turnCompleted, .turnFailed: transcript.unfinishedMessages.forEach(ingest)
+        case .turnCompleted, .turnFailed:
+            transcript.unfinishedMessages.forEach(ingest)
+            if !isFocused(id) { hasUnseenResult = true }
         default: break
         }
         transcript.apply(event)
@@ -176,11 +183,13 @@ public final class AgentSession: Identifiable {
 public final class AgentStore {
     public private(set) var workspaces: [Workspace] = []
     public private(set) var sessions: [AgentSession] = []
+    public private(set) var layout = PaneLayout()
 
     /// The shape of workspaces.json.
     private struct Snapshot: Codable {
         var workspaces: [Workspace]
         var agents: [AgentRecord]
+        var layout: PaneLayout?
     }
 
     @ObservationIgnored private let root: URL
@@ -208,6 +217,8 @@ public final class AgentStore {
         sessions = (snapshot?.agents ?? []).compactMap { record in
             workspaces.first { $0.id == record.workspaceID }.map { makeSession(record, folder: $0.folder) }
         }
+        layout = snapshot?.layout ?? PaneLayout()
+        layout.keepAgents { id in sessions.contains { $0.id == id } }
     }
 
     /// Every Codex agent is a thread on this one process.
@@ -230,6 +241,16 @@ public final class AgentStore {
     }
 
     public func session(_ id: AgentID) -> AgentSession? { sessions.first { $0.id == id } }
+
+    /// Changes the panes. Focusing an agent's pane marks its result seen.
+    public func arrange(_ change: (inout PaneLayout) -> Void) {
+        var updated = layout
+        change(&updated)
+        guard updated != layout else { return }
+        layout = updated
+        if let focused = layout.focusedAgent { session(focused)?.hasUnseenResult = false }
+        save()
+    }
 
     /// Adds the folder as a workspace, or returns the existing one for that folder.
     @discardableResult
@@ -262,6 +283,7 @@ public final class AgentStore {
     public func removeAgent(_ id: AgentID) {
         guard let session = session(id) else { return }
         sessions.removeAll { $0.id == id }
+        layout.keepAgents { $0 != id }
         save()
         Task {
             await session.disconnect()
@@ -283,7 +305,8 @@ public final class AgentStore {
         AgentSession(record: record, folder: folder,
                      log: EventLog(url: sessionsDir.appending(path: "\(record.id).jsonl")),
                      makeHarness: makeHarness,
-                     recordChanged: { [weak self] in self?.save() })
+                     recordChanged: { [weak self] in self?.save() },
+                     isFocused: { [weak self] in self?.layout.focusedAgent == $0 })
     }
 
     /// "Claude 3" when Claude 1 and 2 exist; never reuses a number still on screen.
@@ -296,7 +319,7 @@ public final class AgentStore {
     }
 
     private func save() {
-        let snapshot = Snapshot(workspaces: workspaces, agents: sessions.map(\.record))
+        let snapshot = Snapshot(workspaces: workspaces, agents: sessions.map(\.record), layout: layout)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(snapshot) else { return }

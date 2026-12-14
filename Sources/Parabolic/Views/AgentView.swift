@@ -32,19 +32,6 @@ struct AgentView: View {
         .environment(\.agentIdentity, AgentIdentity(harness: session.record.harness.displayName,
                                                     symbol: session.record.harness.symbol,
                                                     model: session.record.model))
-        .navigationTitle(session.record.name)
-        .navigationSubtitle(workspace?.name ?? "")
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                StatusPill(status: session.status, activity: session.transcript.activity)
-                if let folder = workspace?.folder {
-                    Button("Show in Finder", systemImage: "folder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([folder])
-                    }
-                    .help("Show \(folder.lastPathComponent) in Finder")
-                }
-            }
-        }
     }
 
     private var workspace: Workspace? {
