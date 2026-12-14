@@ -2,31 +2,15 @@ import SwiftUI
 import ParabolicKit
 import ThinkingOrbs
 
-/// The app's mark: a parabola's arc with its vertex marked.
+/// The app's mark: the icon's parabola and ball, tinted by the theme.
 struct BrandMark: View {
     var size: CGFloat = 22
-    var lineWidth: CGFloat?
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Canvas { context, canvas in
-            let w = canvas.width, h = canvas.height
-            var arc = Path()
-            let steps = 32
-            for i in 0...steps {
-                let t = CGFloat(i) / CGFloat(steps)
-                let x = t * w
-                let u = (t - 0.5) * 2
-                let y = h * 0.18 + (h * 0.66) * (1 - u * u)
-                let point = CGPoint(x: x, y: h - y)
-                i == 0 ? arc.move(to: point) : arc.addLine(to: point)
-            }
-            let stroke = lineWidth ?? max(1.5, w / 11)
-            context.stroke(arc, with: .color(theme[.accent]),
-                           style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
-            let r = stroke * 1.15
-            let vertex = CGRect(x: w / 2 - r, y: h - h * 0.84 - r, width: r * 2, height: r * 2)
-            context.fill(Path(ellipseIn: vertex), with: .color(theme[.textPrimary]))
+        ZStack {
+            Image(.brandCurve).resizable().foregroundStyle(theme[.accent])
+            Image(.brandBall).resizable().foregroundStyle(theme[.textPrimary])
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
