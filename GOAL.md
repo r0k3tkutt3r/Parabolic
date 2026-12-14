@@ -16,3 +16,5 @@ The goal of a finished Parabolic ADE (Agentic Development Environment):
 - Shows usage limit of all CLIs at a glance
 - Ability to continue the conversation with another AI when one hits its limit; for example if Claude usage limit was reached then it automatically switches to ChatGPT and continues working so that overnight tasks can run better
 	- Possibly have ping-ponging where you can keep switching from one to the other automatically when each one runs out for 24/7 uptime
+- Auto-caffeinate
+- Lightweight built-in terminal just like the Claude desktop app

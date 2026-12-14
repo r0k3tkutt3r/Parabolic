@@ -1,6 +1,6 @@
 # Parabolic MVP spec
 
-Parabolic is a native macOS ADE (agentic development environment): one window that runs Claude Code and Codex agents side by side, with a shared slash-command vocabulary, agent-to-agent messaging, per-agent browsers, a git diff viewer, and OTA updates. `GOAL.md` is the full vision; this file is the **MVP**: every goal present at its thinnest working depth, in an order where each milestone leaves a runnable app.
+Parabolic is a native macOS ADE (agentic development environment): one window that runs Claude Code and Codex agents side by side. `GOAL.md` is the full vision; this file is the **MVP**: every goal present at its thinnest working depth, in an order where each milestone leaves a runnable app.
 
 Work the milestones in order. Each one is a **tracer bullet**: a thin slice through every layer it touches, runnable end to end, finished only when its completion criterion is met on the real app. Depth comes after the slice works.
 
@@ -8,21 +8,21 @@ Work the milestones in order. Each one is a **tracer bullet**: a thin slice thro
 
 | Area | Decision | Why |
 |---|---|---|
-| Language / UI | Swift 6, SwiftUI with AppKit where SwiftUI falls short (`NSViewRepresentable`). Target macOS 26+. | GOAL allows GPUI or Swift. Only Swift gives `WKWebView` (the agent browser), Liquid Glass materials, `UNUserNotificationCenter`, and Sparkle without bridging. |
+| Language / UI | Swift 6, SwiftUI with AppKit where SwiftUI falls short (`NSViewRepresentable`). Target macOS 26+. | GOAL requires Swift. It also gives `WKWebView` (the agent browser), Liquid Glass materials, `UNUserNotificationCenter`, and Sparkle without bridging. |
 | Project | XcodeGen `project.yml` generates the `.xcodeproj` (commit `project.yml`, gitignore the `.xcodeproj`). Logic lives in a local Swift package `ParabolicKit`; the app target is thin UI. | Agents edit YAML and Swift, never pbxproj. `ParabolicKit` builds and tests with `swift test`, no UI. |
-| Dependencies | Sparkle 2 (updates). Everything else first-party: `Foundation.Process`, `Network`/sockets, `WebKit`, `UserNotifications`. Markdown via `swift-markdown` (Apple) parsed to our own views. | Every dependency is one more thing to keep alive. |
-| Agent processes | Claude: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`, one long-lived process per agent. Codex: one `codex app-server` process shared by all Codex agents, one thread per agent. | GOAL item 2. |
-| App ↔ agent control | Parabolic runs an **MCP server** (the **bridge**) that both harnesses load. Inter-agent messaging, pane control, browser control all go through it. | One mechanism serves GOAL items 10, 12, 13 for both harnesses. |
+| Dependencies | Sparkle 2 (updates), SwiftTerm (terminal emulation, M17). Everything else first-party: `Foundation.Process`, `Network`/sockets, `WebKit`, `UserNotifications`. Markdown via `swift-markdown` (Apple) parsed to our own views. | Every dependency is one more thing to keep alive. |
+| Agent processes | Claude: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`, one long-lived process per agent. Codex: one `codex app-server` process shared by all Codex agents, one thread per agent. | GOAL requires these two modes. |
+| App ↔ agent control | Parabolic runs an **MCP server** (the **bridge**) that both harnesses load. Inter-agent messaging, pane control, browser control all go through it. | One mechanism serves the agent browser, app control, and agent messaging for both harnesses. |
 | Approvals | Claude: `--permission-prompt-tool stdio`, the CLI's SDK control protocol (`can_use_tool` control requests answered on stdin; allow-for-session sends the CLI's own suggestions scoped to `session`). Codex: the app-server's approval server requests. | Decided in M2 by experiment: the stdio route needs no socket or shim, and it is what the official Agent SDK uses. The bridge still ships in M8. |
 | Steering | A message sent mid-turn goes to the harness at once: Claude folds a mid-turn user line into the running turn (`Fixtures/claude/steer.jsonl`); Codex uses `turn/steer`. | The composer never waits for a turn to end. |
 | Persistence | `~/Library/Application Support/Parabolic/`: `workspaces.json`, and one `sessions/<agent-id>.jsonl` of **normalized events** per agent. The CLIs keep their own transcripts; we store the harness session/thread id to resume. | Plain files, readable in a terminal, no schema migrations. |
-| Updates | Sparkle 2, appcast attached to each GitHub release, fed from `https://github.com/<owner>/Parabolic/releases/latest/download/appcast.xml`. | GOAL item 15 with no server to run. |
+| Updates | Sparkle 2, appcast attached to each GitHub release, fed from `https://github.com/<owner>/Parabolic/releases/latest/download/appcast.xml`. | OTA updates with no server to run. |
 
 ## Architecture
 
 ```
 Parabolic.app (SwiftUI)
- ├─ Views: Sidebar · PaneGrid · TranscriptView · Composer · DiffView · BrowserPane · Settings
+ ├─ Views: Sidebar · PaneGrid · TranscriptView · Composer · DiffView · BrowserPane · TerminalPane · UsageMeter · Settings
  └─ ParabolicKit (Swift package, no UI imports)
      ├─ Harness        protocol + ClaudeHarness, CodexHarness  →  AsyncStream<AgentEvent>
      ├─ AgentEvent     the normalized event model (the only thing views render)
@@ -30,6 +30,8 @@ Parabolic.app (SwiftUI)
      ├─ SlashTable     canonical command → per-harness action
      ├─ OutputFilter   rules that collapse tool-call noise
      ├─ ChainRouter    forwards a finished turn from one agent to another
+     ├─ UsageStore     latest rate-limit windows per harness
+     ├─ Failover       hands a limited agent's task to the other harness
      ├─ Bridge         MCP server over a Unix socket + `parabolic-mcp` stdio shim
      └─ Git            read-only `git` shell-outs and unified-diff parser
 ```
@@ -105,9 +107,9 @@ Make it look professionally designed, and close to the Claude desktop app's layo
 - **Settings window** (⌘,): everything the user sees or picks by default is customizable here, and every change applies live with no relaunch. Sections:
   - **Appearance**: theme (light, dark, system, plus user themes), accent color, and every semantic color the views use (surfaces, text, user bubble, status dots, tool-card and approval tints, diff add/remove). Views read colors only from one theme token set, never literals, so a theme is a plain JSON file of tokens in Application Support that users can copy and edit. Glass intensity and Reduce Motion override.
   - **Fonts**: transcript font, code font, UI size.
-  - **Agents**: default harness, default model per harness, default permission mode per harness (including each harness's auto mode, see M13), default folder.
+  - **Agents**: default harness, default model per harness, default permission mode per harness (including each harness's auto mode, see M6), default folder.
   - **Composer**: send key (⌘↩ or ↩) and the default slash-command set (M6).
-  - Later milestones add their own sections (notifications in M5, filters in M7, updates in M12) to the same window instead of scattering toggles.
+  - Later milestones add their own sections to this same window.
 - **Performance**: a 2,000-message transcript scrolls at display refresh rate. Use a lazy list keyed by event id; never re-layout earlier messages on a delta.
 
 **Done when** the transcript font change and a theme color change apply live to every open pane, new agents pick up the default model set in Settings, and a 2,000-message synthetic transcript scrolls without dropped frames in Instruments' Animation Hitches template.
@@ -124,7 +126,7 @@ When `NSApp.isActive == false` and an agent emits `turnCompleted`, `turnFailed`,
 
 **Done when** finishing a turn while another app is frontmost shows a notification, and clicking it lands on the right pane.
 
-### M6: Slash command translation
+### M6: Slash command translation and auto mode
 
 `SlashTable` is a bundled `slash-commands.json` plus user overrides in Application Support. Each entry names a **canonical** command and, per harness, one action:
 
@@ -138,7 +140,12 @@ Action kinds: `passthrough` (send the text as a user message), `rpc` (call a har
 
 Seed entries: `clear`, `compact`, `model`, `review`, `init`, `status`/`cost`, `resume`, `help`. Fill each harness action from the real CLI (Codex methods from the generated schema; Claude's built-ins from `/help` in a captured session).
 
-**Done when** with the Claude set selected, `/compact` and `/clear` typed into a Codex agent do the Codex equivalent, the reverse holds with the Codex set selected, and `SlashTable` has unit tests for every seeded entry × harness.
+**Auto mode**: a permission-mode picker in the composer switches each agent between default and its harness's auto mode without restarting it, and Settings picks the default per harness. The agent keeps its mode across relaunch.
+
+- **Claude**, "Auto mode": `--permission-mode auto` at launch, a `set_permission_mode` control request mid-session.
+- **Codex**, "Approve for me": `approvalsReviewer: "auto_review"` on `thread/start`, `thread/resume`, and `turn/start`, which routes approvals to Codex's own risk-reviewing subagent.
+
+**Done when** with the Claude set selected, `/compact` and `/clear` typed into a Codex agent do the Codex equivalent, the reverse holds with the Codex set selected, and `SlashTable` has unit tests for every seeded entry × harness. On both a Claude and a Codex agent, a harmless command that raises an approval card in default mode runs without one after switching to auto mode mid-session.
 
 ### M7: Tool output filtering
 
@@ -206,20 +213,52 @@ Sparkle 2 with `SUFeedURL` = the `releases/latest/download/appcast.xml` URL and 
 
 The user wants every agent to do what the Claude Code CLI and desktop app do. Most of it rides the same control protocol M2 uses (`initialize` lists the CLI's commands, models, effort levels and permission mode). Each item at its thinnest working depth, for both harnesses where the harness has it:
 
-- **Mode and model mid-session**: model, effort, and permission mode (default, accept edits, plan) switch from the composer without restarting the agent (Claude: `set_model`, `set_permission_mode` control requests; Codex: per-turn overrides on `turn/start`). Each harness's auto mode is one of the choices: Claude's `--permission-mode auto`, Codex's "approve for me" (`approvalsReviewer: "auto_review"` on `thread/start`, which routes approvals to Codex's own risk-reviewing subagent).
+- **Mode and model mid-session**: model and effort switch from the composer without restarting the agent, and M6's permission-mode picker gains accept edits and plan (Claude: `set_model`, `set_permission_mode` control requests; Codex: per-turn overrides on `turn/start`).
 - **Plan mode**: a plan the agent proposes renders as a card with Approve / Keep planning.
 - **Questions**: the agent's multiple-choice questions (Claude's `AskUserQuestion`, Codex's `item/tool/requestUserInput`) render as an inline card the user answers.
 - **Subagents**: a subagent's tool calls nest under its parent tool card instead of being dropped (Claude lines with a `parent_tool_use_id`).
 - **Attachments and mentions**: paste or drop images and files into the composer; `@` opens a fuzzy file picker for the agent's folder.
-- **Context and usage**: the pane header shows context used and the turn's cost; the rate-limit events feed GOAL's usage-at-a-glance meter.
+- **Context and usage**: the pane header shows context used and the turn's cost; the rate-limit events feed M14's usage meter.
 - **Todo list**: the agent's todo or plan updates render as one live checklist pinned above the composer.
 - **Session control**: rename, fork, rewind to an earlier message, and `/clear` start a new session in the same pane.
 
 **Done when** each bullet works on a Claude agent in the running app and, where Codex has the feature, on a Codex agent too.
 
+### M14: Usage limits at a glance
+
+A meter at the bottom of the sidebar, always visible: for each CLI, percent used and reset time of each rate-limit window, in the theme's warning color from 80%. Limits belong to the account, so `UsageStore` keeps one value per harness and persists the last one seen with its age.
+
+- **Claude**: `rate_limit_event` lines (captured in `Fixtures/claude/approval-*.jsonl`). `ClaudeEventParser` ignores them today; emit them as a new `AgentEvent` case.
+- **Codex**: `account/rateLimits/read` at launch, then `account/rateLimits/updated` notifications.
+
+**Done when** every window of both CLIs shows in the sidebar, each percentage and reset time matches Claude's `/usage` and Codex's `/status` (which shows percent left, not used), and a finished turn updates them.
+
+### M15: Auto-caffeinate
+
+While any agent is working (or waiting out a limit reset, M16), hold a `ProcessInfo.beginActivity(.idleSystemSleepDisabled)` assertion, and release it when the last one stops. The display may still sleep, and closing the lid still sleeps the Mac. Settings has an on/off switch (on by default), and the sidebar shows when the assertion is held.
+
+**Done when** `pmset -g assertions` lists Parabolic's assertion while an agent works, and drops it once every agent is idle or the switch is off.
+
+### M16: Limit failover and ping-pong
+
+When an agent's turn stops on a usage limit, the task continues on the other harness, so overnight runs keep going. Settings chooses **Off** (default), **Switch** (move to the other harness once), or **Ping-pong** (move back and forth each time one runs out).
+
+- **Detect**: a limit signal triggers a switch; any other `turnFailed` stays failed. Codex reports `usageLimitExceeded`. Claude's limit-reached shape is uncaptured (every fixture shows `status: "allowed"`) and can't be forced, so build the rest against an injected limit, add Claude detection once a real one is captured, and state in the milestone commit whether it is in.
+- **Hand off**: a session can't be resumed across harnesses. `Failover` starts a new session on the other harness in the same pane and folder, using that harness's default model and the closest permission mode that is no looser than the current one. The first message is built from our normalized event log, since the limited CLI can't summarize itself: the original request, recent messages, the todo list, and files changed.
+- **Continuity**: the pane keeps one transcript, with a divider naming the switch and why.
+- **Both exhausted**: wait for the earliest reset (from `UsageStore`), then resume. Switch only to a harness whose window has reset.
+
+**Done when**, with limits and their reset times injected from a debug menu: an agent limited mid-task finishes it on the other harness in the same pane; in Ping-pong a second limit switches it back; and with both limited it waits, then resumes unprompted at the earlier reset.
+
+### M17: Built-in terminal
+
+A lightweight terminal pane in `PaneGrid`, like the Claude desktop app's: the user's login shell in the focused agent's folder, rendered with SwiftTerm. ⌃\` toggles it, ⌘W closes it and kills the shell, and shells die on app quit. It uses the code font and theme tokens. One shell per pane; no tabs or profiles.
+
+**Done when** the terminal opens in the agent's folder, runs a full-screen program such as `vim` or `top` correctly, and `pgrep` finds neither the shell nor its children after closing the pane or quitting the app.
+
 ## Out of MVP
 
-Defer until every milestone above is done: MCP server management UI, multi-window, editing chain templates in UI (edit the JSON), a terminal pane, cost dashboards, cloud sync.
+Defer until every milestone above is done: MCP server management UI, multi-window, editing chain templates in UI (edit the JSON), cost dashboards, cloud sync.
 
 ## Working rules
 
