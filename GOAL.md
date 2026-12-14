@@ -1,5 +1,5 @@
 The goal of a finished Parabolic ADE (Agentic Development Environment):
-- Fully written in MacOS native GPUI Rust or Swift, with glassmorphic design and smooth UI animations; looking like it was professionally designed
+- Fully written in Swift, with glassmorphic design and smooth UI animations; looking like it was professionally designed
 - Running the Claude CLI in JSON mode and the Codex CLI in app-server mode under the hood
 - Displaying the output of the agents in the user's chosen font
 - Looks like the Claude desktop app but better optimized and better looking, and the same features
@@ -14,3 +14,5 @@ The goal of a finished Parabolic ADE (Agentic Development Environment):
 - Filtering tool call output to remove useless junk 
 - Whenever I push a GH release in the Parabolic repo, it should automatically surface OTA updates in the app for all users and update it
 - Shows usage limit of all CLIs at a glance
+- Ability to continue the conversation with another AI when one hits its limit; for example if Claude usage limit was reached then it automatically switches to ChatGPT and continues working so that overnight tasks can run better
+	- Possibly have ping-ponging where you can keep switching from one to the other automatically when each one runs out for 24/7 uptime
