@@ -33,6 +33,7 @@ struct CodexEventParser: Sendable {
     private var answered: Set<RPCID> = []
     /// The card of the review under way. Codex enters review mode before its turn starts.
     private var review: String?
+    private var goal: GoalNotification.Goal?
 
     init(folder: String? = nil) {
         self.folder = folder
@@ -76,6 +77,9 @@ struct CodexEventParser: Sendable {
             guard turn != nil else { return [.turnFailed(Self.describe(p.error))] }
             turn?.failure = Self.describe(p.error)
             return []
+        case "thread/goal/updated":
+            guard let p = line.params(GoalNotification.self) else { return nil }
+            return goalUpdated(p.goal)
         case "item/agentMessage/delta":
             guard let p = line.params(DeltaNotification.self) else { return nil }
             return [.assistantDelta(id: p.itemId, text: p.delta)]
@@ -120,6 +124,17 @@ struct CodexEventParser: Sendable {
         let summary = TurnSummary(finalText: open?.finalText ?? "", inputTokens: input, outputTokens: output,
                                   durationMs: ended.durationMs, interrupted: ended.status == "interrupted")
         return [.turnCompleted(summary), .status(.idle)]
+    }
+
+    /// Codex reports the goal again whenever its token count moves; only a new goal or status is news.
+    private mutating func goalUpdated(_ updated: GoalNotification.Goal) -> [AgentEvent] {
+        guard updated != goal else { return [] }
+        goal = updated
+        // Named by the goal itself, so one reported again after a relaunch finds its row.
+        let id = "goal-\(updated.threadId)-\(updated.createdAt)-\(updated.status)"
+        let input = JSONValue.object(["objective": .string(updated.objective), "status": .string(updated.status)])
+        return [.toolStarted(ToolCall(id: id, name: "Goal", inputJSON: input.compactText, summary: Self.oneLine(updated.objective))),
+                .toolFinished(id: id, result: ToolResult(output: "\(updated.objective)\n\(updated.status)", isError: false))]
     }
 
     private mutating func started(_ item: ThreadItem) -> [AgentEvent] {
@@ -173,8 +188,10 @@ struct CodexEventParser: Sendable {
         switch item.type {
         case "commandExecution":
             let kinds = (item.commandActions ?? []).compactMap(\.type)
+            let reads = (item.commandActions ?? []).filter { $0.type == "read" }.compactMap(\.path).map(relative)
             let input = JSONValue.object(["command": .string(item.command ?? ""), "cwd": .string(item.cwd ?? ""),
-                                          "actions": .array(kinds.map(JSONValue.string))])
+                                          "actions": .array(kinds.map(JSONValue.string)),
+                                          "reads": .array(reads.map(JSONValue.string))])
             return ToolCall(id: item.id, name: "Shell", inputJSON: input.compactText,
                             summary: Self.commandSummary(item.command, actions: item.commandActions))
         case "fileChange":

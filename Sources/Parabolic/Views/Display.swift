@@ -76,6 +76,11 @@ extension AgentActivity {
     }
 }
 
+extension ToolCard {
+    /// Filtered, a read looks like one whichever tool made it, matching its title.
+    func symbol(raw: Bool) -> String { !raw && activity == .reading ? "doc.text" : call.symbol }
+}
+
 extension ToolCall {
     var symbol: String {
         switch name.lowercased() {
@@ -86,7 +91,7 @@ extension ToolCall {
         case "grep", "glob", "ls": "magnifyingglass"
         case "webfetch", "websearch": "globe"
         case "task", "agent": "person.2"
-        case "todowrite": "checklist"
+        case "todowrite", "taskcreate", "taskupdate", "tasklist", "taskget", "goal": "checklist"
         case "compact": "arrow.down.right.and.arrow.up.left"
         case "review": "text.magnifyingglass"
         default: "wrench.and.screwdriver"

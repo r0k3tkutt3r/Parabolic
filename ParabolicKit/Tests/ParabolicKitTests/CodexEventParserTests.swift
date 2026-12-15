@@ -191,7 +191,7 @@ enum CodexFixture {
 
     @Test func everyCaptureParsesWithoutUnknownEvents() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: CodexFixture.dir.path).filter { $0.hasSuffix(".jsonl") }
-        #expect(names.count == 11)
+        #expect(names.count == 12)
         for name in names {
             let unknown = try CodexFixture.events(name).compactMap { e -> String? in
                 if case .unknown(let type, _) = e { type } else { nil }

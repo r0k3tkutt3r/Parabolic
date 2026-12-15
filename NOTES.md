@@ -1,5 +1,23 @@
 # Notes
 
+## M7: tool output filtering (branch `m7-output-filter`, 2026-12-15)
+
+The rules live in `OutputFilter.swift` and run when a transcript is drawn; the session log stays raw. The `{}` button in the toolbar, or in a split pane's header, switches one pane to raw output, as does ⇧⌘R. The choice is saved with the pane.
+
+Verified on the real app with a Haiku agent: five reads folded into one group, four task calls became one "Updated plan" line, and a noisy command showed its last 20 lines, then all of them. Raw output brought back every row and escape code, and survived a relaunch. The screen then locked, so the Codex check was a live Codex turn drawn off screen by the app's own pane views, filtered beside raw. Not clicked: the toggle in a split pane's header, and ⇧⌘R.
+
+### What the CLIs do
+
+- **Claude offers its to-do tools only on some models.** Haiku has them only with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the environment, which Parabolic doesn't set. M13's live checklist needs a decision on that. They are now `TaskCreate` and `TaskUpdate`, not `TodoWrite`.
+- **Codex tracks goals, not plans.** No model offered here has `update_plan`, so `turn/plan/updated` was never captured and still shows as an unrecognized event. `thread/goal/updated` repeats with every token count; the parser keeps only changes of goal or status.
+- **An active Codex goal starts new turns by itself** when a turn ends without finishing it.
+
+### Open items
+
+- **Claude's approval card can hide the command.** When Claude describes a short command, the card shows only the description ("Run noisy.sh script"), because `detail` replaces `summary` in `ApprovalCardView`. It predates M7.
+- **An approval card between two calls ends a group**, so agents in "Ask first" fold less.
+- **The initialize answer names the account's email.** `capture-approvals.py` now leaves that line out and scrubs addresses.
+
 ## M6: slash commands and auto mode (branch `m6-slash-commands`, 2026-12-15)
 
 Verified on the real app with a Haiku agent and a Codex agent. With the Claude set picked, `/compact` and `/clear` on Codex compacted and started a new session; with the Codex set picked, `/compact` and `/new` did the same on Claude. After each clear, the agent couldn't recall the earlier conversation. On both, `touch` raised an approval card in the default mode and ran without one after a switch to auto: between turns on Codex, during the turn on Claude. The modes survived a relaunch.

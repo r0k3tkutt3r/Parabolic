@@ -1,0 +1,185 @@
+import Foundation
+import Testing
+@testable import ParabolicKit
+
+/// Each rule, fed from a real session that read files, ran a noisy command and kept a to-do list.
+@Suite struct OutputFilterTests {
+    let claude: [TranscriptItem]
+    let codex: [TranscriptItem]
+
+    init() throws {
+        claude = Transcript(replaying: try Fixture.claudeEvents("heavy-tools.jsonl")).items
+        codex = Transcript(replaying: try CodexFixture.events("heavy-tools.jsonl", folder: Self.codexFolder)).items
+    }
+
+    static let codexFolder = "/private/tmp/claude-501/s/326224782459/scratchpad/codexheavy"
+    static let sources = ["alpha", "beta", "gamma", "delta", "epsilon"].map { "src/\($0).py" }
+
+    private func tools(_ items: [TranscriptItem]) -> [ToolCard] {
+        items.compactMap { if case .tool(let card) = $0 { card } else { nil } }
+    }
+
+    private func noisy(_ items: [TranscriptItem]) throws -> ToolCard {
+        try #require(tools(items).first { $0.call.summary == "sh noisy.sh" })
+    }
+
+    private func card(_ name: String, id: String = "t", input: String = "{}", _ output: String, isError: Bool = false) -> ToolCard {
+        ToolCard(call: ToolCall(id: id, name: name, inputJSON: input, summary: ""),
+                 result: ToolResult(output: output, isError: isError))
+    }
+
+    // MARK: File reads
+
+    @Test func aFileReadIsItsPathAndLength() {
+        // The fixture's files hold 4 to 8 functions of three lines each.
+        let expected = zip(Self.sources, [12, 15, 18, 21, 24])
+        for items in [claude, codex] {
+            let reads = tools(items).filter { $0.activity == .reading }
+            #expect(reads.count == 5)
+            for (path, lines) in expected {
+                let read = reads.first { OutputFilter.title(of: $0).detail == path }
+                #expect(read.map { OutputFilter.title(of: $0).name } == "Read")
+                #expect(read.map { OutputFilter.output(of: $0) } == .file(lines: lines), "\(path)")
+            }
+        }
+    }
+
+    @Test func aFailedReadStillSaysWhy() {
+        #expect(OutputFilter.output(of: card("Read", "File does not exist.", isError: true)) == .text("File does not exist."))
+    }
+
+    @Test func partOfAFileCountsItsLastBlankLine() {
+        let text = "7\tlet a = 1\n8\t"
+        #expect(OutputFilter.output(of: card("Read", input: #"{"limit":2}"#, text)) == .file(lines: 2))
+        #expect(OutputFilter.output(of: card("Read", text)) == .file(lines: 1))
+    }
+
+    @Test func windowsLineEndingsCount() {
+        let cat = card("Shell", input: #"{"actions":["read"]}"#, "a\r\nb\r\nc\r\n")
+        #expect(OutputFilter.output(of: cat) == .file(lines: 3))
+    }
+
+    @Test func aNoticeInPlaceOfTheFileCanBeOpened() {
+        let notice = "<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>"
+        #expect(OutputFilter.output(of: card("Read", notice)) == .text(notice))
+    }
+
+    @Test func aGoalReportedAgainAfterARelaunchAddsNoRow() throws {
+        let events = try CodexFixture.events("heavy-tools.jsonl", folder: Self.codexFolder)
+        var transcript = Transcript(replaying: events)
+        let rows = transcript.items.count
+        var relaunched = CodexEventParser()
+        let goals = try CodexFixture.lines("heavy-tools.jsonl").filter { $0.method == "thread/goal/updated" }
+        goals.flatMap { relaunched.parse($0) }.forEach { transcript.apply($0) }
+        #expect(transcript.items.count == rows)
+    }
+
+    @Test func notesAfterTheFileAreNotItsLines() {
+        #expect(OutputFilter.output(of: card("Read", "1\ta\n2\tb\n\n<system-reminder>\nnote\n</system-reminder>")) == .file(lines: 2))
+        #expect(OutputFilter.output(of: card("Read", "")) == .file(lines: nil))
+    }
+
+    // MARK: Shell output
+
+    @Test func shellOutputShowsItsLastTwentyLines() throws {
+        for items in [claude, codex] {
+            guard case .tail(let end, let hidden, let all) = OutputFilter.output(of: try noisy(items)) else {
+                Issue.record("expected a tail"); continue
+            }
+            let lines = end.components(separatedBy: "\n")
+            #expect(lines.count == 20)
+            #expect(lines.first == "ok   test 23 passed")
+            #expect(lines.last == "All 40 tests passed")
+            #expect(all.hasPrefix("Building widgets\n"))
+            #expect(all.components(separatedBy: "\n").count == hidden + 20)
+            #expect(all.hasSuffix(end))
+        }
+    }
+
+    @Test func twentyLinesOfShellOutputAreShownWhole() {
+        let twenty = (1...20).map(String.init).joined(separator: "\n")
+        #expect(OutputFilter.output(of: card("Bash", twenty + "\n")) == .text(twenty))
+        #expect(OutputFilter.output(of: card("Grep", twenty + "\n21")) == .text(twenty + "\n21"), "only shells are cut")
+    }
+
+    // MARK: Terminal noise
+
+    @Test func terminalNoiseIsStripped() throws {
+        let expected = (["Building widgets", "", "Progress: 100%"] + (1...40).map { "ok   test \($0) passed" }
+                        + ["", "All 40 tests passed"]).joined(separator: "\n")
+        for items in [claude, codex] {
+            #expect(OutputFilter.cleaned(try noisy(items).result?.output ?? "") == expected)
+        }
+    }
+
+    @Test(arguments: [
+        ("a\r\nb\r\n", "a\nb"),
+        ("10%\r50%\r100%\r\nok", "100%\nok"),
+        ("\u{1B}]0;title\u{07}x\u{1B}]8;;http://e.com\u{1B}\\link\u{1B}[K\u{1B}(B\u{1B}[?25l", "xlink"),
+        ("  indented\n\n \n\t\nnext", "  indented\n\nnext"),
+        ("[1] array[0m]", "[1] array[0m]"),
+        ("", ""),
+    ])
+    func noiseInEveryShape(raw: String, shown: String) {
+        #expect(OutputFilter.cleaned(raw) == shown)
+    }
+
+    // MARK: Bookkeeping
+
+    @Test func aTurnsPlanUpdatesBecomeOneChip() throws {
+        let updates = OutputFilter.entries(claude).compactMap { if case .planUpdates(let cards) = $0 { cards } else { nil } }
+        #expect(updates.map { $0.map(\.call.name) } == [["TaskCreate", "TaskCreate", "TaskUpdate", "TaskUpdate"]])
+        // Codex repeats its goal with every token count; only its start and its end are updates.
+        let goals = OutputFilter.entries(codex).compactMap { if case .planUpdates(let cards) = $0 { cards } else { nil } }
+        #expect(goals.map { $0.map { $0.result?.output } } == [["1. Read sources\n2. Run build\nactive", "1. Read sources\n2. Run build\ncomplete"]])
+    }
+
+    @Test func eachTurnHasItsOwnChipAndAFailedUpdateStaysVisible() {
+        let end = TranscriptItem.turnEnd(id: "e", summary: TurnSummary(finalText: ""))
+        let a = card("TodoWrite", id: "a", ""), b = card("TodoWrite", id: "b", ""), failed = card("TaskUpdate", id: "c", "no", isError: true)
+        #expect(OutputFilter.entries([.tool(a), end, .tool(b), .tool(failed)])
+                == [.planUpdates([a]), .item(end), .planUpdates([b]), .item(.tool(failed))])
+    }
+
+    @Test func aProposedPlanIsNotBookkeeping() {
+        let plan = card("ExitPlanMode", "")
+        #expect(OutputFilter.entries([.tool(plan)]) == [.item(.tool(plan))])
+    }
+
+    // MARK: Repeats
+
+    @Test func consecutiveCallsOfOneToolFoldIntoAGroup() {
+        let groups = OutputFilter.entries(claude).compactMap { if case .toolGroup(let cards) = $0 { cards } else { nil } }
+        #expect(groups.contains { $0.map(\.call.summary) == Self.sources })
+        let parallel = OutputFilter.entries(codex).compactMap { if case .toolGroup(let cards) = $0 { cards } else { nil } }
+        #expect(parallel.map(\.count) == [4], "an approval card ends the run")
+    }
+
+    @Test func aDifferentToolOrAnyOtherRowEndsTheRun() {
+        let r1 = card("Read", id: "1", ""), r2 = card("Read", id: "2", ""), bash = card("Bash", id: "3", "")
+        let cat = card("Shell", id: "4", input: #"{"actions":["read"]}"#, ""), shell = card("Shell", id: "5", "")
+        let text = TranscriptItem.assistant(id: "m", text: "hm", isStreaming: false)
+        #expect(OutputFilter.entries([.tool(r1), .tool(r2), .tool(bash)]) == [.toolGroup([r1, r2]), .item(.tool(bash))])
+        #expect(OutputFilter.entries([.tool(r1), text, .tool(r2)]) == [.item(.tool(r1)), .item(text), .item(.tool(r2))])
+        #expect(OutputFilter.entries([.tool(cat), .tool(shell)]) == [.item(.tool(cat)), .item(.tool(shell))])
+    }
+
+    // MARK: Raw
+
+    @Test func rawShowsEveryRowAndEveryByte() throws {
+        for items in [claude, codex] {
+            #expect(OutputFilter.entries(items, raw: true) == items.map(TranscriptEntry.item))
+            for card in tools(items) {
+                #expect(OutputFilter.output(of: card, raw: true) == .text(card.result?.output ?? ""))
+                #expect(OutputFilter.title(of: card, raw: true).name == card.call.name)
+            }
+            #expect(try noisy(items).result?.output.contains("\u{1B}[32mok") == true, "the stored event is untouched")
+        }
+    }
+
+    @Test func noRowIsUnrecognized() {
+        for items in [claude, codex] {
+            #expect(!items.contains { if case .unknown = $0 { true } else { false } })
+        }
+    }
+}

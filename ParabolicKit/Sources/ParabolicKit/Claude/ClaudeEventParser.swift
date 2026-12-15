@@ -272,6 +272,7 @@ enum ToolSummary {
         "Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "Read": "file_path",
         "NotebookEdit": "notebook_path", "Bash": "command", "Grep": "pattern", "Glob": "pattern",
         "WebFetch": "url", "WebSearch": "query", "Task": "description", "Agent": "description",
+        "TaskCreate": "subject",
     ]
     static let maxLength = 120
 

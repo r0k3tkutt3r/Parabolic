@@ -66,6 +66,23 @@ struct PaneGrid: View {
     }
 }
 
+private struct PaneIdentity: Hashable {
+    let pane: UUID
+    let content: PaneLayout.Content
+}
+
+/// Switches one pane between filtered and raw tool output.
+struct RawOutputToggle: View {
+    let pane: PaneLayout.Pane
+    @Environment(AgentStore.self) private var store
+
+    var body: some View {
+        Toggle("Raw Output", systemImage: "curlybraces",
+               isOn: Binding(get: { pane.showsRawOutput }, set: { _ in store.arrange { $0.toggleRawOutput(in: pane.id) } }))
+            .help(pane.showsRawOutput ? "Filter tool output" : "Show raw tool output")
+    }
+}
+
 private struct PaneView: View {
     let pane: PaneLayout.Pane
     @Environment(AgentStore.self) private var store
@@ -84,7 +101,8 @@ private struct PaneView: View {
         VStack(spacing: 0) {
             if isSplit { PaneHeader(pane: pane, session: session, isFocused: isFocused) }
             content
-                .id(pane)
+                // Not the whole pane: switching to raw output keeps the transcript's place and the draft.
+                .id(PaneIdentity(pane: pane.id, content: pane.content))
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 .clipped()
         }
@@ -127,7 +145,7 @@ private struct PaneView: View {
     @ViewBuilder private var content: some View {
         switch pane.content {
         case .agent:
-            if let session { AgentView(session: session) } else { theme[.surface] }
+            if let session { AgentView(session: session, showsRawOutput: pane.showsRawOutput) } else { theme[.surface] }
         case .newChat(let folder):
             NewChatView(initialFolder: folder) { id in store.arrange { $0.set(.agent(id), in: pane.id) } }
         }
@@ -166,6 +184,16 @@ private struct PaneHeader: View {
                     .foregroundStyle(theme[isFocused ? .textPrimary : .textSecondary])
             }
             Spacer(minLength: 4)
+            if session != nil {
+                RawOutputToggle(pane: pane)
+                    .toggleStyle(.button)
+                    .buttonStyle(.plain)
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(.rect)
+                    .foregroundStyle(theme[pane.showsRawOutput ? .accent : .textTertiary])
+            }
             if let number, number <= 9 {
                 Text("⌘\(number)")
                     .font(type.caption.monospacedDigit())

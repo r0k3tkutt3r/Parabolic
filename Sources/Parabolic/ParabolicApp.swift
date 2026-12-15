@@ -100,6 +100,12 @@ private struct PaneCommands: View {
             .disabled(store?.layout.canSplit != true)
         Button("Close Pane") { closePane() }
             .keyboardShortcut("w")
+        Divider()
+        Button(store?.layout.focused.showsRawOutput == true ? "Filter Tool Output" : "Show Raw Tool Output") {
+            store?.arrange { $0.toggleRawOutput(in: $0.focusedID) }
+        }
+        .keyboardShortcut("r", modifiers: [.command, .shift])
+        .disabled(store?.layout.focusedAgent == nil)
     }
 
     /// The last pane closes the window, as ⌘W does everywhere else.

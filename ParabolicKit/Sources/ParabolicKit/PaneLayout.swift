@@ -22,6 +22,12 @@ public struct PaneLayout: Codable, Equatable, Sendable {
     public struct Pane: Identifiable, Codable, Hashable, Sendable {
         public let id: UUID
         public var content: Content
+        /// Set while the pane shows tool output unfiltered. nil is off, and what older saved layouts hold.
+        private var raw: Bool?
+        public var showsRawOutput: Bool {
+            get { raw == true }
+            set { raw = newValue ? true : nil }
+        }
         public init(id: UUID = UUID(), content: Content) { self.id = id; self.content = content }
 
         public var agent: AgentID? {
@@ -95,14 +101,30 @@ public struct PaneLayout: Codable, Equatable, Sendable {
     }
 
     public mutating func set(_ content: Content, in id: UUID) {
-        root = root.mapPanes { $0.id == id ? Pane(id: $0.id, content: content) : $0 }
+        update(id) { $0.content = content }
+    }
+
+    /// Switches a pane between filtered and raw tool output. The choice stays with the pane when
+    /// it shows another agent.
+    public mutating func toggleRawOutput(in id: UUID) {
+        update(id) { $0.showsRawOutput.toggle() }
+    }
+
+    private mutating func update(_ id: UUID, _ change: (inout Pane) -> Void) {
+        root = root.mapPanes { pane in
+            var pane = pane
+            if pane.id == id { change(&pane) }
+            return pane
+        }
     }
 
     /// Panes showing an agent that no longer exists become new chats.
     public mutating func keepAgents(_ exists: (AgentID) -> Bool) {
         root = root.mapPanes { pane in
             guard let agent = pane.agent, !exists(agent) else { return pane }
-            return Pane(id: pane.id, content: .newChat(folder: nil))
+            var emptied = pane
+            emptied.content = .newChat(folder: nil)
+            return emptied
         }
     }
 }

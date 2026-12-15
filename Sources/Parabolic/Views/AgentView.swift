@@ -8,6 +8,7 @@ struct AgentView: View {
     @Environment(CommandLibrary.self) private var commands
     @Environment(\.theme) private var theme
     let session: AgentSession
+    var showsRawOutput = false
 
     private var items: [TranscriptItem] { session.transcript.items }
     private var pending: ApprovalCard? { items.newestPendingApproval }
@@ -17,7 +18,7 @@ struct AgentView: View {
             if items.isEmpty && session.status != .working {
                 AgentWelcome(session: session, folder: workspace?.name)
             } else {
-                TranscriptView(items: items, status: session.status, activity: session.transcript.activity,
+                TranscriptView(items: items, showsRawOutput: showsRawOutput, status: session.status, activity: session.transcript.activity,
                                keyTargetID: pending?.id)
             }
         }

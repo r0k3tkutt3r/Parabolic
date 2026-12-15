@@ -25,12 +25,14 @@ public enum TranscriptItem: Identifiable, Hashable, Sendable {
 }
 
 public struct ToolCard: Hashable, Sendable {
-    public var call: ToolCall
+    public var call: ToolCall { didSet { activity = call.activity } }
+    /// Kept, because naming a shell command's activity decodes its input and views ask per delta.
+    public private(set) var activity: ToolActivity
     public var output: String
     public var result: ToolResult?
     public var isRunning: Bool { result == nil }
     public init(call: ToolCall, output: String = "", result: ToolResult? = nil) {
-        self.call = call; self.output = output; self.result = result
+        self.call = call; self.activity = call.activity; self.output = output; self.result = result
     }
 }
 

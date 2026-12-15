@@ -19,23 +19,31 @@ extension ToolCall {
         case "edit", "multiedit", "write", "notebookedit": .editing
         case "bash", "bashoutput", "shell": commandActivity
         case "task", "agent": .delegating
-        case "todowrite", "exitplanmode": .planning
+        case "todowrite", "taskcreate", "taskupdate", "tasklist", "taskget", "goal", "exitplanmode": .planning
         case "compact": .compacting
         default: .other
         }
     }
 
+    var input: JSONValue? { try? JSONDecoder().decode(JSONValue.self, from: Data(inputJSON.utf8)) }
+
     /// Codex tags each shell command with what it does; a command that only reads or searches is that, not "running".
     private var commandActivity: ToolActivity {
-        guard let data = inputJSON.data(using: .utf8),
-              let input = try? JSONDecoder().decode(JSONValue.self, from: data),
-              case .array(let actions)? = input["actions"] else { return .running }
+        guard case .array(let actions)? = input?["actions"] else { return .running }
         let kinds = actions.compactMap(\.string)
         guard !kinds.isEmpty, kinds.count == actions.count else { return .running }
         if kinds.allSatisfy({ $0 == "read" }) { return .reading }
         if kinds.allSatisfy({ $0 == "search" || $0 == "listFiles" }) { return .searching }
         return .running
     }
+}
+
+extension ToolCard {
+    /// A call that only keeps the agent's own list. A proposed plan isn't one: the user has to see it.
+    public var isBookkeeping: Bool { activity == .planning && call.name.lowercased() != "exitplanmode" }
+
+    /// The output is a command's, even when all the command did was search.
+    public var isShell: Bool { ["bash", "bashoutput", "shell"].contains(call.name.lowercased()) }
 }
 
 extension Transcript {
@@ -50,7 +58,7 @@ extension Transcript {
             switch item {
             case .assistant(_, _, true): return .writing
             case .reasoning(_, _, true): return .reasoning
-            case .tool(let card) where card.isRunning: return .tool(card.call.activity)
+            case .tool(let card) where card.isRunning: return .tool(card.activity)
             default: continue
             }
         }

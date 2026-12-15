@@ -4,6 +4,7 @@ import ThinkingOrbs
 
 struct TranscriptView: View {
     let items: [TranscriptItem]
+    var showsRawOutput = false
     let status: AgentStatus
     var activity: AgentActivity?
     /// The pending approval Return and Escape answer, if any.
@@ -19,11 +20,14 @@ struct TranscriptView: View {
     @Environment(\.typography) private var type
     @Environment(\.motion) private var motion
 
+    private var entries: [TranscriptEntry] { OutputFilter.entries(items, raw: showsRawOutput) }
+
     var body: some View {
+        let entries = entries
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(RowContext.lines(for: items)) { line in
-                    TranscriptRow(item: line.item, context: line.context, isKeyTarget: line.id == keyTargetID)
+                ForEach(RowContext.lines(for: entries)) { line in
+                    TranscriptRow(entry: line.entry, context: line.context, isKeyTarget: line.id == keyTargetID)
                         .equatable()
                         .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
                 }
@@ -50,6 +54,7 @@ struct TranscriptView: View {
             .frame(maxWidth: Layout.columnWidth)
             .frame(maxWidth: .infinity)
         }
+        .environment(\.showsRawOutput, showsRawOutput)
         .background(theme[.surface])
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -86,7 +91,7 @@ struct TranscriptView: View {
         guard isNearBottom else { return }
         // The status can turn idle after the last row's size change, so this is the only chance to
         // land on the row itself rather than on an estimate of where it ends.
-        if status != .working, let last = items.last {
+        if status != .working, let last = entries.last {
             position.scrollTo(id: last.id, anchor: .bottom)
         } else {
             position.scrollTo(edge: .bottom)

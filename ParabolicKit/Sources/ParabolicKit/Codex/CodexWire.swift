@@ -252,6 +252,8 @@ struct ThreadItem: Decodable {
     struct CommandAction: Decodable {
         let type: String?
         let command: String?
+        /// The file a "read" opens.
+        let path: String?
     }
     struct FileUpdate: Decodable {
         struct Kind: Decodable { let type: String }
@@ -320,6 +322,17 @@ struct AutoReviewNotification: Decodable {
     struct Action: Decodable { let command: String? }
     let review: Review
     let action: Action?
+}
+
+/// What Codex's goal tools are working toward. Token and time counters are left out.
+struct GoalNotification: Decodable {
+    struct Goal: Decodable, Equatable {
+        let threadId: String
+        let createdAt: Int
+        let objective: String
+        let status: String
+    }
+    let goal: Goal
 }
 
 struct ServerRequestResolved: Decodable {

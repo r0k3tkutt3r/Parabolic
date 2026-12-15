@@ -86,4 +86,26 @@ import Testing
 
 private extension String {
     func wrapped(_ axis: String) -> String { "\(axis)(\(self))" }
+
+    @Test func rawOutputBelongsToThePaneAndSurvivesASave() throws {
+        var layout = PaneLayout(.agent(AgentID()))
+        let first = layout.focusedID
+        layout.split(.row, content: .agent(AgentID()))
+        layout.toggleRawOutput(in: first)
+        #expect(layout.panes.map(\.showsRawOutput) == [true, false])
+        layout.set(.agent(AgentID()), in: first)
+        #expect(layout.panes[0].showsRawOutput, "showing another agent keeps the pane's choice")
+        let restored = try JSONDecoder().decode(PaneLayout.self, from: JSONEncoder().encode(layout))
+        #expect(restored == layout)
+        layout.toggleRawOutput(in: first)
+        #expect(layout.panes.map(\.showsRawOutput) == [false, false])
+    }
+
+    @Test func aLayoutSavedBeforeRawOutputStillLoads() throws {
+        let id = UUID().uuidString, agent = UUID().uuidString
+        let saved = #"{"focusedID":"\#(id)","root":{"pane":{"_0":{"id":"\#(id)","content":{"agent":{"_0":{"raw":"\#(agent)"}}}}}}}"#
+        let layout = try JSONDecoder().decode(PaneLayout.self, from: Data(saved.utf8))
+        #expect(layout.focused.showsRawOutput == false)
+        #expect(layout.focusedAgent?.raw.uuidString == agent)
+    }
 }

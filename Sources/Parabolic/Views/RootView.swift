@@ -24,6 +24,8 @@ struct RootView: View {
                     if let focused {
                         StatusPill(status: focused.status, activity: focused.transcript.activity)
                     }
+                    // Split panes each carry their own.
+                    if focused != nil, !isSplit { RawOutputToggle(pane: store.layout.focused) }
                     if let folder = workspace?.folder {
                         Button("Show in Finder", systemImage: "folder") {
                             NSWorkspace.shared.activateFileViewerSelecting([folder])
