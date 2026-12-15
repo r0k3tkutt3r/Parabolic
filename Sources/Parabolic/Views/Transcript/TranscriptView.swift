@@ -63,8 +63,7 @@ struct TranscriptView: View {
         // the content, which in a short split pane shows nothing at all. Scrolling to the last row
         // by id measures it. While a reply streams, `follow` keeps the edge in view instead.
         .onScrollGeometryChange(for: [CGFloat].self, of: { [$0.containerSize.height, $0.contentSize.height] }) { _, _ in
-            guard !isScrolling, isNearBottom, status != .working, let last = items.last else { return }
-            position.scrollTo(id: last.id, anchor: .bottom)
+            if !isScrolling, status != .working { follow() }
         }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: SyntheticTranscript.scrollSweep)) { _ in
@@ -84,7 +83,14 @@ struct TranscriptView: View {
     }
 
     private func follow() {
-        if isNearBottom { position.scrollTo(edge: .bottom) }
+        guard isNearBottom else { return }
+        // The status can turn idle after the last row's size change, so this is the only chance to
+        // land on the row itself rather than on an estimate of where it ends.
+        if status != .working, let last = items.last {
+            position.scrollTo(id: last.id, anchor: .bottom)
+        } else {
+            position.scrollTo(edge: .bottom)
+        }
     }
 
     private static func isNearBottom(_ geometry: ScrollGeometry) -> Bool {
