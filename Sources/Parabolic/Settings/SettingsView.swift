@@ -231,9 +231,24 @@ private struct AgentSettings: View {
                     DefaultModelRow(kind: kind)
                 }
             }
+            Section {
+                ForEach(HarnessKind.allCases, id: \.self) { kind in
+                    Picker(kind.displayName, selection: Binding(get: { settings.defaultMode(for: kind) },
+                                                                set: { settings.defaultModes[kind] = $0 })) {
+                        ForEach(PermissionMode.allCases, id: \.self) { Text(kind.label(for: $0)).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            } header: {
+                Text("Default permissions")
+            } footer: {
+                Text("New agents start this way. In the automatic modes the agent's own harness judges each action's risk instead of asking you.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .frame(height: 300)
+        .frame(height: 450)
     }
 
     private var folderLabel: String {
@@ -272,7 +287,9 @@ private struct DefaultModelRow: View {
 }
 
 private struct ComposerSettings: View {
+    @Environment(\.theme) private var theme
     @Environment(AppSettings.self) private var settings
+    @Environment(CommandLibrary.self) private var commands
 
     var body: some View {
         @Bindable var settings = settings
@@ -287,9 +304,27 @@ private struct ComposerSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Picker("Slash commands", selection: $settings.commandSet) {
+                    ForEach(HarnessKind.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("Your own commands") {
+                    Button("Show File") { NSWorkspace.shared.activateFileViewerSelecting([commands.openable()]) }
+                }
+                if let problem = commands.problem {
+                    Label("Your file isn't in use. \(problem)", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(theme[.errorTint])
+                }
+            } footer: {
+                Text("Type these names to any agent, and each runs its own equivalent. Entries in your file replace or add to the built-in ones.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .frame(height: 180)
+        .frame(height: 340)
     }
 }
 

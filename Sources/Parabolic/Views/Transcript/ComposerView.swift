@@ -7,6 +7,7 @@ struct ComposerView: View {
     let isWorking: Bool
     var harness: HarnessKind?
     var model: ModelChoice?
+    var permission: PermissionChoice?
     /// Non-nil while an approval card waits. Return and Escape answer it, but only while the box
     /// is empty, so they never swallow a newline or a keystroke of a message being typed.
     var answerPending: ((ApprovalDecision) -> Void)?
@@ -14,10 +15,18 @@ struct ComposerView: View {
     var canSend = true
     /// Set for a chat that has no agent yet: the harness chip then switches harness on click.
     var onSwitchHarness: (() -> Void)?
-    let onSend: (String) -> Void
+    let onSend: (String) -> ComposerRequest?
     let onStop: () -> Void
 
     @State private var text = ""
+    @State private var isPickingModel = false
+    /// The suggestion chosen with the arrows; nil highlights the first.
+    @State private var highlighted: String?
+    /// Escape hides the suggestions until the text changes.
+    @State private var hidesSuggestions = false
+    @State private var hasRoomForHint = true
+    @Environment(AppSettings.self) private var settings
+    @Environment(CommandLibrary.self) private var commands
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.glass) private var glass
@@ -27,12 +36,22 @@ struct ComposerView: View {
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var suggestions: [SlashSuggestion] {
+        hidesSuggestions ? [] : commands.table.suggestions(for: text, set: settings.commandSet)
+    }
+
+    private var selected: SlashSuggestion? {
+        let suggestions = suggestions
+        return suggestions.first { $0.id == highlighted } ?? suggestions.first
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         VStack(alignment: .leading, spacing: 4) {
             ComposerTextView(text: $text, font: type.transcript.nsFont(monospaced: false),
                              textColor: NSColor(theme[.textPrimary]), returnSends: sendKey == .returnKey,
-                             onSend: send, answerPending: answerPending, wantsFocus: isFocusedPane)
+                             onSend: send, answerPending: answerPending,
+                             onSuggestionKey: selected == nil ? nil : { press($0) }, wantsFocus: isFocusedPane)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text(placeholderText)
@@ -44,18 +63,22 @@ struct ComposerView: View {
                     }
                 }
             HStack(spacing: 8) {
-                if let harness {
-                    if let onSwitchHarness {
-                        Button(action: onSwitchHarness) { HarnessBadge(kind: harness, isSwitchable: true) }
-                            .buttonStyle(.plain)
-                            .help("Switch to \(harness.next.displayName)")
-                    } else {
-                        HarnessBadge(kind: harness)
+                HStack(spacing: 8) {
+                    if let harness {
+                        if let onSwitchHarness {
+                            Button(action: onSwitchHarness) { HarnessBadge(kind: harness, isSwitchable: true) }
+                                .buttonStyle(.plain)
+                                .help("Switch to \(harness.next.displayName)")
+                        } else {
+                            HarnessBadge(kind: harness)
+                        }
                     }
+                    if let model { ModelPickerButton(choice: model, isDisabled: isWorking, isPresented: $isPickingModel) }
+                    if let permission { PermissionPickerButton(choice: permission) }
                 }
-                if let model { ModelPickerButton(choice: model, isDisabled: isWorking) }
+                .lineLimit(1)
                 Spacer(minLength: 0)
-                if !trimmed.isEmpty {
+                if !trimmed.isEmpty, hasRoomForHint {
                     Text("\(sendKey.glyph) to \(isWorking ? "steer" : "send")")
                         .font(type.caption)
                         .foregroundStyle(theme[.textTertiary])
@@ -70,6 +93,21 @@ struct ComposerView: View {
         .padding(.top, 8)
         .padding(.bottom, 8)
         .composerSurface(glass, shape: shape, theme: theme)
+        // A narrow pane has room for the controls only.
+        .onGeometryChange(for: Bool.self) { [size = type.transcript.size] in $0.size.width > size * 36 } action: { hasRoomForHint = $0 }
+        .overlay(alignment: .top) {
+            // Zero height at the top edge, so the list grows up from there.
+            Color.clear.frame(height: 0).overlay(alignment: .bottom) {
+                if let selected {
+                    SlashSuggestionList(suggestions: suggestions, selectedID: selected.id, onPick: run)
+                        .padding(.bottom, 8)
+                }
+            }
+        }
+        .onChange(of: text) {
+            highlighted = nil
+            hidesSuggestions = false
+        }
         .padding(.horizontal, Layout.columnPadding - 8)
         .padding(.bottom, 14)
         .padding(.top, 6)
@@ -113,8 +151,35 @@ struct ComposerView: View {
 
     private func send() {
         guard !trimmed.isEmpty, canSend else { return }
-        onSend(trimmed)
+        let request = onSend(trimmed)
         text = ""
+        switch request {
+        case .pickModel: isPickingModel = true
+        case nil: break
+        }
+    }
+
+    private func run(_ suggestion: SlashSuggestion) {
+        text = suggestion.name
+        send()
+    }
+
+    private func press(_ key: SuggestionKey) {
+        guard let selected, let index = suggestions.firstIndex(of: selected) else { return }
+        switch key {
+        case .up: highlighted = suggestions[max(index - 1, 0)].id
+        case .down: highlighted = suggestions[min(index + 1, suggestions.count - 1)].id
+        // A first match nobody chose is only filled in: `/re` would otherwise clear the conversation
+        // through `/reset`.
+        case .run:
+            if selected.id == highlighted || selected.name.caseInsensitiveCompare(text) == .orderedSame {
+                run(selected)
+            } else {
+                text = selected.name
+            }
+        case .complete: text = selected.name + " "
+        case .hide: hidesSuggestions = true
+        }
     }
 }
 
@@ -160,6 +225,23 @@ private extension View {
     }
 }
 
+/// The keys the suggestion list takes from the message box while it's open.
+enum SuggestionKey {
+    case up, down, run, complete, hide
+
+    init?(_ event: NSEvent) {
+        guard event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return nil }
+        switch event.keyCode {
+        case 126: self = .up
+        case 125: self = .down
+        case 36, 76: self = .run
+        case 48: self = .complete
+        case 53: self = .hide
+        default: return nil
+        }
+    }
+}
+
 // Interprets ⌘↩ as send, or plain ↩ when Settings says so; the other Return chords fall through to
 // the text view and insert a newline, unless an approval is pending and the box is empty, when ↩
 // and ⎋ answer it.
@@ -167,6 +249,8 @@ final class SendingTextView: NSTextView {
     var onSend: (() -> Void)?
     var returnSends = false
     var answerPending: ((ApprovalDecision) -> Void)?
+    /// Non-nil while the suggestion list is open.
+    var onSuggestionKey: ((SuggestionKey) -> Void)?
     /// In the focused pane: takes the keyboard on appearing and when its pane gains focus.
     var wantsFocus = true
 
@@ -195,7 +279,9 @@ final class SendingTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if let decision = approvalDecision(for: event) {
+        if let onSuggestionKey, !hasMarkedText(), let key = SuggestionKey(event) {
+            onSuggestionKey(key)
+        } else if let decision = approvalDecision(for: event) {
             answerPending?(decision)
         } else if isSendKey(event) {
             onSend?()
@@ -231,6 +317,7 @@ struct ComposerTextView: NSViewRepresentable {
     let returnSends: Bool
     let onSend: () -> Void
     let answerPending: ((ApprovalDecision) -> Void)?
+    var onSuggestionKey: ((SuggestionKey) -> Void)?
     var wantsFocus = true
 
     static let horizontalInset: CGFloat = 4
@@ -244,6 +331,7 @@ struct ComposerTextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.onSend = onSend
         textView.answerPending = answerPending
+        textView.onSuggestionKey = onSuggestionKey
         textView.wantsFocus = wantsFocus
         textView.font = font
         textView.textColor = textColor
@@ -274,6 +362,7 @@ struct ComposerTextView: NSViewRepresentable {
         guard let textView = scrollView.documentView as? SendingTextView else { return }
         textView.onSend = onSend
         textView.answerPending = answerPending
+        textView.onSuggestionKey = onSuggestionKey
         textView.returnSends = returnSends
         let gainedFocus = wantsFocus && !textView.wantsFocus
         textView.wantsFocus = wantsFocus
@@ -283,7 +372,10 @@ struct ComposerTextView: NSViewRepresentable {
             textView.textColor = textColor
             textView.insertionPointColor = textColor
         }
-        if textView.string != text { textView.string = text }
+        if textView.string != text {
+            textView.string = text
+            textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
@@ -315,9 +407,11 @@ struct ComposerTextView: NSViewRepresentable {
 
 #Preview("Composer") {
     VStack {
-        ComposerView(isWorking: false, onSend: { _ in }, onStop: {})
-        ComposerView(isWorking: true, onSend: { _ in }, onStop: {})
-        ComposerView(isWorking: true, answerPending: { _ in }, onSend: { _ in }, onStop: {})
+        ComposerView(isWorking: false, onSend: { _ in nil }, onStop: {})
+        ComposerView(isWorking: true, onSend: { _ in nil }, onStop: {})
+        ComposerView(isWorking: true, answerPending: { _ in }, onSend: { _ in nil }, onStop: {})
     }
+    .environment(AppSettings())
+    .environment(CommandLibrary())
     .frame(width: 700)
 }

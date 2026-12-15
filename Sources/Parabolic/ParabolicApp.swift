@@ -5,6 +5,7 @@ import ParabolicKit
 struct ParabolicApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var themes = ThemeLibrary()
+    @State private var commands = CommandLibrary()
 
     private var store: AgentStore { delegate.store }
     private var settings: AppSettings { delegate.settings }
@@ -16,7 +17,11 @@ struct ParabolicApp: App {
                 .environment(store)
                 .environment(settings)
                 .environment(themes)
+                .environment(commands)
                 .modifier(LendsOpenWindow(notifier: delegate.notifier))
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    commands.reload()
+                }
         }
         .windowToolbarStyle(.unified)
         .commands {
@@ -39,6 +44,7 @@ struct ParabolicApp: App {
                 .environment(store)
                 .environment(settings)
                 .environment(themes)
+                .environment(commands)
         }
     }
 }

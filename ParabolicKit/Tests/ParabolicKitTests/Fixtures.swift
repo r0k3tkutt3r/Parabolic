@@ -37,6 +37,9 @@ func label(_ event: AgentEvent) -> String {
     case .turnFailed(let message): "turnFailed \(message)"
     case .status(let status): "status \(status.rawValue)"
     case .unknown(let type, _): "unknown \(type)"
+    case .permissionMode(let mode, let reason): "permissionMode \(mode.rawValue) \(reason ?? "")"
+    case .notice(let text): "notice \(text)"
+    case .cleared: "cleared"
     case .fastMode(let status): "fastMode on=\(status.isOn) \(status.unavailableReason ?? "")"
     }
 }

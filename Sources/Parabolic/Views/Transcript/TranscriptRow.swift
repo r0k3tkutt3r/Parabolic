@@ -27,7 +27,7 @@ struct RowContext: Equatable {
         var id: String { item.id }
     }
 
-    private enum Kind { case user, prose, step, end, other }
+    private enum Kind { case user, prose, step, end, notice, other }
 
     private static func kind(_ item: TranscriptItem) -> Kind {
         switch item {
@@ -36,6 +36,7 @@ struct RowContext: Equatable {
         case .tool: .step
         case .approval(let card): card.state == .pending ? .other : .step
         case .turnEnd: .end
+        case .notice: .notice
         case .failure, .unknown: .other
         }
     }
@@ -55,7 +56,7 @@ struct RowContext: Equatable {
             case (_, .end): 10
             default: 14
             }
-            context.startsReply = previous == .user && kind != .user && kind != .end
+            context.startsReply = previous == .user && kind != .user && kind != .end && kind != .notice
             context.linkUp = kind == .step && previous == .step
             context.linkDown = kind == .step && next == .step
             return Line(item: items[i], context: context)
@@ -119,6 +120,16 @@ struct TranscriptRow: View, Equatable {
             } content: {
                 MonospacedText(text: message)
             }
+        case .notice(_, let text):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "info.circle")
+                    .accessibilityHidden(true)
+                Text(text)
+                    .lineSpacing(type.bodyLineSpacing)
+                    .textSelection(.enabled)
+            }
+            .font(type.secondary)
+            .foregroundStyle(theme[.textSecondary])
         case .unknown(_, let type, let raw):
             DisclosureCard {
                 IconTile(symbol: "questionmark", size: 22)

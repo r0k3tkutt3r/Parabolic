@@ -88,6 +88,7 @@ struct CodexHarnessLiveTests {
         case .approval(let card): "approval \(card.approval.summary) \(card.state)"
         case .turnEnd(_, let s): "turnEnd interrupted=\(s.interrupted) \(s.finalText)"
         case .failure(_, let message): "failure \(message)"
+        case .notice(_, let text): "notice \(text)"
         case .unknown(_, let type, _): "unknown \(type)"
         }
     }

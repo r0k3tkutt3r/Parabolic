@@ -110,6 +110,7 @@ struct ThreadStartParams: Encodable {
     let cwd: String
     let model: String?
     let approvalPolicy: String
+    let approvalsReviewer: String
     let sandbox: String
 }
 
@@ -118,6 +119,7 @@ struct ThreadResumeParams: Encodable {
     let cwd: String
     let model: String?
     let approvalPolicy: String
+    let approvalsReviewer: String
     let sandbox: String
     /// The turns would only be replayed into a transcript Parabolic already has on disk.
     let excludeTurns = true
@@ -132,6 +134,17 @@ struct TurnStartParams: Encodable {
     let threadId: String
     let input: [TextInput]
     var effort: String?
+    var approvalPolicy: String?
+    var approvalsReviewer: String?
+}
+
+struct ReviewStartParams: Encodable {
+    struct Target: Encodable {
+        let type: String
+        var instructions: String?
+    }
+    let threadId: String
+    let target: Target
 }
 
 struct TurnSteerParams: Encodable {
@@ -259,6 +272,8 @@ struct ThreadItem: Decodable {
     let exitCode: Int?
     let status: String?
     let changes: [FileUpdate]?
+    /// What a review covers on entering review mode, and its findings on leaving.
+    let review: String?
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -274,10 +289,11 @@ struct ThreadItem: Decodable {
         exitCode = c.lenient(.exitCode)
         status = c.lenient(.status)
         changes = c.lenient(.changes)
+        review = c.lenient(.review)
     }
 
     enum CodingKeys: CodingKey {
-        case type, id, text, summary, content, command, cwd, commandActions, aggregatedOutput, exitCode, status, changes
+        case type, id, text, summary, content, command, cwd, commandActions, aggregatedOutput, exitCode, status, changes, review
     }
 }
 
@@ -293,6 +309,17 @@ struct CommandApprovalRequest: Decodable {
 struct FileChangeApprovalRequest: Decodable {
     let itemId: String
     let reason: String?
+}
+
+/// Codex's own reviewer judged an approval that would otherwise have come to the user.
+struct AutoReviewNotification: Decodable {
+    struct Review: Decodable {
+        let status: String
+        let rationale: String?
+    }
+    struct Action: Decodable { let command: String? }
+    let review: Review
+    let action: Action?
 }
 
 struct ServerRequestResolved: Decodable {

@@ -10,6 +10,10 @@ struct CodexEventParser: Sendable {
     static let ignoredMethods: Set<String> = [
         "thread/started", "thread/status/changed", "thread/goal/cleared", "mcpServer/startupStatus/updated",
         "hook/started", "hook/completed", "turn/diff/updated",
+        // About the user's Codex setup (hook timeouts, too many skills), repeated on every thread.
+        "warning",
+        // The reviewer's verdict arrives on item/autoApprovalReview/completed; this repeats it in prose.
+        "item/autoApprovalReview/started", "guardianWarning",
     ]
 
     private struct Turn {
@@ -27,6 +31,8 @@ struct CodexEventParser: Sendable {
     /// Approval requests asked and not yet resolved, with the JSON-RPC id that answers each.
     private var approvals: [ApprovalID: RPCID] = [:]
     private var answered: Set<RPCID> = []
+    /// The card of the review under way. Codex enters review mode before its turn starts.
+    private var review: String?
 
     init(folder: String? = nil) {
         self.folder = folder
@@ -85,6 +91,9 @@ struct CodexEventParser: Sendable {
         case "item/completed":
             guard let p = line.params(ItemNotification.self) else { return nil }
             return finished(p.item, raw: line.raw)
+        case "item/autoApprovalReview/completed":
+            guard let p = line.params(AutoReviewNotification.self) else { return nil }
+            return Self.refusal(p).map { [.notice($0)] } ?? []
         case "serverRequest/resolved":
             guard let p = line.params(ServerRequestResolved.self) else { return nil }
             guard let approval = approvals.first(where: { $0.value == p.requestId })?.key else { return [] }
@@ -100,6 +109,7 @@ struct CodexEventParser: Sendable {
         turn = nil
         approvals.removeAll()
         answered.removeAll()
+        review = nil
         items.removeAll()
         if ended.status == "failed" {
             let reason = ended.error.map(Self.describe) ?? open?.failure ?? "Codex couldn't finish this turn."
@@ -114,6 +124,7 @@ struct CodexEventParser: Sendable {
 
     private mutating func started(_ item: ThreadItem) -> [AgentEvent] {
         guard let call = toolCall(item) else { return [] }
+        if item.type == "enteredReviewMode" { review = item.id }
         items[item.id] = item
         return [.toolStarted(call)]
     }
@@ -143,6 +154,13 @@ struct CodexEventParser: Sendable {
                 : changes.map { "\($0.kind?.type ?? "update") \(relative($0.path))" }.joined(separator: "\n")
             return (applied ? changes.map { .fileChange(id: item.id, path: $0.path, diff: $0.diff) } : [])
                 + [.toolFinished(id: item.id, result: ToolResult(output: output, isError: !applied))]
+        case "enteredReviewMode":
+            return []
+        case "exitedReviewMode":
+            // The findings follow as an ordinary agent message.
+            guard let id = review else { return [] }
+            review = nil
+            return [.toolFinished(id: id, result: ToolResult(output: item.review ?? "", isError: false))]
         case "contextCompaction":
             return [.toolFinished(id: item.id, result: ToolResult(output: "", isError: false))]
         default:
@@ -170,9 +188,24 @@ struct CodexEventParser: Sendable {
             return ToolCall(id: item.id, name: "Edit", inputJSON: input.compactText, summary: Self.oneLine(summary))
         case "contextCompaction":
             return ToolCall(id: item.id, name: "Compact", inputJSON: "{}", summary: "Compacting the conversation")
+        case "enteredReviewMode":
+            return ToolCall(id: item.id, name: "Review", inputJSON: "{}", summary: Self.oneLine(item.review ?? ""))
         default:
             return nil
         }
+    }
+
+    /// nil for an approval, which needs no words: the command just runs.
+    private static func refusal(_ p: AutoReviewNotification) -> String? {
+        let verdict: String
+        switch p.review.status {
+        case "denied": verdict = "denied"
+        case "timedOut": verdict = "ran out of time on"
+        case "aborted": verdict = "didn't finish judging"
+        default: return nil
+        }
+        let what = p.action?.command.map { oneLine(unwrapShell($0)) } ?? "an action"
+        return ["Codex's reviewer \(verdict): \(what)", p.review.rationale].compactMap(\.self).joined(separator: "\n")
     }
 
     private mutating func request(_ id: RPCID, method: String, _ line: CodexLine) -> [AgentEvent]? {

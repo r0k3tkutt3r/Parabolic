@@ -9,6 +9,9 @@ struct ClaudeControl {
         let suggestions: [JSONValue]
     }
 
+    /// Marks our mode switches, so the parser knows a refused one by its request id.
+    static let modeRequestPrefix = "mode-"
+
     private var pending: [String: PermissionRequest] = [:]
 
     /// Notes a line from the CLI. Returns a reply to write at once: a control request we don't

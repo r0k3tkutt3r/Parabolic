@@ -82,6 +82,14 @@ struct ClaudeLine: Decodable {
     /// Set on `control_request` and `control_cancel_request` lines.
     let requestID: String?
     let request: ControlRequest?
+    /// The CLI's answer to a control request of ours.
+    let response: ControlResponse?
+    /// The mode now in force, on `system/status` lines that report a change.
+    let permissionMode: String?
+    /// On `system/status`: "compacting" while the conversation is summarized, then the result.
+    let status: String?
+    let compactResult: String?
+    let uuid: String?
 
     init?(json: String) {
         guard let line = try? JSONDecoder().decode(ClaudeLine.self, from: Data(json.utf8)) else { return nil }
@@ -89,7 +97,8 @@ struct ClaudeLine: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case type, subtype, model, cwd, event, message, result, errors, usage, request
+        case type, subtype, model, cwd, event, message, result, errors, usage, request, response, permissionMode, status, uuid
+        case compactResult = "compact_result"
         case requestID = "request_id"
         case sessionID = "session_id"
         case parentToolUseID = "parent_tool_use_id"
@@ -126,6 +135,22 @@ struct ClaudeLine: Decodable {
         modelUsageSinceLastResult = c.lenient(.modelUsageSinceLastResult)
         requestID = c.lenient(.requestID)
         request = c.lenient(.request)
+        response = c.lenient(.response)
+        permissionMode = c.lenient(.permissionMode)
+        status = c.lenient(.status)
+        compactResult = c.lenient(.compactResult)
+        uuid = c.lenient(.uuid)
+    }
+
+    struct ControlResponse: Decodable {
+        let subtype: String
+        let requestID: String
+        let error: String?
+
+        enum CodingKeys: String, CodingKey {
+            case subtype, error
+            case requestID = "request_id"
+        }
     }
 
     /// What the CLI asks of us. `can_use_tool` is the only subtype seen so far.

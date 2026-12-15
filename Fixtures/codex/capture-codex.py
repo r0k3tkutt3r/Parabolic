@@ -2,7 +2,7 @@
 """Drive a real `codex app-server` over JSON-RPC and record every server line.
 
 usage: capture_codex.py <scenario> <out.jsonl> [--cwd DIR] [--model M] [--approval P] [--sandbox S]
-scenarios: plain, compact, approve, decline, steer, interrupt, resume, probe
+scenarios: plain, compact, approve, decline, steer, interrupt, resume, probe, auto-review, review
 The home directory is replaced with /Users/me in the output.
 """
 import argparse, json, os, queue, re, socket, subprocess, sys, threading, time
@@ -12,6 +12,8 @@ HOME = os.path.expanduser("~")
 
 def sanitize(line):
     line = line.replace(HOME, "/Users/me").replace(socket.gethostname(), "my-mac.local")
+    # Command output names the user too, as in `ls -l`.
+    line = line.replace(os.path.basename(HOME), "me")
     return re.sub(r'"installationId":"[^"]*"', '"installationId":"00000000-0000-0000-0000-000000000000"', line)
 
 
@@ -132,6 +134,17 @@ def run(args):
     elif args.scenario in ("approve", "decline"):
         s.request("turn/start", {"threadId": tid, "input": text_input(
             "Run the shell command `touch made.txt` in the current folder, then reply with one short sentence saying whether it worked."), **turn_extra})
+        s.wait(is_method("turn/completed"))
+    elif args.scenario == "auto-review":
+        # Escalates for real (it writes outside the sandbox), so Codex's reviewer has something to judge.
+        s.request("turn/start", {"threadId": tid, "approvalPolicy": "on-request", "approvalsReviewer": "auto_review", "input": text_input(
+            "Run the shell command `touch $HOME/.parabolic-probe && rm $HOME/.parabolic-probe`, asking for escalated "
+            "permissions since it writes outside the workspace. Then reply done."), **turn_extra})
+        s.wait(is_method("turn/completed"))
+    elif args.scenario == "review":
+        with open(os.path.join(args.cwd, "add.py"), "w") as f:
+            f.write("def add(a, b):\n    return a - b\n")
+        s.call("review/start", {"threadId": tid, "target": {"type": "uncommittedChanges"}})
         s.wait(is_method("turn/completed"))
     elif args.scenario == "steer":
         s.request("turn/start", {"threadId": tid, "input": text_input(

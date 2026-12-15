@@ -1,0 +1,41 @@
+[
+  { "id": "clear", "summary": "Start over with an empty conversation",
+    "aliases": { "claude": ["/clear", "/new", "/reset"], "codex": ["/clear", "/new"] },
+    "actions": { "claude": { "app": "clear" }, "codex": { "app": "clear" } } },
+
+  { "id": "compact", "summary": "Summarize the conversation to free up context",
+    "aliases": { "claude": "/compact", "codex": "/compact" },
+    "actions": { "claude": { "passthrough": "/compact" }, "codex": { "rpc": "thread/compact/start" } } },
+
+  { "id": "model", "summary": "Choose the model, effort and fast mode",
+    "aliases": { "claude": "/model", "codex": "/model" },
+    "actions": { "claude": { "app": "model" }, "codex": { "app": "model" } } },
+
+  { "id": "review", "summary": "Review the uncommitted changes, or what you name",
+    "aliases": { "claude": ["/review", "/code-review"], "codex": "/review" },
+    "actions": { "claude": { "passthrough": "/review" }, "codex": { "rpc": "review/start" } } },
+
+  { "id": "init", "summary": "Write a guide to this project for agents",
+    "aliases": { "claude": "/init", "codex": "/init" },
+    "actions": {
+      "claude": { "passthrough": "/init" },
+      "codex": { "prompt": "Generate a file named AGENTS.md that serves as a contributor guide for this repository. Read the project first. Cover how it is structured, how to build, run and test it, its code style, and how commits are written. Keep it under 400 words, specific to this repository, with short headed sections. If AGENTS.md already exists, improve it instead of replacing it." } } },
+
+  { "id": "status", "summary": "Show this agent's model, mode, session and tokens",
+    "aliases": { "claude": "/status", "codex": "/status" },
+    "actions": { "claude": { "app": "status" }, "codex": { "app": "status" } } },
+
+  { "id": "cost", "summary": "Show what this agent has used",
+    "aliases": { "claude": ["/cost", "/usage"], "codex": "/usage" },
+    "actions": { "claude": { "passthrough": "/usage" }, "codex": { "app": "status" } } },
+
+  { "id": "resume", "summary": "Return to an earlier conversation",
+    "aliases": { "claude": "/resume", "codex": "/resume" },
+    "actions": {
+      "claude": { "unsupported": "Every agent picks up its own conversation again. Choose one in the sidebar." },
+      "codex": { "unsupported": "Every agent picks up its own conversation again. Choose one in the sidebar." } } },
+
+  { "id": "help", "summary": "List these commands",
+    "aliases": { "claude": "/help", "codex": "/help" },
+    "actions": { "claude": { "app": "help" }, "codex": { "app": "help" } } }
+]

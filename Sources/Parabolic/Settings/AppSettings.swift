@@ -133,8 +133,11 @@ final class AppSettings {
     var interfaceSize: InterfaceSize { didSet { save(interfaceSize, "interfaceSize") } }
     var defaultHarness: HarnessKind { didSet { save(defaultHarness, "defaultHarness") } }
     var defaultModels: [String: String] { didSet { save(defaultModels, "defaultModels") } }
+    var defaultModes: [HarnessKind: PermissionMode] { didSet { save(defaultModes, "defaultModes") } }
     var defaultFolder: URL? { didSet { save(defaultFolder, "defaultFolder") } }
     var sendKey: SendKey { didSet { save(sendKey, "sendKey") } }
+    /// The harness whose slash command names every composer takes.
+    var commandSet: HarnessKind { didSet { save(commandSet, "commandSet") } }
     var notifyOn: Set<AgentAlert.Kind> { didSet { save(notifyOn, "notifyOn") } }
     var notificationSound: Bool { didSet { save(notificationSound, "notificationSound") } }
 
@@ -155,8 +158,10 @@ final class AppSettings {
         interfaceSize = load("interfaceSize", .medium)
         defaultHarness = load("defaultHarness", HarnessKind.allCases[0])
         defaultModels = load("defaultModels", [:])
+        defaultModes = load("defaultModes", [:])
         defaultFolder = load("defaultFolder", URL?.none)
         sendKey = load("sendKey", .commandReturn)
+        commandSet = load("commandSet", HarnessKind.allCases[0])
         notifyOn = load("notifyOn", Set(AgentAlert.Kind.allCases))
         notificationSound = load("notificationSound", true)
         NSApplication.shared.appearance = appearance.nsAppearance
@@ -167,6 +172,8 @@ final class AppSettings {
     }
 
     func setDefaultModel(_ model: String, for kind: HarnessKind) { defaultModels[kind.rawValue] = model }
+
+    func defaultMode(for kind: HarnessKind) -> PermissionMode { defaultModes[kind] ?? .default }
 
     private func save<T: Encodable>(_ value: T, _ key: String) {
         defaults.set(try? JSONEncoder().encode(value), forKey: key)

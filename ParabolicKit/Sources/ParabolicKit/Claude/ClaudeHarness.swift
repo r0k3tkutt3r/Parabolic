@@ -39,7 +39,9 @@ public actor ClaudeHarness: Harness {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--include-partial-messages",
                     "--model", config.model,
-                    "--permission-prompt-tool", "stdio"]
+                    "--permission-prompt-tool", "stdio",
+                    // Always said, so the user's own CLI default can't differ from what the app shows.
+                    "--permission-mode", config.permissionMode.rawValue]
         if let resume = config.resume { args += ["--resume", resume.id] }
         if let effort = config.effort { args += ["--effort", effort] }
         // Fast mode is a setting, not a flag; the CLI reports in system/init whether it took.
@@ -92,8 +94,12 @@ public actor ClaudeHarness: Harness {
     }
 
     public func interrupt() async throws {
+        try control("int-", ["subtype": "interrupt"])
+    }
+
+    private func control(_ prefix: String, _ request: JSONValue) throws {
         requestCount += 1
-        try write(["type": "control_request", "request_id": .string("int-\(requestCount)"), "request": ["subtype": "interrupt"]])
+        try write(["type": "control_request", "request_id": .string(prefix + String(requestCount)), "request": request])
     }
 
     /// A no-op for a request the CLI has withdrawn or that was already answered.
@@ -105,6 +111,10 @@ public actor ClaudeHarness: Harness {
     public func perform(_ action: HarnessAction) async throws {
         switch action {
         case .compact: try await send(UserInput(text: "/compact"))
+        case .review(let instructions):
+            try await send(UserInput(text: instructions.map { "/review \($0)" } ?? "/review"))
+        case .setPermissionMode(let mode):
+            try control(ClaudeControl.modeRequestPrefix, ["subtype": "set_permission_mode", "mode": .string(mode.rawValue)])
         }
     }
 

@@ -143,7 +143,7 @@ Seed entries: `clear`, `compact`, `model`, `review`, `init`, `status`/`cost`, `r
 **Auto mode**: a permission-mode picker in the composer switches each agent between default and its harness's auto mode without restarting it, and Settings picks the default per harness. The agent keeps its mode across relaunch.
 
 - **Claude**, "Auto mode": `--permission-mode auto` at launch, a `set_permission_mode` control request mid-session.
-- **Codex**, "Approve for me": `approvalsReviewer: "auto_review"` on `thread/start`, `thread/resume`, and `turn/start`, which routes approvals to Codex's own risk-reviewing subagent.
+- **Codex**, "Approve for me": `approvalsReviewer: "auto_review"` with `approvalPolicy: "on-request"` on `thread/start`, `thread/resume`, and `turn/start`, which routes approvals to Codex's own risk-reviewing subagent. Both are needed: under `untrusted`, the default mode's policy, Codex ignores the reviewer and still asks the user. The mode goes with each turn, so a switch waits for the running turn to end.
 
 **Done when** with the Claude set selected, `/compact` and `/clear` typed into a Codex agent do the Codex equivalent, the reverse holds with the Codex set selected, and `SlashTable` has unit tests for every seeded entry × harness. On both a Claude and a Codex agent, a harmless command that raises an approval card in default mode runs without one after switching to auto mode mid-session.
 

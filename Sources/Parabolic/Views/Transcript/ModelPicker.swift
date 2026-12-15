@@ -37,7 +37,7 @@ enum EffortLevel {
 struct ModelPickerButton: View {
     let choice: ModelChoice
     let isDisabled: Bool
-    @State private var isPresented = false
+    @Binding var isPresented: Bool
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.isFocusedPane) private var isFocusedPane
@@ -268,7 +268,7 @@ private struct ModelLabel: View {
     }
 }
 
-private struct SectionTitle: View {
+struct SectionTitle: View {
     let title: String
     @Environment(\.theme) private var theme
     init(_ title: String) { self.title = title }
@@ -312,7 +312,7 @@ private struct BackRow: View {
 }
 
 /// One full-width row: a hover highlight, an optional number key, and trailing detail.
-private struct PickerRow<Label: View, Trailing: View>: View {
+struct PickerRow<Label: View, Trailing: View>: View {
     var shortcut: Int?
     let action: () -> Void
     @ViewBuilder var label: Label

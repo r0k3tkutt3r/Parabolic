@@ -10,12 +10,14 @@ public enum TranscriptItem: Identifiable, Hashable, Sendable {
     case approval(ApprovalCard)
     case turnEnd(id: String, summary: TurnSummary)
     case failure(id: String, message: String)
+    case notice(id: String, text: String)
     case unknown(id: String, type: String, raw: String)
 
     public var id: String {
         switch self {
         case .user(let id, _), .assistant(let id, _, _), .reasoning(let id, _, _),
-             .turnEnd(let id, _), .failure(let id, _), .unknown(let id, _, _): id
+             .turnEnd(let id, _), .failure(let id, _), .notice(let id, _),
+             .unknown(let id, _, _): id
         case .tool(let card): card.call.id
         case .approval(let card): card.id
         }
@@ -99,6 +101,10 @@ public struct Transcript: Sendable {
         case .turnFailed(let message):
             settleOpenRows()
             upsert(.failure(id: nextID("failure"), message: message))
+        case .notice(let text):
+            upsert(.notice(id: nextID("notice"), text: text))
+        case .cleared:
+            self = Transcript()
         case .unknown(let type, let raw):
             upsert(.unknown(id: nextID("unknown"), type: type, raw: raw))
         case .status(let status):
@@ -113,7 +119,7 @@ public struct Transcript: Sendable {
             card.state = decision.map(ApprovalCard.State.decided) ?? .expired
             upsert(.approval(card))
             if status == .awaitingApproval && !hasPendingApproval { status = .working }
-        case .sessionStarted, .fileChange, .fastMode:
+        case .sessionStarted, .fileChange, .fastMode, .permissionMode:
             break
         }
     }

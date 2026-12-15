@@ -1,5 +1,27 @@
 # Notes
 
+## M6: slash commands and auto mode (branch `m6-slash-commands`, 2026-12-15)
+
+Verified on the real app with a Haiku agent and a Codex agent. With the Claude set picked, `/compact` and `/clear` on Codex compacted and started a new session; with the Codex set picked, `/compact` and `/new` did the same on Claude. After each clear, the agent couldn't recall the earlier conversation. On both, `touch` raised an approval card in the default mode and ran without one after a switch to auto: between turns on Codex, during the turn on Claude. The modes survived a relaunch.
+
+### What the CLIs do
+
+- **Codex ignores `auto_review` under `approvalPolicy: "untrusted"`.** Auto mode sends `on-request` with it.
+- **Codex's `/compact` mid-turn aborts the running turn**, so commands that start a turn are refused until it ends.
+- **A Codex review can't be steered.** Nor can a compaction. `AgentSession` holds messages sent during either and sends them when it ends. `review/start` also answers with a different turn id from the one `turn/started` reports, and only the second can be interrupted.
+- **Codex reviews never ask for approval, even in "Ask first".** A captured review ran `touch` in the project unasked. `review/start` has no field for it, so the transcript says so when a review starts in that mode.
+- **Claude refuses auto mode on some models** (Haiku 4.5). The agent drops back to "Ask first" and the transcript says why.
+- **Claude's `/status` and `/help` don't exist under `-p`**, so Parabolic answers both itself.
+
+### Open items
+
+- **A denied Codex review has only been tested by editing a captured approval.** No real denial was provoked.
+- **The blank transcript from M4 happened once more**, on the first message after a `/clear`, and not again on the same steps. `TranscriptView.follow` now scrolls to the last row by id whenever the agent isn't working, which closes one likely path. The cause is inferred from the code, not proven.
+- **`/cost` on Codex shows this agent's tokens**, not account limits. Those come with M14.
+- **Codex's `warning` notifications are ignored.** They concern the user's Codex setup and repeat on every thread.
+- **Edits to the user's `slash-commands.json` apply when Parabolic next comes to the front**, not while it sits beside the editor.
+- **Cleared conversations stay in the agent's log but can't be reopened.** M13's session control is the place for that.
+
 ## M5: notifications (branch `m5-notifications`, 2026-12-13)
 
 Verified on the real app with Parabolic in the background. Finished and approval notifications appeared, titled with the agent name and showing its folder and status. Clicking one brought Parabolic forward and focused the right pane, in three cases: the agent already in a pane, the window closed (it reopens), and the window open (no second window appears).

@@ -34,9 +34,17 @@ public struct ClaudeEventParser: Sendable {
     /// Blocks seen in the stream whose final copy (the `assistant` line) hasn't arrived yet.
     private var openBlocks: [BlockKey: BlockKind] = [:]
 
-    private static let ignoredTypes: Set<String> = ["rate_limit_event", "control_response"]
-    /// `permission_denied` repeats what the failed tool_result already says.
-    private static let ignoredSystemSubtypes: Set<String> = ["status", "commands_changed", "thinking_tokens", "permission_denied"]
+    /// The card for a compaction under way.
+    private var compaction: String?
+
+    private static let ignoredTypes: Set<String> = ["rate_limit_event"]
+    /// `permission_denied` repeats what the failed tool_result already says, `compact_boundary` the
+    /// compaction's status lines, and `task_*` the progress of a subagent or forked command whose
+    /// result arrives as its own message.
+    private static let ignoredSystemSubtypes: Set<String> = [
+        "commands_changed", "thinking_tokens", "permission_denied", "compact_boundary",
+        "task_started", "task_progress", "task_updated", "task_notification",
+    ]
     private static let ignoredStreamEvents: Set<String> = ["content_block_stop", "message_delta", "message_stop"]
     private static let ignoredDeltas: Set<String> = ["input_json_delta", "signature_delta"]
     static let interruptMarker = "[Request interrupted by user"
@@ -64,6 +72,7 @@ public struct ClaudeEventParser: Sendable {
         case "user": line.message.map { opening() + user($0) } ?? [.unknown(type: line.type, raw: raw)]
         case "result": result(line)
         case "control_request": controlRequest(line, raw: raw)
+        case "control_response": controlResponse(line)
         case "control_cancel_request":
             line.requestID.map { [.approvalResolved(id: ApprovalID($0), decision: nil)] } ?? [.unknown(type: line.type, raw: raw)]
         case let type where Self.ignoredTypes.contains(type): []
@@ -91,6 +100,30 @@ public struct ClaudeEventParser: Sendable {
                                             detail: detail.isEmpty ? nil : detail))]
     }
 
+    /// Only a refused mode switch is news; a granted one is what the app already shows.
+    private func controlResponse(_ line: ClaudeLine) -> [AgentEvent] {
+        guard let response = line.response, response.subtype == "error",
+              response.requestID.hasPrefix(ClaudeControl.modeRequestPrefix) else { return [] }
+        return [.permissionMode(.default, reason: response.error)]
+    }
+
+    private mutating func status(_ line: ClaudeLine) -> [AgentEvent] {
+        // Other modes exist (plan, acceptEdits) that the app can't show yet.
+        if let mode = line.permissionMode.flatMap(PermissionMode.init(rawValue:)) {
+            return [.permissionMode(mode, reason: nil)]
+        }
+        if line.status == "compacting" {
+            let id = "compact-\(line.uuid ?? UUID().uuidString)"
+            compaction = id
+            return opening() + [.toolStarted(ToolCall(id: id, name: "Compact", inputJSON: "{}", summary: "Compacting the conversation"))]
+        }
+        if let result = line.compactResult, let id = compaction {
+            compaction = nil
+            return [.toolFinished(id: id, result: ToolResult(output: "", isError: result != "success"))]
+        }
+        return []
+    }
+
     private mutating func system(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
         let subtype = line.subtype ?? ""
         if subtype == "init" {
@@ -105,6 +138,7 @@ public struct ClaudeEventParser: Sendable {
             }
             return events
         }
+        if subtype == "status" { return status(line) }
         if Self.ignoredSystemSubtypes.contains(subtype) || subtype.hasPrefix("hook_") { return [] }
         return [.unknown(type: "system/\(subtype)", raw: raw)]
     }

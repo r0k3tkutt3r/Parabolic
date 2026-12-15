@@ -27,10 +27,10 @@ final class FakeCodex: Sendable {
         }
     }
 
-    func harness(model: String = "", resume: String? = nil) async throws -> (CodexHarness, SessionRef?) {
+    func harness(model: String = "", resume: String? = nil, mode: PermissionMode = .default) async throws -> (CodexHarness, SessionRef?) {
         let harness = CodexHarness(server: server)
         let ref = try await harness.start(AgentConfig(agentID: AgentID(), folder: URL(filePath: "/tmp"), model: model,
-                                                      resume: resume.map(SessionRef.init(id:))))
+                                                      resume: resume.map(SessionRef.init(id:)), permissionMode: mode))
         return (harness, ref)
     }
 }
@@ -127,6 +127,51 @@ func isTurnEnd(_ event: AgentEvent) -> Bool {
         try await harness.send(UserInput(text: "hello"))
         let heard = await collect(harness.events, until: isTurnEnd).map(label)
         #expect(heard.last == "turnCompleted interrupted=false hi from thread-1")
+        await harness.stop()
+    }
+
+    @Test func theModeGoesWithEachTurnSoASwitchNeedsNoRestart() async throws {
+        let fake = try FakeCodex()
+        let (harness, _) = try await fake.harness()
+        func finalText() async throws -> String? {
+            try await harness.send(UserInput(text: "policy"))
+            return await collect(harness.events, until: isTurnEnd).map(label).last
+        }
+        #expect(try await finalText() == "turnCompleted interrupted=false untrusted/user")
+        try await harness.perform(.setPermissionMode(.auto))
+        // Codex ignores auto_review under `untrusted`, so the policy has to change with it.
+        #expect(try await finalText() == "turnCompleted interrupted=false on-request/auto_review")
+        try await harness.perform(.setPermissionMode(.default))
+        #expect(try await finalText() == "turnCompleted interrupted=false untrusted/user")
+        await harness.stop()
+    }
+
+    @Test func anAgentStartsInItsMode() async throws {
+        let fake = try FakeCodex()
+        let (harness, _) = try await fake.harness(mode: .auto)
+        try await harness.send(UserInput(text: "policy"))
+        #expect(await collect(harness.events, until: isTurnEnd).map(label).last == "turnCompleted interrupted=false on-request/auto_review")
+        await harness.stop()
+    }
+
+    @Test func compactRunsAsATurnOfItsOwn() async throws {
+        let fake = try FakeCodex()
+        let (harness, _) = try await fake.harness()
+        try await harness.perform(.compact)
+        let heard = await collect(harness.events, until: isTurnEnd).map(label)
+        #expect(heard.contains("toolFinished compact-turn-1 error=false"))
+        await harness.stop()
+    }
+
+    @Test func stoppingAReviewBeforeItsTurnStartsStillEndsIt() async throws {
+        let fake = try FakeCodex()
+        let (harness, _) = try await fake.harness()
+        try await harness.perform(.review(instructions: "add.py"))
+        try await harness.interrupt()
+        let heard = await collect(harness.events, until: isTurnEnd).map(label)
+        #expect(heard.contains("tool review-turn-1 Review add.py"))
+        #expect(heard.contains { $0.hasPrefix("notice") && $0.contains("without asking") }, "Ask first doesn't cover reviews")
+        #expect(heard.last == "turnCompleted interrupted=true ")
         await harness.stop()
     }
 

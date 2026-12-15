@@ -1,11 +1,12 @@
 """A scripted stand-in for `codex app-server`, for CodexHarnessTests. The first word of a turn's
-text picks what the turn does: hello, approve, long, ghost, die."""
-import json, sys
+text picks what the turn does: hello, approve, policy, long, ghost, die."""
+import json, sys, time
 
 threads = 0
 turns = 0
 waiting = {}  # server request id -> (thread, turn, item)
 active = {}   # thread -> turn
+reviewing = set()
 
 
 def out(obj):
@@ -60,7 +61,9 @@ for raw in sys.stdin:
         active[thread] = turn
         note("turn/started", threadId=thread, turn={"id": turn, "status": "inProgress"})
         word = text.split()[0]
-        if word == "hello":
+        if word == "policy":
+            finish(thread, turn, f"{params.get('approvalPolicy')}/{params.get('approvalsReviewer')}")
+        elif word == "hello":
             finish(thread, turn, f"hi from {thread}")
         elif word == "approve":
             item = f"exec-{turn}"
@@ -77,18 +80,44 @@ for raw in sys.stdin:
             sys.stderr.write("boom\n")
             sys.stderr.flush()
             sys.exit(3)
+    elif method == "review/start":
+        # As Codex does: the answer names one turn, turn/started another, and only the second can be interrupted.
+        thread, target = params["threadId"], params["target"]
+        turns += 1
+        turn = f"turn-{turns}"
+        out({"id": rid, "result": {"turn": {"id": f"outer-{turn}"}}})
+        active[thread] = turn
+        reviewing.add(thread)
+        note("item/started", threadId=thread, item={"type": "enteredReviewMode", "id": f"review-{turn}",
+                                                    "review": target.get("instructions") or target["type"]})
+        time.sleep(0.1)  # long enough for a stop to arrive before the turn is named
+        note("turn/started", threadId=thread, turn={"id": turn, "status": "inProgress"})
     elif method == "turn/steer":
         thread = params["threadId"]
-        if active.get(thread) != params["expectedTurnId"]:
+        if thread in reviewing:
+            out({"id": rid, "error": {"code": -32600, "message": "cannot steer a review turn"}})
+        elif active.get(thread) != params["expectedTurnId"]:
             out({"id": rid, "error": {"code": -32600, "message": "no active turn"}})
         else:
             out({"id": rid, "result": {"turnId": params["expectedTurnId"]}})
             finish(thread, params["expectedTurnId"], "steered:" + params["input"][0]["text"])
     elif method == "turn/interrupt":
+        if params["turnId"] != active.get(params["threadId"]):
+            out({"id": rid, "error": {"code": -32600, "message": "expected active turn id"}})
+            continue
         out({"id": rid, "result": {}})
+        reviewing.discard(params["threadId"])
         finish(params["threadId"], params["turnId"], "", status="interrupted")
     elif method == "thread/compact/start":
         out({"id": rid, "result": {}})
+        thread = params["threadId"]
+        turns += 1
+        turn = f"turn-{turns}"
+        note("turn/started", threadId=thread, turn={"id": turn, "status": "inProgress"})
+        item = {"type": "contextCompaction", "id": f"compact-{turn}"}
+        note("item/started", threadId=thread, turnId=turn, item=item)
+        note("item/completed", threadId=thread, turnId=turn, item=item)
+        note("turn/completed", threadId=thread, turn={"id": turn, "status": "completed", "error": None, "durationMs": 5})
     elif method == "thread/unsubscribe":
         out({"id": rid, "result": {"status": "unsubscribed"}})
     else:

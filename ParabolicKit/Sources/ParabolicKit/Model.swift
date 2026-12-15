@@ -1,7 +1,29 @@
 import Foundation
 
-public enum HarnessKind: String, Codable, Sendable, CaseIterable {
+public enum HarnessKind: String, Codable, CodingKeyRepresentable, Sendable, CaseIterable {
     case claude, codex
+}
+
+/// Who answers when the agent wants to do something that needs permission.
+public enum PermissionMode: String, Codable, Sendable, CaseIterable {
+    /// The user, through an approval card.
+    case `default`
+    /// The harness itself, by judging the risk.
+    case auto
+}
+
+extension HarnessKind {
+    /// The mode by the name the harness's own app gives it.
+    public func label(for mode: PermissionMode) -> String {
+        switch (mode, self) {
+        case (.default, _): "Ask first"
+        case (.auto, .claude): "Auto mode"
+        case (.auto, .codex): "Approve for me"
+        }
+    }
+
+    /// Codex takes its mode with each turn, so a running turn keeps the one it started with.
+    public var switchesModeMidTurn: Bool { self == .claude }
 }
 
 public struct AgentID: Hashable, Codable, Sendable, CustomStringConvertible {
@@ -31,6 +53,8 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     public var effort: String?
     /// Asks the harness for its faster tier; nil and false both mean off.
     public var fastMode: Bool?
+    /// nil means `.default`.
+    public var permissionMode: PermissionMode?
 
     public init(id: AgentID = AgentID(), name: String, harness: HarnessKind, model: String,
                 workspaceID: UUID, sessionID: String? = nil, createdAt: Date = .now) {
@@ -124,13 +148,19 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     case status(AgentStatus)
     /// Reported at session start when fast mode is on, or was asked for and refused.
     case fastMode(FastModeStatus)
+    /// The harness changed its permission mode on its own, or refused a change, and why if it said.
+    case permissionMode(PermissionMode, reason: String?)
+    /// Something to tell the user that no agent said.
+    case notice(String)
+    /// The conversation starts over: the rows before this are history, kept only in the log.
+    case cleared
     /// An event the parser did not recognize, kept raw so protocol drift is visible.
     case unknown(type: String, raw: String)
 
     /// Streaming deltas are rebuilt from the final message; they are not persisted.
     public var isPersisted: Bool {
         switch self {
-        case .assistantDelta, .reasoningDelta, .toolOutput, .fastMode: false
+        case .assistantDelta, .reasoningDelta, .toolOutput, .fastMode, .permissionMode: false
         default: true
         }
     }
@@ -144,10 +174,11 @@ public struct AgentConfig: Sendable {
     public let resume: SessionRef?
     public let effort: String?
     public let fastMode: Bool
+    public let permissionMode: PermissionMode
     public init(agentID: AgentID, folder: URL, model: String, resume: SessionRef?,
-                effort: String? = nil, fastMode: Bool = false) {
+                effort: String? = nil, fastMode: Bool = false, permissionMode: PermissionMode = .default) {
         self.agentID = agentID; self.folder = folder; self.model = model; self.resume = resume
-        self.effort = effort; self.fastMode = fastMode
+        self.effort = effort; self.fastMode = fastMode; self.permissionMode = permissionMode
     }
 }
 
@@ -199,8 +230,11 @@ public struct UserInput: Sendable {
     public init(text: String) { self.text = text }
 }
 
-public enum HarnessAction: Sendable {
+public enum HarnessAction: Hashable, Sendable {
     case compact
+    /// Reviews the uncommitted changes, or whatever the instructions name.
+    case review(instructions: String?)
+    case setPermissionMode(PermissionMode)
 }
 
 public protocol Harness: Sendable {

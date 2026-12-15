@@ -13,6 +13,8 @@ struct FakeBehavior: Sendable {
     var lastWords: [AgentEvent] = []
     /// Exits before reporting a session when asked to resume, as a CLI does for a session it lost.
     var rejectsResume = false
+    /// The events one action plays.
+    var performed: @Sendable (HarnessAction) -> [AgentEvent] = { _ in [] }
 
     static func echo(_ text: String, _ sessionID: String) -> [AgentEvent] {
         let message = "msg_\(UUID().uuidString):0"
@@ -35,6 +37,7 @@ final class FakeHarness: Harness {
         var interrupts = 0
         var responses: [ApprovalID: ApprovalDecision] = [:]
         var stopped = false
+        var actions: [HarnessAction] = []
     }
 
     let kind = HarnessKind.claude
@@ -74,7 +77,10 @@ final class FakeHarness: Harness {
         calls.withLock { $0.responses[approval] = decision }
         continuation.yield(.status(.working))
     }
-    func perform(_ action: HarnessAction) async throws {}
+    func perform(_ action: HarnessAction) async throws {
+        calls.withLock { $0.actions.append(action) }
+        for e in behavior.performed(action) { continuation.yield(e) }
+    }
     func stop() async {
         calls.withLock { $0.stopped = true }
         for e in behavior.lastWords { continuation.yield(e) }
@@ -137,7 +143,7 @@ func temporaryRoot() throws -> URL {
         }
         await eventually({ agent.record.sessionID == "sess-1" && agent.status == .idle }, "first turn finishes")
         agent.send("again")
-        await eventually({ agent.transcript.items.count == 6 }, "second turn finishes")
+        await eventually({ agent.transcript.items.count == 6 && agent.status == .idle }, "second turn finishes")
 
         #expect(fakes.all.count == 1, "one harness serves every send")
         let calls = try #require(fakes.all.first).calls.withLock { $0 }

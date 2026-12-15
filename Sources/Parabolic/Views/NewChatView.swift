@@ -10,6 +10,7 @@ struct NewChatView: View {
 
     @Environment(AgentStore.self) private var store
     @Environment(AppSettings.self) private var settings
+    @Environment(CommandLibrary.self) private var commands
     @Environment(\.theme) private var theme
 
     @State private var harness = HarnessKind.allCases[0]
@@ -17,6 +18,8 @@ struct NewChatView: View {
     @State private var pickedModel: String?
     @State private var effort: String?
     @State private var fastMode = false
+    /// nil until picked: the Settings default for the harness.
+    @State private var pickedMode: PermissionMode?
     @State private var folder: URL?
 
     var body: some View {
@@ -35,6 +38,7 @@ struct NewChatView: View {
             ComposerView(isWorking: false,
                          harness: harness,
                          model: modelChoice,
+                         permission: PermissionChoice(harness: harness, current: mode, set: { pickedMode = $0 }),
                          placeholder: folder == nil ? "Choose a project to start" : "Describe a task or ask a question",
                          canSend: folder != nil && !model.isEmpty,
                          onSwitchHarness: switchHarness,
@@ -68,6 +72,8 @@ struct NewChatView: View {
         return settings.defaultModel(for: harness) ?? (listed.first(where: \.isDefault) ?? listed.first)?.id ?? ""
     }
 
+    private var mode: PermissionMode { pickedMode ?? settings.defaultMode(for: harness) }
+
     private var options: [ModelOption] {
         let listed = ModelCatalog.shared.options(for: harness)
         if model.isEmpty || listed.contains(where: { $0.id == model }) { return listed }
@@ -88,15 +94,24 @@ struct NewChatView: View {
         pickedModel = nil
         effort = nil
         fastMode = false
+        pickedMode = nil
     }
 
-    private func start(_ text: String) {
-        guard let folder, !model.isEmpty else { return }
-        let session = store.createAgent(harness: harness, model: model, folder: folder)
+    private func start(_ text: String) -> ComposerRequest? {
+        let command = commands.table.match(text, set: settings.commandSet, target: harness)
+        switch command?.action {
+        case .app(.model): return .pickModel
+        // There is nothing to clear yet.
+        case .app(.clear) where command?.arguments.isEmpty == true: return nil
+        default: break
+        }
+        guard let folder, !model.isEmpty else { return nil }
+        let session = store.createAgent(harness: harness, model: model, folder: folder, permissionMode: mode)
         if effort != nil { session.setEffort(effort) }
         if fastMode { session.setFastMode(true) }
-        session.send(text)
+        let request = session.submit(text, commands: commands.table, set: settings.commandSet)
         onCreate(session.id)
+        return request
     }
 }
 

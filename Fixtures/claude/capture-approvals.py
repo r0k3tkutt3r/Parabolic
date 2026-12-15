@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records the approval fixtures from the real `claude` CLI.
+"""Records the approval, permission-mode and compaction fixtures from the real `claude` CLI.
 
 usage: capture-approvals.py <scenario|all> [--no-init] [--keep]
 Writes Fixtures/claude/<scenario>.jsonl (stdout only, home and cwd scrubbed) and prints every
@@ -27,12 +27,17 @@ SCENARIOS = {
     "approval-deny": [(TOUCH.format(name="denied.txt") + " If it is denied, do not retry; reply with only the word: denied.", deny)],
     "approval-interrupt": [(TOUCH.format(name="pending.txt"), "interrupt"), ("Reply with only the word: ok", None)],
     "steer-after-result": [("Reply with only the word: one", None), ("Reply with only the word: two", None)],
+    "auto-mode": [(TOUCH.format(name="asked.txt"), allow), ("mode:auto", None), (TOUCH.format(name="unasked.txt"), None)],
+    "auto-mode-refused": [("mode:auto", None), ("Reply with only the word: ok", None)],
+    "compact": [("Reply with only the word: ok", None), ("/compact", None)],
 }
+# Auto mode needs a model that supports it, and its refusal one that doesn't.
+MODELS = {"auto-mode-refused": "claude-haiku-4-5-20251001"}
 
 def run(name, init=True, keep=False):
     cwd = os.path.realpath(tempfile.mkdtemp(prefix="parabolic-capture-"))
     args = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--include-partial-messages", "--permission-prompt-tool", "stdio", "--model", "haiku",
+            "--include-partial-messages", "--permission-prompt-tool", "stdio", "--model", MODELS.get(name, "haiku"),
             "--setting-sources", "project"]
     p = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     turns = SCENARIOS[name]
@@ -44,12 +49,18 @@ def run(name, init=True, keep=False):
         with lock:
             p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
 
-    def user(text): send({"type": "user", "message": {"role": "user", "content": text}})
+    def user(text):
+        if text.startswith("mode:"):
+            send({"type": "control_request", "request_id": "mode-1",
+                  "request": {"subtype": "set_permission_mode", "mode": text[5:]}})
+            return
+        send({"type": "user", "message": {"role": "user", "content": text}})
 
     def reader():
         for l in p.stdout:
-            lines.append(l)
             o = json.loads(l)
+            # Lists every skill and plugin on this machine; the parser ignores the line.
+            if o.get("subtype") != "commands_changed": lines.append(l)
             t = o.get("type")
             if t in ("control_request", "control_cancel_request", "control_response"):
                 print("  <<", l.strip()[:600], flush=True)
@@ -64,7 +75,7 @@ def run(name, init=True, keep=False):
                     send({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": handler(o["request"])}})
             elif t == "control_request":
                 print("  !! unknown inbound control_request", flush=True)
-            if t == "result":
+            if t == "result" or (t == "control_response" and o["response"].get("request_id") == "mode-1"):
                 results[0] += 1
                 # steer-after-result: the next message goes out the moment the turn ends.
                 if name == "steer-after-result" and results[0] == 1:

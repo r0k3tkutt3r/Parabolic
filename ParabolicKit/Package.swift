@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [.library(name: "ParabolicKit", targets: ["ParabolicKit"])],
     targets: [
-        .target(name: "ParabolicKit"),
+        .target(name: "ParabolicKit", resources: [.copy("Resources/slash-commands.json")]),
         .testTarget(name: "ParabolicKitTests", dependencies: ["ParabolicKit"]),
     ]
 )

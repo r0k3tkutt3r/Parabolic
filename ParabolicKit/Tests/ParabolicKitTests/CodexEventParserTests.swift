@@ -191,7 +191,7 @@ enum CodexFixture {
 
     @Test func everyCaptureParsesWithoutUnknownEvents() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: CodexFixture.dir.path).filter { $0.hasSuffix(".jsonl") }
-        #expect(names.count == 9)
+        #expect(names.count == 11)
         for name in names {
             let unknown = try CodexFixture.events(name).compactMap { e -> String? in
                 if case .unknown(let type, _) = e { type } else { nil }
@@ -225,5 +225,30 @@ enum CodexFixture {
         #expect(CodexEventParser.unwrapShell("/bin/zsh -lc 'ls -la'") == "ls -la")
         #expect(CodexEventParser.unwrapShell(#"bash -lc "echo hi""#) == "echo hi")
         #expect(CodexEventParser.unwrapShell("python3 x.py") == "python3 x.py")
+    }
+
+    @Test func aReviewIsOneCardAroundItsStepsThenItsFindings() throws {
+        let transcript = Transcript(replaying: try CodexFixture.events("review.jsonl"))
+        guard case .tool(let card)? = transcript.items.first else { Issue.record("no review card"); return }
+        #expect(card.call.name == "Review" && card.call.summary == "current changes")
+        #expect(card.result?.isError == false, "closed by leaving review mode, not by the turn ending")
+        guard case .turnEnd(_, let summary)? = transcript.items.last else { Issue.record("no end"); return }
+        #expect(summary.finalText.contains("add"))
+    }
+
+    @Test func aReviewerApprovedCommandJustRuns() throws {
+        let labels = try CodexFixture.events("auto-review.jsonl").map(label)
+        #expect(!labels.contains { $0.hasPrefix("approval ") || $0.hasPrefix("notice") })
+        #expect(labels.contains { $0.hasPrefix("toolFinished") && $0.hasSuffix("error=false") })
+    }
+
+    /// The captured approval with its verdict changed: a refusal is not something to provoke for real.
+    @Test func aReviewerDeniedCommandSaysWhatAndWhy() throws {
+        let line = try #require(CodexFixture.lines("auto-review.jsonl").first { $0.method == "item/autoApprovalReview/completed" })
+        let denied = line.raw.replacing(#""status":"approved""#, with: #""status":"denied""#)
+        var parser = CodexEventParser()
+        guard case .notice(let text)? = parser.parse(try #require(CodexLine(denied))).first else { Issue.record("no notice"); return }
+        #expect(text.hasPrefix("Codex's reviewer denied: touch $HOME/.parabolic-probe"))
+        #expect(text.split(separator: "\n").count == 2, "the reason follows")
     }
 }

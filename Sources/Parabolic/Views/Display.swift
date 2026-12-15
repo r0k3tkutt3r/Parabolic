@@ -87,6 +87,8 @@ extension ToolCall {
         case "webfetch", "websearch": "globe"
         case "task", "agent": "person.2"
         case "todowrite": "checklist"
+        case "compact": "arrow.down.right.and.arrow.up.left"
+        case "review": "text.magnifyingglass"
         default: "wrench.and.screwdriver"
         }
     }

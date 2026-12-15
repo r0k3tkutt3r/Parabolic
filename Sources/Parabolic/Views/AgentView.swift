@@ -4,6 +4,8 @@ import ParabolicKit
 
 struct AgentView: View {
     @Environment(AgentStore.self) private var store
+    @Environment(AppSettings.self) private var settings
+    @Environment(CommandLibrary.self) private var commands
     @Environment(\.theme) private var theme
     let session: AgentSession
 
@@ -23,8 +25,11 @@ struct AgentView: View {
             ComposerView(isWorking: session.status.isMidTurn,
                          harness: session.record.harness,
                          model: modelChoice,
+                         permission: PermissionChoice(harness: session.record.harness, current: session.permissionMode,
+                                                      isLocked: !session.canSetPermissionMode,
+                                                      set: { session.setPermissionMode($0) }),
                          answerPending: pending.map { card in { session.respond(to: card.approval.id, $0) } },
-                         onSend: { session.send($0) },
+                         onSend: { session.submit($0, commands: commands.table, set: settings.commandSet) },
                          onStop: { session.interrupt() })
         }
         .background(theme[.surface])
