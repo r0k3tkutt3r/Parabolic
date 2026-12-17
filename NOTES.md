@@ -1,5 +1,22 @@
 # Notes
 
+## M9: chaining (branch `m9-chaining`, 2026-12-16)
+
+`ChainRouter` holds the chains and decides where a finished turn goes. `AgentStore` delivers the result through the same inbox `send_message` uses, so a busy target gets it when its turn ends and a quit doesn't lose it. Chains are saved in `workspaces.json`, each with its template. The arrow in an agent's header, or File > Send Output To, picks the targets; chips on both agents show the chain.
+
+Verified on the real app with a Haiku agent chained to a Codex agent (Haiku stood in for the spec's Opus). Two finished turns went to Codex, the second after a relaunch. With a chain back, one message made five hops, and the sixth turn stopped with a notice. Unchecking the target in the File menu removed the chain and its chips. Not clicked: the pop-up menus in the pane header, which need full-screen control to open. The arrow's menu shows the same list as the File menu; the chip's "Show Agent" and "Stop Sending Output" are untested.
+
+### Decisions
+
+- **The limit counts hops, not circles**, as the spec says, so a straight line of seven agents also stops at the sixth.
+- **Any message from the user starts the count again**, even one that steers a running turn.
+- **`send_message` and `spawn_agent` pass on the sender's count**, so a circle made of a chain one way and a message the other still halts. Two agents that only message each other still have no limit.
+- **Stopped, failed and wordless turns aren't sent on.**
+
+### Open items
+
+- **Edit a template with Parabolic closed.** It rewrites `workspaces.json` whenever anything changes. A file that doesn't parse loads as empty, and is kept as `workspaces.unreadable.json`.
+
 ## M8: the bridge (branch `m8-bridge`, 2026-12-16)
 
 `BridgeServer` listens on `bridge.sock` and speaks MCP. `parabolic-mcp` only names its agent on the first line and then copies bytes, so every tool is defined in `BridgeTool.swift` and done in `AgentStore+Bridge.swift`. The bridge tests run the real `parabolic-mcp` binary over a real socket.

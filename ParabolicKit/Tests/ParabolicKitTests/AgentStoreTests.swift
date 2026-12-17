@@ -81,6 +81,7 @@ final class FakeHarness: Harness {
         calls.withLock { $0.actions.append(action) }
         for e in behavior.performed(action) { continuation.yield(e) }
     }
+    func finishTurn() { continuation.yield(.status(.idle)) }
     /// Ends as a CLI that died does: it says so, and only then does its stream close.
     func crash() {
         continuation.yield(.turnFailed("died"))

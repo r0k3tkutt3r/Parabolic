@@ -29,6 +29,7 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored private let isFocused: @MainActor (AgentID) -> Bool
     @ObservationIgnored private let alert: @MainActor (AgentAlert) -> Void
     @ObservationIgnored private let bridge: @MainActor (AgentRecord) -> BridgeAccess?
+    @ObservationIgnored private let turnFinished: @MainActor (AgentSession, TurnSummary) -> Void
     @ObservationIgnored private var connection: Connection?
     /// Tail of the serial queue of harness calls; start must land before the first send.
     @ObservationIgnored private var queueTail: Task<Void, Never>?
@@ -38,6 +39,8 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored private var awaitingTurnEnd = false
     /// Messages sent during a turn that can't be steered, which start the next one; nil while turns can.
     @ObservationIgnored private var held: [String]?
+    /// How many chains in a row led to the current turn, or to the last one between turns.
+    @ObservationIgnored private(set) var hops = 0
     /// Mode switches the harness hasn't confirmed yet, oldest first.
     @ObservationIgnored private var unconfirmedModes: [PermissionMode] = []
 
@@ -46,7 +49,8 @@ public final class AgentSession: Identifiable {
          recordChanged: @escaping @MainActor () -> Void,
          isFocused: @escaping @MainActor (AgentID) -> Bool,
          alert: @escaping @MainActor (AgentAlert) -> Void,
-         bridge: @escaping @MainActor (AgentRecord) -> BridgeAccess?) {
+         bridge: @escaping @MainActor (AgentRecord) -> BridgeAccess?,
+         turnFinished: @escaping @MainActor (AgentSession, TurnSummary) -> Void) {
         self.id = record.id
         self.record = record
         self.folder = folder
@@ -56,6 +60,7 @@ public final class AgentSession: Identifiable {
         self.isFocused = isFocused
         self.alert = alert
         self.bridge = bridge
+        self.turnFinished = turnFinished
         transcript = Transcript(replaying: log.read())
         // Replaying a turn that quitting cut short is not news.
         abandonTurn("Interrupted: Parabolic quit during this turn.", notify: false)
@@ -75,8 +80,8 @@ public final class AgentSession: Identifiable {
     /// Takes another agent's message as a user message, now or, mid-turn, once the turn ends: unlike
     /// the user, another agent doesn't get to steer. Returns whether it went at once.
     @discardableResult
-    func deliver(_ text: String, from sender: String) -> Bool {
-        record.inbox = (record.inbox ?? []) + ["[from \(sender)]: \(text)"]
+    func deliver(_ message: AgentMessage) -> Bool {
+        record.inbox = (record.inbox ?? []) + [message]
         recordChanged()
         releaseWaiting()
         return record.inbox == nil
@@ -88,8 +93,9 @@ public final class AgentSession: Identifiable {
         runTurn(canSteer: canSteer, call)
     }
 
-    private func runTurn(canSteer: Bool = true, _ call: @escaping @Sendable (any Harness) async throws -> Void) {
+    private func runTurn(canSteer: Bool = true, hops: Int = 0, _ call: @escaping @Sendable (any Harness) async throws -> Void) {
         awaitingTurnEnd = true
+        self.hops = hops
         held = canSteer ? nil : []
         ingest(.status(.working))
         let connection = connect()
@@ -99,16 +105,22 @@ public final class AgentSession: Identifiable {
     /// Between turns, sends what had to wait for the last one to end.
     func releaseWaiting() {
         guard !status.isMidTurn else { return }
-        let messages = (held ?? []) + (record.inbox ?? [])
+        let inbox = record.inbox ?? [], typed = held ?? []
+        let messages = typed + inbox.map(\.text)
         held = nil
-        if let inbox = record.inbox {
-            inbox.forEach { ingest(.userMessage(id: UUID().uuidString, text: $0)) }
+        if !inbox.isEmpty {
+            inbox.forEach { ingest(.userMessage(id: UUID().uuidString, text: $0.text)) }
             record.inbox = nil
             recordChanged()
         }
         guard !messages.isEmpty else { return }
-        runTurn { try await $0.send(UserInput(text: messages.joined(separator: "\n\n"))) }
+        // A turn the user had a part in starts the count again.
+        runTurn(hops: typed.isEmpty ? inbox.map(\.hops).max() ?? 0 : 0) {
+            try await $0.send(UserInput(text: messages.joined(separator: "\n\n")))
+        }
     }
+
+    func note(_ text: String) { ingest(.notice(text)) }
 
     /// Answers a command without starting a turn.
     func answer(_ typed: String, _ notice: String) {
@@ -223,6 +235,7 @@ public final class AgentSession: Identifiable {
         if case .fastMode(let status) = event { fastModeStatus = status }
         if case .permissionMode(let mode, let reason) = event { harnessReports(mode, reason) }
         ingest(event)
+        if case .turnCompleted(let turn) = event { turnFinished(self, turn) }
         // A harness that reports an error is on its way out; `ended` releases to its successor.
         if status != .error { releaseWaiting() }
     }
@@ -320,12 +333,15 @@ public final class AgentStore {
     public private(set) var workspaces: [Workspace] = []
     public private(set) var sessions: [AgentSession] = []
     public private(set) var layout = PaneLayout()
+    private var router = ChainRouter()
+    public var chains: [Chain] { router.chains }
 
     /// The shape of workspaces.json.
     private struct Snapshot: Codable {
         var workspaces: [Workspace]
         var agents: [AgentRecord]
         var layout: PaneLayout?
+        var chains: [Chain]?
     }
 
     @ObservationIgnored let root: URL
@@ -358,14 +374,18 @@ public final class AgentStore {
         try? FileManager.default.createDirectory(at: root.appending(path: "sessions"), withIntermediateDirectories: true)
         ledger.reapOrphans()
 
-        let snapshot = (try? Data(contentsOf: snapshotURL))
-            .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        let saved = try? Data(contentsOf: snapshotURL)
+        let snapshot = saved.flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        // The next save would write over a file that a hand edit broke.
+        if let saved, snapshot == nil { try? saved.write(to: root.appending(path: "workspaces.unreadable.json")) }
         workspaces = snapshot?.workspaces ?? []
         sessions = (snapshot?.agents ?? []).compactMap { record in
             workspaces.first { $0.id == record.workspaceID }.map { makeSession(record, folder: $0.folder) }
         }
         layout = snapshot?.layout ?? PaneLayout()
         layout.keepAgents { id in sessions.contains { $0.id == id } }
+        router = ChainRouter(snapshot?.chains ?? [])
+        router.keepAgents { id in sessions.contains { $0.id == id } }
     }
 
     /// Every Codex agent is a thread on this one process.
@@ -397,6 +417,36 @@ public final class AgentStore {
         layout = updated
         if let focused = layout.focusedAgent { session(focused)?.hasUnseenResult = false }
         save()
+    }
+
+    /// From now on, each turn `source` finishes is sent to `target`.
+    public func chain(_ source: AgentID, to target: AgentID) { rewire { $0.connect(source, to: target) } }
+    public func unchain(_ source: AgentID, from target: AgentID) { rewire { $0.disconnect(source, from: target) } }
+
+    private func rewire(_ change: (inout ChainRouter) -> Void) {
+        var updated = router
+        change(&updated)
+        guard updated != router else { return }
+        router = updated
+        save()
+    }
+
+    /// Starts the turns of agents whose messages were still waiting when Parabolic last quit.
+    public func releaseInboxes() {
+        for session in sessions where session.record.inbox != nil { session.releaseWaiting() }
+    }
+
+    private func sendOn(_ turn: TurnSummary, of source: AgentSession) {
+        for route in router.routes(for: turn, of: source.id, named: source.record.name, hops: source.hops) {
+            switch route {
+            case .forward(let message, let target):
+                session(target)?.deliver(message)
+            case .halted(let target):
+                guard let target = session(target) else { continue }
+                source.note("Not sent on to \(target.record.name): this chain stops after \(ChainRouter.maxHops) hops. "
+                            + "Your next message starts the count again.")
+            }
+        }
     }
 
     /// Adds the folder as a workspace, or returns the existing one for that folder.
@@ -433,6 +483,7 @@ public final class AgentStore {
         guard let session = session(id) else { return }
         sessions.removeAll { $0.id == id }
         layout.keepAgents { $0 != id }
+        router.keepAgents { $0 != id }
         save()
         onRemove?(id)
         Task {
@@ -459,7 +510,8 @@ public final class AgentStore {
                      recordChanged: { [weak self] in self?.save() },
                      isFocused: { [weak self] in self?.layout.focusedAgent == $0 },
                      alert: { [weak self] in self?.onAlert?($0) },
-                     bridge: { [weak self] in self?.bridgeAccess(for: $0) })
+                     bridge: { [weak self] in self?.bridgeAccess(for: $0) },
+                     turnFinished: { [weak self] in self?.sendOn($1, of: $0) })
     }
 
     /// "Claude 3" when Claude 1 and 2 exist; never reuses a number still on screen.
@@ -472,7 +524,8 @@ public final class AgentStore {
     }
 
     private func save() {
-        let snapshot = Snapshot(workspaces: workspaces, agents: sessions.map(\.record), layout: layout)
+        let snapshot = Snapshot(workspaces: workspaces, agents: sessions.map(\.record), layout: layout,
+                                chains: chains)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(snapshot) else { return }

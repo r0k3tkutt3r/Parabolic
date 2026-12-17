@@ -26,6 +26,8 @@ struct RootView: View {
                     }
                     // Split panes each carry their own.
                     if let focused, !isSplit {
+                        ChainChips(agent: focused.id)
+                        SendOutputMenu(agent: focused.id)
                         BrowserToggle(agent: focused.id)
                         RawOutputToggle(pane: store.layout.focused)
                     }

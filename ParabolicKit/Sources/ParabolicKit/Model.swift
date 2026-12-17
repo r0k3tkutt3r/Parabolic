@@ -59,7 +59,7 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     public var browserURL: URL?
     /// Other agents' messages that came mid-turn, kept here so quitting doesn't lose them. They start
     /// the next turn, and show once they do.
-    var inbox: [String]?
+    var inbox: [AgentMessage]?
 
     public init(id: AgentID = AgentID(), name: String, harness: HarnessKind, model: String,
                 workspaceID: UUID, sessionID: String? = nil, createdAt: Date = .now) {

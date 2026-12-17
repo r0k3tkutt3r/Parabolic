@@ -141,7 +141,7 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         defer { app.close() }
         let agent = app.agent()
         agent.send("long")
-        #expect(!agent.deliver("hi", from: "Claude 9"))
+        #expect(!agent.deliver(AgentMessage(text: "[from Claude 9]: hi", hops: 0)))
         agent.clear()
         #expect(await userTexts(agent) == ["[from Claude 9]: hi"])
         await eventually({ agent.status == .idle }, "the new session answers it")
@@ -289,7 +289,7 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         let agent = app.agent()
         agent.send("long")
         await eventually({ app.fakes.all.first?.calls.withLock { $0.sends } == ["long"] }, "the turn is running")
-        agent.deliver("hi", from: "Claude 9")
+        agent.deliver(AgentMessage(text: "[from Claude 9]: hi", hops: 0))
         app.fakes.all[0].crash()
         await eventually({ app.fakes.all.count == 2 && agent.status == .idle }, "a new harness takes the turn")
         #expect(app.fakes.all.last?.calls.withLock { $0.sends } == ["[from Claude 9]: hi"])
@@ -301,7 +301,7 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         defer { app.close() }
         let agent = app.agent()
         agent.send("long")
-        agent.deliver("hi", from: "Claude 9")
+        agent.deliver(AgentMessage(text: "[from Claude 9]: hi", hops: 0))
         app.store.shutdown()
 
         let relaunched = AgentStore(root: app.root, makeHarness: app.fakes.make)

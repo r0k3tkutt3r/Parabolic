@@ -200,48 +200,11 @@ private struct PaneHeader: View {
     private var number: Int? { store.layout.panes.firstIndex { $0.id == pane.id }.map { $0 + 1 } }
 
     var body: some View {
-        HStack(spacing: 8) {
-            if let session {
-                AgentAvatar(harness: session.record.harness, status: session.status,
-                            attention: isFocused ? nil : Attention(session), size: 18)
-                Text(session.record.name)
-                    .font(type.secondary.weight(.semibold))
-                    .foregroundStyle(theme[isFocused ? .textPrimary : .textSecondary])
-                    .lineLimit(1)
-                Text(stateLabel(session))
-                    .font(type.caption)
-                    .foregroundStyle(theme[stateToken(session)])
-                    .lineLimit(1)
-            } else {
-                mark
-                Text(store.title(of: pane.content))
-                    .font(type.secondary.weight(.semibold))
-                    .foregroundStyle(theme[isFocused ? .textPrimary : .textSecondary])
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            if let session {
-                headerToggle(BrowserToggle(agent: session.id), isOn: store.layout.showsBrowser(of: session.id))
-                headerToggle(RawOutputToggle(pane: pane), isOn: pane.showsRawOutput)
-            }
-            if let number, number <= 9 {
-                Text("⌘\(number)")
-                    .font(type.caption.monospacedDigit())
-                    .foregroundStyle(theme[.textTertiary])
-            }
-            Button {
-                store.arrange { $0.close(pane.id) }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .frame(width: 18, height: 18)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(theme[.textSecondary])
-            .opacity(hovering || isFocused ? 1 : 0.4)
-            .help(isFocused ? "Close Pane (⌘W)" : "Close Pane")
-            .accessibilityLabel("Close pane")
+        // As the pane narrows, chains lose their names, then the state its words: the avatar's badge still shows it.
+        ViewThatFits(in: .horizontal) {
+            row(showsState: true, showsChainNames: true)
+            row(showsState: true, showsChainNames: false)
+            row(showsState: false, showsChainNames: false)
         }
         .padding(.horizontal, 12)
         .frame(height: 32)
@@ -250,9 +213,66 @@ private struct PaneHeader: View {
         .onHover { hovering = $0 }
     }
 
+    private func row(showsState: Bool, showsChainNames: Bool) -> some View {
+        HStack(spacing: 8) {
+            if let session {
+                AgentAvatar(harness: session.record.harness, status: session.status,
+                            attention: isFocused ? nil : Attention(session), size: 18)
+                title(session.record.name)
+                if showsState {
+                    Text(stateLabel(session))
+                        .font(type.caption)
+                        .foregroundStyle(theme[stateToken(session)])
+                        .lineLimit(1)
+                }
+            } else {
+                mark
+                title(store.title(of: pane.content))
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 4) {
+                if let session {
+                    ChainChips(agent: session.id, showsNames: showsChainNames)
+                    headerIcon(SendOutputMenu(agent: session.id).menuStyle(.button), isOn: false)
+                    headerToggle(BrowserToggle(agent: session.id), isOn: store.layout.showsBrowser(of: session.id))
+                    headerToggle(RawOutputToggle(pane: pane), isOn: pane.showsRawOutput)
+                }
+                if let number, number <= 9 {
+                    Text("⌘\(number)")
+                        .font(type.caption.monospacedDigit())
+                        .foregroundStyle(theme[.textTertiary])
+                        .fixedSize()
+                }
+                Button {
+                    store.arrange { $0.close(pane.id) }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .frame(width: 18, height: 18)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme[.textSecondary])
+                .opacity(hovering || isFocused ? 1 : 0.4)
+                .help(isFocused ? "Close Pane (⌘W)" : "Close Pane")
+                .accessibilityLabel("Close pane")
+            }
+        }
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text)
+            .font(type.secondary.weight(.semibold))
+            .foregroundStyle(theme[isFocused ? .textPrimary : .textSecondary])
+            .lineLimit(1)
+    }
+
     private func headerToggle(_ toggle: some View, isOn: Bool) -> some View {
-        toggle
-            .toggleStyle(.button)
+        headerIcon(toggle.toggleStyle(.button), isOn: isOn)
+    }
+
+    private func headerIcon(_ control: some View, isOn: Bool) -> some View {
+        control
             .buttonStyle(.plain)
             .labelStyle(.iconOnly)
             .font(.system(size: 11, weight: .semibold))

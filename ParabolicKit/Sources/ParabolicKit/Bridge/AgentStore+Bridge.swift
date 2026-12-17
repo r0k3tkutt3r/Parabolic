@@ -10,8 +10,8 @@ extension AgentStore {
             return try await self.perform(call, for: caller)
         }
         bridge = (server, shim)
-        // Quitting ended the turns these were waiting on.
-        for session in sessions where session.record.inbox != nil { session.releaseWaiting() }
+        // Only now, so the agents these start can reach the bridge.
+        releaseInboxes()
     }
 
     func bridgeAccess(for agent: AgentRecord) -> BridgeAccess? {
@@ -27,7 +27,7 @@ extension AgentStore {
         case .sendMessage(let to, let text):
             let target = try agent(named: to)
             guard target !== caller else { throw BridgeError("\"\(to)\" is you.") }
-            return target.deliver(text, from: caller.record.name)
+            return target.deliver(text, from: caller)
                 ? "Delivered to \(target.record.name)."
                 : "\(target.record.name) is busy and gets this when its turn ends."
         case .readTranscript(let name, let last):
@@ -72,7 +72,7 @@ extension AgentStore {
         }
         // The caller's own mode, so an agent can't get around "Ask first" by starting one that doesn't.
         let agent = createAgent(harness: harness, model: chosen, folder: place, permissionMode: caller.permissionMode)
-        agent.deliver(prompt, from: caller.record.name)
+        agent.deliver(prompt, from: caller)
         let started = "Started \(agent.record.name) (id \(agent.id)) on \(chosen) in \(place.path)."
         do throws(BridgeError) { try open(.agent(agent.id), for: caller) } catch {
             return "\(started) It's in the sidebar: \(error.description)"
@@ -102,5 +102,13 @@ extension AgentStore {
         ]
         if isCaller { fields["is_you"] = .bool(true) }
         return .object(fields)
+    }
+}
+
+extension AgentSession {
+    /// Passes on the sender's hops, so agents that close a chained circle with a message of their own still halt.
+    @discardableResult
+    func deliver(_ text: String, from sender: AgentSession) -> Bool {
+        deliver(AgentMessage(text: "[from \(sender.record.name)]: \(text)", hops: sender.hops))
     }
 }

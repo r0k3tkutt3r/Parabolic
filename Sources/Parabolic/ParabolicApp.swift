@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } catch {
             NSLog("Parabolic: agents can't reach each other, because the bridge didn't open: %@", String(describing: error))
+            store.releaseInboxes()
         }
     }
 
@@ -133,6 +134,10 @@ private struct PaneCommands: View {
         }
         .keyboardShortcut("b", modifiers: [.command, .shift])
         .disabled(browserAgent == nil)
+        Menu("Send Output To") {
+            if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
+        }
+        .disabled(store?.layout.focusedAgent == nil || (store?.sessions.count ?? 0) < 2)
     }
 
     /// The focused agent, or the one whose browser is focused.
