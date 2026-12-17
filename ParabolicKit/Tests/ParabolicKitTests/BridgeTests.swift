@@ -95,7 +95,9 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         #expect(hello?["protocolVersion"] == "2025-06-18")
         #expect(hello?["capabilities"]?["tools"] != nil)
         guard case .array(let tools)? = try await shim.request("tools/list")?["tools"] else { Issue.record("no tools"); return }
-        #expect(tools.compactMap { $0["name"]?.string } == ["list_agents", "send_message", "read_transcript", "open_pane", "spawn_agent"])
+        #expect(tools.compactMap { $0["name"]?.string } == ["list_agents", "send_message", "read_transcript", "open_pane", "spawn_agent",
+                                                           "browser_navigate", "browser_read", "browser_snapshot", "browser_click",
+                                                           "browser_type", "browser_eval", "browser_screenshot"])
         #expect(try await shim.request("resources/list")?["code"] == .number(-32601))
         await shim.hangUp()
     }
@@ -172,6 +174,9 @@ private func userTexts(_ session: AgentSession) async -> [String] {
             (.openPane, ["kind": "window"], "`kind` must be one of agent, diff, browser, not \"window\"."),
             (.openPane, ["kind": "browser", "url": "file:///etc/passwd"],
              "`url` must be a full http or https address, not \"file:///etc/passwd\"."),
+            (.browserNavigate, ["url": "localhost:3000"], "`url` must be a full http or https address, not \"localhost:3000\"."),
+            (.browserClick, ["ref": "Save"], "browser_click needs `ref`, a number from browser_snapshot."),
+            (.browserType, ["ref": .number(1)], "browser_type needs `text`."),
             (.spawnAgent, ["harness": "claude", "prompt": "hi", "folder": "nowhere"],
              "There is no folder at \(app.folder.path)/nowhere."),
             (.spawnAgent, ["harness": "claude", "prompt": "hi", "model": "huge"], "Claude has no model \"huge\". It has small, big."),
@@ -207,39 +212,60 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         await shim.hangUp()
     }
 
-    @Test func anAgentsBrowserStaysHiddenUntilTheUserShowsIt() async throws {
+    @Test func browserToolsActOnTheCallersOwnBrowserAndMoveNoPane() async throws {
         let app = try Bridged()
         defer { app.close() }
-        let agent = app.agent(), other = app.agent()
+        let agent = app.agent(), page = URL(string: "http://localhost:3000")!
         app.store.arrange { $0.show(agent.id) }
         let before = app.store.layout
-        var loaded: [URL] = []
-        app.store.onBrowse = { #expect($0 == agent.id); loaded.append($1) }
         let shim = try app.shim(for: agent)
-        #expect(try await shim.call(.openPane, ["kind": "browser", "url": "http://localhost:3000"]).contains("hidden"))
-        #expect(app.store.layout == before, "opening a page moves nothing on screen")
-        #expect(agent.record.browserURL == URL(string: "http://localhost:3000"))
-        #expect(other.record.browserURL == nil)
+        #expect(try await shim.call(.browserRead) == "failed: Browsers aren't available.")
+        var asked: [BrowserAction] = []
+        app.store.browse = { caller, action async throws(BridgeError) in
+            #expect(caller == agent.id)
+            asked.append(action)
+            if action == .screenshot { throw BridgeError("No film.") }
+            return "done \(asked.count)"
+        }
+        let calls: [(BridgeTool, JSONValue, BrowserAction)] = [
+            (.openPane, ["kind": "browser", "url": "http://localhost:3000"], .navigate(page)),
+            (.browserNavigate, ["url": "http://localhost:3000"], .navigate(page)),
+            (.browserRead, .object([:]), .read), (.browserSnapshot, .object([:]), .snapshot),
+            (.browserClick, ["ref": .number(3)], .click(ref: 3)), (.browserClick, ["ref": "3"], .click(ref: 3)),
+            (.browserType, ["ref": .number(4), "text": "hi\n"], .type(ref: 4, text: "hi\n")),
+            (.browserType, ["ref": .number(4), "text": ""], .type(ref: 4, text: "")),
+            (.browserEval, ["js": "1 + 1"], .eval("1 + 1")),
+        ]
+        for (index, (tool, arguments, _)) in calls.enumerated() {
+            #expect(try await shim.call(tool, arguments) == "done \(index + 1)")
+        }
+        #expect(try await shim.call(.browserScreenshot) == "failed: No film.")
+        #expect(asked == calls.map(\.2) + [.screenshot])
+        #expect(app.store.layout == before)
+        await shim.hangUp()
+    }
 
+    @Test func theUserShowsAndHidesAnAgentsBrowser() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent(), page = URL(string: "http://localhost:4000")!
+        app.store.arrange { $0.show(agent.id) }
+        let before = app.store.layout
+        agent.remember(page: page)
         app.store.arrange { $0.toggleBrowser(of: agent.id) }
         #expect(app.store.layout.panes.map(\.content) == [.agent(agent.id), .browser(agent.id)])
         #expect(app.store.layout.focusedAgent == agent.id)
-        #expect(try await shim.call(.openPane, ["kind": "browser", "url": "http://localhost:4000"]).contains("on screen"))
-        #expect(app.store.layout.panes.count == 2)
 
         let reopened = AgentStore(root: app.root, makeHarness: app.fakes.make)
         #expect(reopened.layout == app.store.layout)
-        #expect(reopened.session(agent.id)?.record.browserURL == URL(string: "http://localhost:4000"))
+        #expect(reopened.session(agent.id)?.record.browserURL == page)
         app.store.arrange { $0.toggleBrowser(of: agent.id) }
         #expect(app.store.layout == before)
-        _ = try await shim.call(.openPane, ["kind": "browser", "url": "http://localhost:4000"])
-        #expect(loaded.map(\.port) == [3000, 4000, 4000], "each call loads, hidden or not, and again for the same page")
 
         app.store.arrange { $0.toggleBrowser(of: agent.id); $0.close($0.focusedID) }
         #expect(app.store.layout.panes.map(\.content) == [.browser(agent.id)])
         app.store.arrange { $0.toggleBrowser(of: agent.id) }
         #expect(app.store.layout.panes.map(\.content) == [.agent(agent.id)], "hiding the only pane brings the agent back")
-        await shim.hangUp()
     }
 
     @Test(arguments: PermissionMode.allCases)
@@ -277,7 +303,11 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         #expect(server?["command"] == "/unused")
         #expect(server?["env"]?["PARABOLIC_AGENT_ID"] == .string(agent.id.description))
         #expect(value("--allowedTools") == "mcp__parabolic__list_agents,mcp__parabolic__send_message,"
-                + "mcp__parabolic__read_transcript,mcp__parabolic__open_pane", "spawn_agent has to ask")
+                + "mcp__parabolic__read_transcript,mcp__parabolic__open_pane,"
+                + "mcp__parabolic__browser_navigate,mcp__parabolic__browser_read,mcp__parabolic__browser_snapshot,"
+                + "mcp__parabolic__browser_click,mcp__parabolic__browser_type,mcp__parabolic__browser_eval,"
+                + "mcp__parabolic__browser_screenshot,Read(/\(BrowserAction.screenshots(of: agent.id).path)/**)",
+                "spawn_agent has to ask, and its own screenshots are outside its folder")
         let instructions = value("--append-system-prompt")
         #expect(instructions.contains("\"Claude 1\" (agent id \(agent.id))"))
         #expect(BridgeTool.allCases.allSatisfy { instructions.contains($0.rawValue) })

@@ -159,7 +159,9 @@ public final class AgentSession: Identifiable {
         recordChanged()
     }
 
-    func remember(page url: URL) {
+    /// The page its browser is on, to open again after a relaunch.
+    public func remember(page url: URL) {
+        guard record.browserURL != url else { return }
         record.browserURL = url
         recordChanged()
     }
@@ -349,8 +351,8 @@ public final class AgentStore {
     @ObservationIgnored private let ledger: ProcessLedger
     /// Told when an agent finishes, fails or asks for approval, whether or not anyone is looking.
     @ObservationIgnored public var onAlert: (@MainActor (AgentAlert) -> Void)?
-    /// Told when an agent opens a page in its browser, which the app keeps.
-    @ObservationIgnored public var onBrowse: (@MainActor (AgentID, URL) -> Void)?
+    /// Does something in an agent's browser, which the app keeps, and returns what to tell the agent.
+    @ObservationIgnored public var browse: (@MainActor (AgentID, BrowserAction) async throws(BridgeError) -> String)?
     @ObservationIgnored public var onRemove: (@MainActor (AgentID) -> Void)?
     /// The model the user wants new agents of a harness to start on, for agents that other agents create.
     @ObservationIgnored public var preferredModel: (@MainActor (HarnessKind) -> String?)?

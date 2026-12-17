@@ -55,7 +55,7 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     public var fastMode: Bool?
     /// nil means `.default`.
     public var permissionMode: PermissionMode?
-    /// The page the agent last opened in its browser.
+    /// The page the agent's browser was last on.
     public var browserURL: URL?
     /// Other agents' messages that came mid-turn, kept here so quitting doesn't lose them. They start
     /// the next turn, and show once they do.

@@ -1,5 +1,29 @@
 # Notes
 
+## M10: agent browser (branch `m10-agent-browser`, 2026-12-16)
+
+`AgentBrowser` (a package target of its own, since `ParabolicKit` imports no UI) holds one `WKWebView` per agent and does what the `browser_` tools ask. `BridgeTool.swift` defines the tools, and `PageScript.swift` is the JavaScript they run, in a content world the page can't reach. The tests drive real web views against a small local server.
+
+Verified on the real app. A Haiku agent and a Codex agent, told to "start a dev server and check the page title in your browser", did it through the bridge with their browsers hidden, and looked at a screenshot. Two agents signed in to one site stayed different users, also after a relaunch. A hidden page ran at 61 frames a second. Showing the browser kept the page's state, and the address bar, back, forward, reload, the failed-page view, and hiding and showing from the globe button and the File menu all worked. A page stuck in a script was replaced on screen and its process ended. With the main window closed the browser kept working, and reopening the app brought the window back. Not pressed: ⇧⌘B itself; its menu item was used.
+
+### Decisions
+
+- **A hidden browser lives in an invisible window.** WebKit stops animations and slows timers to about one a second in a page that isn't in a visible window. A transparent window counts as visible, so pages run at full speed. A pane borrows the web view and gives it back.
+- **The browser tools never ask for approval**, even in "Ask first" (the user's call, for now). See the open item.
+- **One page per agent.** A link that wants a new window opens in the same one.
+- **`browser_type` replaces a field's text**, and a trailing newline presses Return.
+- **Screenshots go to a temporary folder**, and Claude gets a `Read` rule for its own, or "Ask first" would ask about each one.
+- **A script gets 20 seconds.** If it blocks the page for good, the next page opens in a new web view.
+- **Only web pages open.** Links to other apps and downloads are refused, and the agent is told.
+
+### Open items
+
+- **Your own instructions can send agents to another browser.** With a global rule to use Rocket, both CLIs used Rocket for "your browser" although Parabolic's instructions say which one is meant. A project's `CLAUDE.md` or `AGENTS.md` that names the `browser_` tools settles it.
+- **A misled agent can use its browser against you.** In "Ask first" it can still send project data to any site, or act on a site you signed in to there, and no card appears. The middle ground is to ask only for sites that aren't on this Mac.
+- **Alerts are dismissed and questions answered "no"**, also when the user is the one clicking. The agent is told what the dialog said.
+- **No downloads, file uploads or text inside frames.** A snapshot lists a frame's address, which the agent can open.
+- **Behind the lock screen pages slow down**, because nothing is visible there.
+
 ## M9: chaining (branch `m9-chaining`, 2026-12-16)
 
 `ChainRouter` holds the chains and decides where a finished turn goes. `AgentStore` delivers the result through the same inbox `send_message` uses, so a busy target gets it when its turn ends and a quit doesn't lose it. Chains are saved in `workspaces.json`, each with its template. The arrow in an agent's header, or File > Send Output To, picks the targets; chips on both agents show the chain.

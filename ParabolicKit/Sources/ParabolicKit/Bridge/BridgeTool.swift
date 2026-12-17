@@ -7,6 +7,13 @@ enum BridgeTool: String, CaseIterable, Sendable {
     case readTranscript = "read_transcript"
     case openPane = "open_pane"
     case spawnAgent = "spawn_agent"
+    case browserNavigate = "browser_navigate"
+    case browserRead = "browser_read"
+    case browserSnapshot = "browser_snapshot"
+    case browserClick = "browser_click"
+    case browserType = "browser_type"
+    case browserEval = "browser_eval"
+    case browserScreenshot = "browser_screenshot"
 
     static let server = "parabolic"
 
@@ -34,10 +41,27 @@ enum BridgeTool: String, CaseIterable, Sendable {
             "Reads the last messages another agent wrote, oldest first."
         case .openPane:
             "Opens a pane in Parabolic's window for the user to see: an agent's conversation, or the uncommitted git changes "
-                + "in an agent's folder. With kind browser, opens a web page in your own browser, which stays hidden until "
-                + "the user shows it."
+                + "in an agent's folder. With kind browser, the same as browser_navigate."
         case .spawnAgent:
             "Creates a new agent in a pane of its own and gives it a task. It can message you back when it's done."
+        case .browserNavigate:
+            "Opens a page in your own browser and waits for it to load. The browser has its own cookies and logins, and stays "
+                + "hidden until the user shows it."
+        case .browserRead:
+            "Reads the page in your browser: its title, address and visible text."
+        case .browserSnapshot:
+            "Lists what can be clicked or typed into on the page in your browser, one `[ref] role \"label\"` per line. "
+                + "A ref is good until the next snapshot or page."
+        case .browserClick:
+            "Clicks an element from the last browser_snapshot, and waits for the page it leads to."
+        case .browserType:
+            "Replaces what a field from the last browser_snapshot holds, or picks an option of a menu by its name. "
+                + "End the text with a newline to press Return."
+        case .browserEval:
+            "Runs JavaScript in the page in your browser and returns the result. Give an expression, or statements that "
+                + "`return` one. Promises are awaited."
+        case .browserScreenshot:
+            "Takes a picture of what your browser shows and returns the path of a PNG file you can read."
         }
     }
 
@@ -46,6 +70,7 @@ enum BridgeTool: String, CaseIterable, Sendable {
         func choice(_ values: [String], _ description: String) -> JSONValue {
             ["type": "string", "enum": .array(values.map(JSONValue.string)), "description": .string(description)]
         }
+        let ref: JSONValue = ["type": "integer", "description": "The number in brackets in browser_snapshot."]
         let harnesses = HarnessKind.allCases.map(\.rawValue)
         return switch self {
         case .listAgents: []
@@ -63,6 +88,11 @@ enum BridgeTool: String, CaseIterable, Sendable {
              ("prompt", text("The task, with everything the agent needs to know: it can't see your conversation."), true),
              ("model", text("A model id. The user's default if left out."), false),
              ("folder", text("The folder it works in. Yours if left out."), false)]
+        case .browserNavigate: [("url", text("The http or https address."), true)]
+        case .browserRead, .browserSnapshot, .browserScreenshot: []
+        case .browserClick: [("ref", ref, true)]
+        case .browserType: [("ref", ref, true), ("text", text("What to type. Empty clears the field."), true)]
+        case .browserEval: [("js", text("The JavaScript to run."), true)]
         }
     }
 
@@ -81,9 +111,30 @@ enum PaneKind: String, CaseIterable, Sendable {
 }
 
 /// Why the bridge couldn't do what an agent asked, in words the agent can act on.
-struct BridgeError: Error, Equatable, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
+public struct BridgeError: Error, Equatable, CustomStringConvertible {
+    public let description: String
+    public init(_ description: String) { self.description = description }
+}
+
+/// Something an agent does in its own browser.
+public enum BrowserAction: Equatable, Sendable {
+    case navigate(URL)
+    case read
+    case snapshot
+    case click(ref: Int)
+    case type(ref: Int, text: String)
+    case eval(String)
+    case screenshot
+
+    /// Where an agent's screenshots go: a temporary folder, spelled without symlinks as the CLIs' rules need.
+    public static func screenshots(of agent: AgentID) -> URL {
+        let temporary = FileManager.default.temporaryDirectory.path
+        let resolved = realpath(temporary, nil).map { path in
+            defer { free(path) }
+            return String(cString: path)
+        }
+        return URL(filePath: resolved ?? temporary).appending(path: "Parabolic/screenshots/\(agent)")
+    }
 }
 
 /// A tool call with its arguments checked. Agents are named as the caller wrote them.
@@ -94,7 +145,7 @@ enum BridgeCall: Equatable, Sendable {
     /// nil is the caller.
     case openAgent(String?)
     case openDiff(String?)
-    case openBrowser(URL)
+    case browse(BrowserAction)
     case spawnAgent(harness: HarnessKind, model: String?, folder: String?, prompt: String)
 
     init(tool name: String, arguments: JSONValue) throws(BridgeError) {
@@ -104,6 +155,19 @@ enum BridgeCall: Equatable, Sendable {
         func required(_ key: String) throws(BridgeError) -> String {
             guard let value = optional(key) else { throw BridgeError("\(name) needs `\(key)`.") }
             return value
+        }
+        func ref() throws(BridgeError) -> Int {
+            // Some models write numbers as strings.
+            let number: Double? = if case .number(let number)? = arguments["ref"] { number } else { optional("ref").flatMap(Double.init) }
+            guard let number, let ref = Int(exactly: number) else { throw BridgeError("\(name) needs `ref`, a number from browser_snapshot.") }
+            return ref
+        }
+        func address() throws(BridgeError) -> URL {
+            let address = try required("url")
+            guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil else {
+                throw BridgeError("`url` must be a full http or https address, not \"\(address)\".")
+            }
+            return url
         }
         func choice<T: RawRepresentable & CaseIterable>(_ key: String, _: T.Type) throws(BridgeError) -> T where T.RawValue == String {
             let value = try required(key)
@@ -124,16 +188,20 @@ enum BridgeCall: Equatable, Sendable {
             switch try choice("kind", PaneKind.self) {
             case .agent: self = .openAgent(optional("agent"))
             case .diff: self = .openDiff(optional("agent"))
-            case .browser:
-                let address = try required("url")
-                guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil else {
-                    throw BridgeError("`url` must be a full http or https address, not \"\(address)\".")
-                }
-                self = .openBrowser(url)
+            case .browser: self = .browse(.navigate(try address()))
             }
         case .spawnAgent:
             self = .spawnAgent(harness: try choice("harness", HarnessKind.self), model: optional("model"),
                                folder: optional("folder"), prompt: try required("prompt"))
+        case .browserNavigate: self = .browse(.navigate(try address()))
+        case .browserRead: self = .browse(.read)
+        case .browserSnapshot: self = .browse(.snapshot)
+        case .browserClick: self = .browse(.click(ref: try ref()))
+        case .browserType:
+            guard let text = arguments["text"]?.string else { throw BridgeError("\(name) needs `text`.") }
+            self = .browse(.type(ref: try ref(), text: text))
+        case .browserEval: self = .browse(.eval(try required("js")))
+        case .browserScreenshot: self = .browse(.screenshot)
         case nil:
             throw BridgeError("Parabolic has no tool named \(name).")
         }
@@ -160,6 +228,8 @@ public struct BridgeAccess: Hashable, Sendable {
         user's permission for anything. If it asks you something, answer with send_message to that name: the other agent \
         can't see what you write here. Replies to your own messages arrive as new messages once your turn ends, so end your \
         turn instead of waiting or checking for them. Don't send a message only to acknowledge one.
+        You have a browser of your own in Parabolic, which the browser_ tools drive. "Your browser" means that one, not \
+        another browser you may have tools for. It keeps its own logins, and the user sees it only when they choose to.
         """
     }
 }

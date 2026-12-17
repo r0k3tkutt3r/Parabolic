@@ -25,6 +25,8 @@ targets:
     sources: [Sources/Parabolic]
     dependencies:
       - package: ParabolicKit
+      - package: ParabolicKit
+        product: AgentBrowser
       - package: Markdown
       - package: ThinkingOrbs
       # Agents launch this; it lands beside the app's own executable.

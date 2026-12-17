@@ -23,17 +23,18 @@ Work the milestones in order. Each one is a **tracer bullet**: a thin slice thro
 ```
 Parabolic.app (SwiftUI)
  ├─ Views: Sidebar · PaneGrid · TranscriptView · Composer · DiffView · BrowserPane · TerminalPane · UsageMeter · Settings
- └─ ParabolicKit (Swift package, no UI imports)
-     ├─ Harness        protocol + ClaudeHarness, CodexHarness  →  AsyncStream<AgentEvent>
-     ├─ AgentEvent     the normalized event model (the only thing views render)
-     ├─ AgentStore     @Observable registry of agents, panes, status
-     ├─ SlashTable     canonical command → per-harness action
-     ├─ OutputFilter   rules that collapse tool-call noise
-     ├─ ChainRouter    forwards a finished turn from one agent to another
-     ├─ UsageStore     latest rate-limit windows per harness
-     ├─ Failover       hands a limited agent's task to the other harness
-     ├─ Bridge         MCP server over a Unix socket + `parabolic-mcp` stdio shim
-     └─ Git            read-only `git` shell-outs and unified-diff parser
+ ├─ ParabolicKit (Swift package, no UI imports)
+ │   ├─ Harness        protocol + ClaudeHarness, CodexHarness  →  AsyncStream<AgentEvent>
+ │   ├─ AgentEvent     the normalized event model (the only thing views render)
+ │   ├─ AgentStore     @Observable registry of agents, panes, status
+ │   ├─ SlashTable     canonical command → per-harness action
+ │   ├─ OutputFilter   rules that collapse tool-call noise
+ │   ├─ ChainRouter    forwards a finished turn from one agent to another
+ │   ├─ UsageStore     latest rate-limit windows per harness
+ │   ├─ Failover       hands a limited agent's task to the other harness
+ │   ├─ Bridge         MCP server over a Unix socket + `parabolic-mcp` stdio shim
+ │   └─ Git            read-only `git` shell-outs and unified-diff parser
+ └─ AgentBrowser (Swift package target) one WKWebView per agent, hidden or lent to a BrowserPane
 ```
 
 **The harness boundary is the load-bearing seam.** Everything above `Harness` sees only `AgentEvent`; nothing outside `ClaudeHarness`/`CodexHarness` parses CLI JSON. A feature that needs harness-specific behaviour adds a case to `AgentEvent` or a method to `Harness`, never a harness check in a view.

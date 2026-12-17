@@ -50,10 +50,17 @@ public actor ClaudeHarness: Harness {
             let server: JSONValue = ["command": .string(bridge.shim),
                                      "env": .object(bridge.environment.mapValues(JSONValue.string))]
             args += ["--mcp-config", JSONValue.object(["mcpServers": [BridgeTool.server: server]]).compactText,
-                     "--allowedTools", BridgeTool.allCases.filter { !$0.needsApproval }.map(\.qualifiedName).joined(separator: ","),
+                     "--allowedTools", allowedTools(for: bridge).joined(separator: ","),
                      "--append-system-prompt", bridge.instructions]
         }
         return args
+    }
+
+    /// The last rule lets it look at its browser's screenshots, which are outside its folder. A rule's
+    /// absolute path starts with two slashes.
+    private static func allowedTools(for bridge: BridgeAccess) -> [String] {
+        BridgeTool.allCases.filter { !$0.needsApproval }.map(\.qualifiedName)
+            + ["Read(/\(BrowserAction.screenshots(of: bridge.agent).path)/**)"]
     }
 
     public func start(_ config: AgentConfig) async throws -> SessionRef? {

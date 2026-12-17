@@ -1,3 +1,4 @@
+import AgentBrowser
 import SwiftUI
 import ParabolicKit
 
@@ -53,7 +54,7 @@ struct ParabolicApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = AgentStore()
     let settings = AppSettings()
-    let browsers = BrowserLibrary()
+    let browsers = AgentBrowsers()
     /// Built with the delegate, ahead of applicationDidFinishLaunching: UNUserNotificationCenter needs
     /// its delegate by then, or a click that launched the app is never delivered. A View's onAppear
     /// would come too late.
@@ -63,7 +64,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifier = Notifier(store: store, settings: settings)
         super.init()
         store.preferredModel = { [settings] in settings.defaultModel(for: $0) }
-        store.onBrowse = { [browsers] in browsers.load($1, for: $0) }
+        store.browse = { [weak store, browsers] agent, action async throws(BridgeError) in
+            guard let session = store?.session(agent) else { throw BridgeError("This agent is no longer in Parabolic.") }
+            return try await browsers.browser(of: session).perform(action)
+        }
         store.onRemove = { [browsers] in browsers.forget($0) }
         openBridge(retries: 5)
     }
@@ -83,6 +87,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSLog("Parabolic: agents can't reach each other, because the bridge didn't open: %@", String(describing: error))
             store.releaseInboxes()
         }
+    }
+
+    /// AppKit counts the invisible window that hidden browsers live in, and would leave the Dock icon
+    /// with nothing to show once the main window is closed.
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard hasVisibleWindows, !app.windows.contains(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }),
+              let openMainWindow = notifier.openMainWindow else { return true }
+        openMainWindow()
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -133,7 +146,7 @@ private struct PaneCommands: View {
             if let browserAgent { store?.arrange { $0.toggleBrowser(of: browserAgent) } }
         }
         .keyboardShortcut("b", modifiers: [.command, .shift])
-        .disabled(browserAgent == nil)
+        .disabled(browserAgent.map { store?.layout.showsBrowser(of: $0) == true || store?.layout.canSplit == true } != true)
         Menu("Send Output To") {
             if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
         }

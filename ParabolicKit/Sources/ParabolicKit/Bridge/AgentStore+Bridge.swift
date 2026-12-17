@@ -44,11 +44,9 @@ extension AgentStore {
             let folder = target.folder
             try open(.diff(folder: folder), for: caller)
             return "The uncommitted changes in \(folder.path) are open in a pane."
-        case .openBrowser(let url):
-            caller.remember(page: url)
-            onBrowse?(caller.id, url)
-            return layout.showsBrowser(of: caller.id) ? "\(url.absoluteString) is open in your browser, which the user has on screen."
-                : "\(url.absoluteString) is open in your browser. It's hidden; the user can show it with the globe button on your pane."
+        case .browse(let action):
+            guard let browse else { throw BridgeError("Browsers aren't available.") }
+            return try await browse(caller.id, action)
         case .spawnAgent(let harness, let model, let folder, let prompt):
             return try await spawn(harness, model: model, folder: folder, prompt: prompt, for: caller)
         }

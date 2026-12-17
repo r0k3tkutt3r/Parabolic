@@ -88,12 +88,13 @@ struct DiffPane: View {
 
 /// The strip of controls at the top of a pane that isn't a conversation.
 struct PaneBar<Content: View>: View {
+    var spacing: CGFloat = 10
     @ViewBuilder let content: Content
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
     var body: some View {
-        HStack(spacing: 10) { content }
+        HStack(spacing: spacing) { content }
             .font(type.secondary)
             .foregroundStyle(theme[.textSecondary])
             .labelStyle(.iconOnly)
