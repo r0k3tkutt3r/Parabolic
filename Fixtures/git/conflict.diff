@@ -1,0 +1,11 @@
+diff --cc clash.txt
+index 252a1c3,42e599e..0000000
+--- a/clash.txt
++++ b/clash.txt
+@@@ -1,2 -1,2 +1,6 @@@
+  shared
+++<<<<<<< HEAD
+ +ours
+++=======
++ theirs
+++>>>>>>> other

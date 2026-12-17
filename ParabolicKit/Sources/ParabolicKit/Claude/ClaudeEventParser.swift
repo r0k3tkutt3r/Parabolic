@@ -36,6 +36,10 @@ public struct ClaudeEventParser: Sendable {
 
     /// The card for a compaction under way.
     private var compaction: String?
+    /// The file each edit still running writes, by tool call.
+    private var edits: [String: String] = [:]
+    private static let editTools: [String: String] = ["Write": "file_path", "Edit": "file_path",
+                                                      "MultiEdit": "file_path", "NotebookEdit": "notebook_path"]
 
     private static let ignoredTypes: Set<String> = ["rate_limit_event"]
     /// `permission_denied` repeats what the failed tool_result already says, `compact_boundary` the
@@ -200,6 +204,7 @@ public struct ClaudeEventParser: Sendable {
             case .toolUse:
                 let input = block.input ?? .object([:])
                 let name = block.name ?? "tool"
+                if let field = Self.editTools[name], let path = input[field]?.string { edits[block.id ?? key.id] = path }
                 return [.toolStarted(ToolCall(id: block.id ?? key.id, name: name, inputJSON: input.compactText,
                                               summary: ToolSummary.line(tool: name, input: input, cwd: cwd)))]
             case .other:
@@ -224,8 +229,10 @@ public struct ClaudeEventParser: Sendable {
             switch block.type {
             case "tool_result":
                 guard let id = block.toolUseID else { return [] }
-                return [.toolFinished(id: id, result: ToolResult(output: Self.text(of: block.content),
-                                                                isError: block.isError ?? false))]
+                let failed = block.isError ?? false
+                let edited = edits.removeValue(forKey: id).flatMap { failed ? nil : $0 }
+                return (edited.map { [.fileChange(id: id, path: $0, diff: nil)] } ?? [])
+                    + [.toolFinished(id: id, result: ToolResult(output: Self.text(of: block.content), isError: failed))]
             case "text" where block.text?.hasPrefix(Self.interruptMarker) == true:
                 turn = .open(interrupted: true)
                 return []

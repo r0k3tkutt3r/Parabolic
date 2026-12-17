@@ -199,7 +199,7 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         _ = try await shim.call(.openPane, ["kind": "diff"])
         _ = try await shim.call(.openPane, ["kind": "agent", "agent": "Claude 2"])
         _ = try await shim.call(.openPane, ["kind": "agent", "agent": "Claude 2"])
-        app.store.arrange { $0.toggleBrowser(of: first.id) }
+        app.store.arrange { $0.toggle(.browser(first.id), beside: first.id) }
         let shown = Set(app.store.layout.panes.map(\.content))
         #expect(shown == [.agent(first.id), .diff(folder: app.folder), .agent(second.id),
                           .browser(first.id)], "no pane twice")
@@ -252,19 +252,19 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         app.store.arrange { $0.show(agent.id) }
         let before = app.store.layout
         agent.remember(page: page)
-        app.store.arrange { $0.toggleBrowser(of: agent.id) }
+        app.store.arrange { $0.toggle(.browser(agent.id), beside: agent.id) }
         #expect(app.store.layout.panes.map(\.content) == [.agent(agent.id), .browser(agent.id)])
         #expect(app.store.layout.focusedAgent == agent.id)
 
         let reopened = AgentStore(root: app.root, makeHarness: app.fakes.make)
         #expect(reopened.layout == app.store.layout)
         #expect(reopened.session(agent.id)?.record.browserURL == page)
-        app.store.arrange { $0.toggleBrowser(of: agent.id) }
+        app.store.arrange { $0.toggle(.browser(agent.id), beside: agent.id) }
         #expect(app.store.layout == before)
 
-        app.store.arrange { $0.toggleBrowser(of: agent.id); $0.close($0.focusedID) }
+        app.store.arrange { $0.toggle(.browser(agent.id), beside: agent.id); $0.close($0.focusedID) }
         #expect(app.store.layout.panes.map(\.content) == [.browser(agent.id)])
-        app.store.arrange { $0.toggleBrowser(of: agent.id) }
+        app.store.arrange { $0.toggle(.browser(agent.id), beside: agent.id) }
         #expect(app.store.layout.panes.map(\.content) == [.agent(agent.id)], "hiding the only pane brings the agent back")
     }
 
@@ -390,39 +390,5 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         {"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"mcpToolCall","id":"m","server":"s","tool":"shot","status":"completed","arguments":{},"result":{"content":[{"type":"text","text":"ok"},{"type":"image","data":"AAAA","mimeType":"image/png"}]}}}}
         """#))
         #expect(parser.parse(line) == [.toolFinished(id: "m", result: ToolResult(output: "ok\n[image]", isError: false))])
-    }
-}
-
-@Suite struct WorkingTreeDiffTests {
-    private func git(_ folder: URL, _ arguments: String...) throws {
-        let git = Process()
-        git.executableURL = URL(filePath: "/usr/bin/git")
-        git.arguments = ["-C", folder.path, "-c", "user.name=t", "-c", "user.email=t@t"] + arguments
-        git.standardOutput = FileHandle.nullDevice
-        try git.run()
-        git.waitUntilExit()
-    }
-
-    @Test func itShowsEverythingSinceTheLastCommit() async throws {
-        let folder = try temporaryRoot()
-        try git(folder, "init", "-q")
-        let file = folder.appending(path: "a.txt")
-        try "one\n-- two\n".write(to: file, atomically: true, encoding: .utf8)
-        #expect(try await WorkingTreeDiff.load(folder: folder).untracked == ["a.txt"], "a repository with no commits")
-        try git(folder, "add", ".")
-        #expect(try await WorkingTreeDiff.load(folder: folder).lines.count { $0.kind == .added } == 2)
-        try git(folder, "commit", "-qm", "first")
-        #expect(try await WorkingTreeDiff.load(folder: folder).isEmpty)
-
-        try "one\nthree\n".write(to: file, atomically: true, encoding: .utf8)
-        let diff = try await WorkingTreeDiff.load(folder: folder)
-        #expect(diff.lines.filter { $0.kind == .removed }.map(\.text) == ["--- two"], "a removed line that looks like a header")
-        #expect(diff.lines.filter { $0.kind == .added }.map(\.text) == ["+three"])
-        #expect(diff.lines.first?.kind == .file)
-    }
-
-    @Test func aFolderOutsideAnyRepositorySaysSo() async throws {
-        let folder = try temporaryRoot()
-        await #expect { try await WorkingTreeDiff.load(folder: folder) } throws: { "\($0)".contains("not a git repository") }
     }
 }

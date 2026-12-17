@@ -99,15 +99,30 @@ struct RawOutputToggle: View {
     }
 }
 
+/// Shows or hides the uncommitted changes in an agent's folder, in a pane of its own.
+struct ChangesToggle: View {
+    let agent: AgentID
+    @Environment(AgentStore.self) private var store
+
+    var body: some View {
+        let isShown = store.session(agent).map { store.layout.shows(.diff(folder: $0.folder)) } ?? false
+        Toggle("Changes", systemImage: "plus.forwardslash.minus",
+               isOn: Binding(get: { isShown }, set: { _ in store.toggleChanges(of: agent) }))
+            .disabled(!isShown && !store.layout.canSplit)
+            .help(isShown ? "Hide this folder's changes" : store.layout.canSplit ? "Show this folder's uncommitted changes"
+                : "Close a pane to make room for this folder's changes")
+    }
+}
+
 /// Shows or hides an agent's browser in a pane of its own.
 struct BrowserToggle: View {
     let agent: AgentID
     @Environment(AgentStore.self) private var store
 
     var body: some View {
-        let isShown = store.layout.showsBrowser(of: agent)
+        let isShown = store.layout.shows(.browser(agent))
         Toggle("Browser", systemImage: "globe",
-               isOn: Binding(get: { isShown }, set: { _ in store.arrange { $0.toggleBrowser(of: agent) } }))
+               isOn: Binding(get: { isShown }, set: { _ in store.arrange { $0.toggle(.browser(agent), beside: agent) } }))
             .disabled(!isShown && !store.layout.canSplit)
             .help(isShown ? "Hide this agent's browser" : store.layout.canSplit ? "Show this agent's browser"
                 : "Close a pane to make room for this agent's browser")
@@ -234,7 +249,8 @@ private struct PaneHeader: View {
                 if let session {
                     ChainChips(agent: session.id, showsNames: showsChainNames)
                     headerIcon(SendOutputMenu(agent: session.id).menuStyle(.button), isOn: false)
-                    headerToggle(BrowserToggle(agent: session.id), isOn: store.layout.showsBrowser(of: session.id))
+                    headerToggle(ChangesToggle(agent: session.id), isOn: store.layout.shows(.diff(folder: session.folder)))
+                    headerToggle(BrowserToggle(agent: session.id), isOn: store.layout.shows(.browser(session.id)))
                     headerToggle(RawOutputToggle(pane: pane), isOn: pane.showsRawOutput)
                 }
                 if let number, number <= 9 {

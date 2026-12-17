@@ -13,6 +13,18 @@ extension EnvironmentValues {
     @Entry var agentIdentity = AgentIdentity()
     /// The pane shows tool output as the agent saw it, unfiltered.
     @Entry var showsRawOutput = false
+    @Entry var showChange = ChangeOpener()
+}
+
+/// How an edit card opens its file in the diff pane. Equality is the agent's identity, as with
+/// `ApprovalResponder`, so a fresh closure doesn't redraw every row.
+struct ChangeOpener: Equatable {
+    var key: AgentID?
+    var action: @MainActor (String) -> Void = { _ in }
+
+    @MainActor func callAsFunction(_ path: String) { action(path) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
 }
 
 /// How a row sits among its neighbours: the space above it, whether it opens a reply, and whether
@@ -238,13 +250,29 @@ private struct ToolStep: View {
     let linkUp: Bool
     let linkDown: Bool
     @Environment(\.showsRawOutput) private var raw
+    @Environment(\.showChange) private var showChange
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
+
+    /// A finished edit opens its file's diff instead of its output, which only says it was written.
+    private var editedPath: String? {
+        guard !raw, card.result?.isError == false else { return nil }
+        return card.call.editedPaths.first
+    }
 
     var body: some View {
         let title = OutputFilter.title(of: card, raw: raw)
         Group {
-            if case .file(let lines) = OutputFilter.output(of: card, raw: raw) {
+            if let editedPath {
+                Button { showChange(editedPath) } label: {
+                    StepHeader(symbol: card.symbol(raw: raw), name: title.name, detail: title.detail, state: StepState(card),
+                               accessory: "plus.forwardslash.minus")
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("Show this change")
+                .accessibilityHint("Shows the file's changes in a pane")
+            } else if case .file(let lines) = OutputFilter.output(of: card, raw: raw) {
                 StepHeader(symbol: card.symbol(raw: raw), name: title.name,
                            detail: title.detail, count: lines.map { $0 == 1 ? "1 line" : "\($0) lines" }, state: StepState(card))
             } else {
@@ -377,6 +405,8 @@ private struct StepHeader: View {
     let state: StepState
     /// nil for a step with nothing to open.
     var isExpanded: Bool?
+    /// A symbol in place of the chevron, for a step that opens something elsewhere.
+    var accessory: String?
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.motion) private var motion
@@ -401,8 +431,16 @@ private struct StepHeader: View {
             .foregroundStyle(theme[.textSecondary])
             Spacer(minLength: 8)
             statusMark
-            // Keeps the marks in one column whether or not a step opens.
-            DisclosureChevron(isExpanded: isExpanded == true).opacity(isExpanded == nil ? 0 : 1)
+            if let accessory {
+                Image(systemName: accessory)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(theme[.textTertiary])
+                    .frame(width: 9)
+                    .accessibilityHidden(true)
+            } else {
+                // Keeps the marks in one column whether or not a step opens.
+                DisclosureChevron(isExpanded: isExpanded == true).opacity(isExpanded == nil ? 0 : 1)
+            }
         }
         .padding(.vertical, Timeline.headerPadding)
         .accessibilityElement(children: .combine)

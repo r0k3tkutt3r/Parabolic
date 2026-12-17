@@ -1,5 +1,24 @@
 # Notes
 
+## M11: git diff viewer (branch `m11-diff-viewer`, 2026-12-17)
+
+`WorkingTreeDiff` joins `git status --porcelain=v2 -z` with `git diff --cached` and `git diff`: status decides which files show and how they changed, the parsed patch (`UnifiedDiff.swift`) supplies numbered lines. Untracked files are read from disk as added lines. `Fixtures/git/capture-git.sh` rebuilds the fixtures from a scratch repository: a rename, a binary file, no newline at end of file, new, deleted and mode-only files, a path with spaces, and a merge conflict.
+
+Verified on the real app with a Haiku agent in a scratch repository. Its edit of `README.md` was in the pane 0.9 seconds after the file changed, with no click, as were a file written from a shell and a `git add`. Clicking the agent's Edit and Write cards opened the diff beside it and scrolled to that file, past a 150-line file. The list sat beside the diff in a wide pane and above it in a narrow one. File > Show/Hide Changes (⇧⌘G) and the header's Changes toggle opened and closed the pane. Not run: a live Codex edit; its cards name their files the same way, which a test checks against the Codex capture.
+
+### Decisions
+
+- **Claude's edits are `fileChange` events too.** A successful `Write`, `Edit`, `MultiEdit` or `NotebookEdit` now also emits one, as Codex's file changes do, so the pane reloads on either harness's edits.
+- **Clicking a finished edit card opens the diff** instead of its output, which only says the file was written. Raw output keeps the old card.
+- **The folder watch is FSEvents with a 300 ms latency**, on the folder and on the repository's git folder when it lies outside it. Loads run one at a time and are never cancelled midway; changes during a load queue one more.
+- **A file staged and changed again is listed twice**, once per area, as `git status` shows it.
+- **Untracked files over 1 MB show only their name.**
+
+### Open items
+
+- **A folder whose build writes constantly reloads about three times a second**, because ignored files still wake the watch.
+- **Diff rows wrap** rather than scroll sideways.
+
 ## M10: agent browser (branch `m10-agent-browser`, 2026-12-16)
 
 `AgentBrowser` (a package target of its own, since `ParabolicKit` imports no UI) holds one `WKWebView` per agent and does what the `browser_` tools ask. `BridgeTool.swift` defines the tools, and `PageScript.swift` is the JavaScript they run, in a content world the page can't reach. The tests drive real web views against a small local server.

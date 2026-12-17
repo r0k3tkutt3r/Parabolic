@@ -10,6 +10,7 @@ import Testing
             "status working",
             "session f315f34b-c454-4ca4-85ff-dd989899a9dc claude-haiku-5-5",
             "tool toolu_01JdDoYKwwv6g1FY54JaYfzt Write hello.txt",
+            "fileChange /private/tmp/claude-501/s/061779757680/scratchpad/claude-scratch/hello.txt",
             "toolFinished toolu_01JdDoYKwwv6g1FY54JaYfzt error=false",
             "message msg_011ChzCmxu4WYLr9K2QDSrLm:0 \(reply)",
             "turnCompleted interrupted=false \(reply)",

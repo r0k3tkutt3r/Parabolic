@@ -100,14 +100,15 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         return true
     }
 
-    public func showsBrowser(of agent: AgentID) -> Bool { panes.contains { $0.content == .browser(agent) } }
+    public func shows(_ content: Content) -> Bool { panes.contains { $0.content == content } }
 
-    /// Shows an agent's browser in a new pane, if there's room, or hides it.
-    public mutating func toggleBrowser(of agent: AgentID) {
-        if let shown = panes.first(where: { $0.content == .browser(agent) }) {
+    /// Shows content for an agent in a new pane, if there's room, or hides it. A lone pane showing
+    /// it goes back to the agent.
+    public mutating func toggle(_ content: Content, beside agent: AgentID) {
+        if let shown = panes.first(where: { $0.content == content }) {
             if panes.count == 1 { set(.agent(agent), in: shown.id) } else { close(shown.id) }
         } else {
-            _ = open(.browser(agent), beside: agent)
+            _ = open(content, beside: agent)
         }
     }
 

@@ -142,15 +142,35 @@ private struct PaneCommands: View {
         }
         .keyboardShortcut("r", modifiers: [.command, .shift])
         .disabled(store?.layout.focusedAgent == nil)
-        Button(browserAgent.map { store?.layout.showsBrowser(of: $0) == true } == true ? "Hide Browser" : "Show Browser") {
-            if let browserAgent { store?.arrange { $0.toggleBrowser(of: browserAgent) } }
+        Button(browserAgent.map { store?.layout.shows(.browser($0)) == true } == true ? "Hide Browser" : "Show Browser") {
+            if let browserAgent { store?.arrange { $0.toggle(.browser(browserAgent), beside: browserAgent) } }
         }
         .keyboardShortcut("b", modifiers: [.command, .shift])
-        .disabled(browserAgent.map { store?.layout.showsBrowser(of: $0) == true || store?.layout.canSplit == true } != true)
+        .disabled(browserAgent.map { store?.layout.shows(.browser($0)) == true || store?.layout.canSplit == true } != true)
+        Button(showsChanges ? "Hide Changes" : "Show Changes") {
+            if let changesAgent { store?.toggleChanges(of: changesAgent) }
+        }
+        .keyboardShortcut("g", modifiers: [.command, .shift])
+        .disabled(changesAgent == nil || !(showsChanges || store?.layout.canSplit == true))
         Menu("Send Output To") {
             if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
         }
         .disabled(store?.layout.focusedAgent == nil || (store?.sessions.count ?? 0) < 2)
+    }
+
+    /// The agent whose folder's changes the menu shows: the focused one, or else the first agent in
+    /// the folder of a focused diff pane.
+    private var changesAgent: AgentID? {
+        guard let store else { return nil }
+        if case .diff(let folder) = store.layout.focused.content {
+            return store.sessions.first { $0.folder == folder }?.id
+        }
+        return browserAgent
+    }
+
+    private var showsChanges: Bool {
+        guard let store, let folder = changesAgent.flatMap({ store.session($0)?.folder }) else { return false }
+        return store.layout.shows(.diff(folder: folder))
     }
 
     /// The focused agent, or the one whose browser is focused.

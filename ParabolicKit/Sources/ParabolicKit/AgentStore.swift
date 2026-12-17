@@ -7,6 +7,8 @@ public final class AgentSession: Identifiable {
     public let id: AgentID
     public internal(set) var record: AgentRecord
     public internal(set) var transcript = Transcript()
+    /// Files the agent has written since launch, counted so views can refresh what shows them.
+    public private(set) var fileChanges = 0
     public var status: AgentStatus { transcript.status }
     public var permissionMode: PermissionMode { record.permissionMode ?? .default }
     /// What the running session said about fast mode; nil until it starts, or when it's simply off.
@@ -22,7 +24,7 @@ public final class AgentSession: Identifiable {
         let resuming: Bool
     }
 
-    @ObservationIgnored let folder: URL
+    @ObservationIgnored public let folder: URL
     @ObservationIgnored let log: EventLog
     @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
     @ObservationIgnored private let recordChanged: @MainActor () -> Void
@@ -311,6 +313,7 @@ public final class AgentSession: Identifiable {
         default: break
         }
         transcript.apply(event)
+        if case .fileChange = event { fileChanges += 1 }
         if event.isPersisted { log.append(event) }
         if case .sessionStarted(let ref, _) = event, record.sessionID != ref.id {
             record.sessionID = ref.id
@@ -335,6 +338,8 @@ public final class AgentStore {
     public private(set) var workspaces: [Workspace] = []
     public private(set) var sessions: [AgentSession] = []
     public private(set) var layout = PaneLayout()
+    /// The file the diff pane for its folder should scroll to.
+    public internal(set) var revealedChange: ChangeReveal?
     private var router = ChainRouter()
     public var chains: [Chain] { router.chains }
 

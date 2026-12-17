@@ -35,6 +35,9 @@ struct AgentView: View {
         }
         .background(theme[.surface])
         .environment(\.respondToApproval, ApprovalResponder(key: session.id) { session.respond(to: $0, $1) })
+        .environment(\.showChange, ChangeOpener(key: session.id) { [store] path in
+            if !store.showChange(at: path, by: session.id) { NSSound.beep() }
+        })
         .environment(\.agentIdentity, AgentIdentity(harness: session.record.harness.displayName,
                                                     symbol: session.record.harness.symbol,
                                                     model: session.record.model))

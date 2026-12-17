@@ -1,0 +1,52 @@
+diff --git a/added.txt b/added.txt
+new file mode 100644
+index 0000000..5786b13
+--- /dev/null
++++ b/added.txt
+@@ -0,0 +1,2 @@
++brand
++new
+diff --git a/both.txt b/both.txt
+index ff6e6b1..67a35f9 100644
+--- a/both.txt
++++ b/both.txt
+@@ -1,3 +1,3 @@
+ first
+-second
++SECOND
+ third
+diff --git a/deleted.txt b/deleted.txt
+deleted file mode 100644
+index 286c5f5..0000000
+--- a/deleted.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-gone
+diff --git a/image.bin b/image.bin
+index 86826e5..36f10f4 100644
+Binary files a/image.bin and b/image.bin differ
+diff --git a/no-newline.txt b/no-newline.txt
+index fbbee86..b9e9ab4 100644
+--- a/no-newline.txt
++++ b/no-newline.txt
+@@ -1,2 +1,3 @@
+ alpha
+ beta
++gamma
+\ No newline at end of file
+diff --git a/script.sh b/script.sh
+old mode 100644
+new mode 100755
+diff --git a/src/moved.txt b/src/renamed.txt
+similarity index 91%
+rename from src/moved.txt
+rename to src/renamed.txt
+index c9e9e05..edf6008 100644
+--- a/src/moved.txt
++++ b/src/renamed.txt
+@@ -7,4 +7,4 @@ six
+ seven
+ eight
+ nine
+-ten
++TEN
