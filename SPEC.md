@@ -222,6 +222,7 @@ The user wants every agent to do what the Claude Code CLI and desktop app do. Mo
 - **Context and usage**: the pane header shows context used and the turn's cost; the rate-limit events feed M14's usage meter.
 - **Todo list**: the agent's todo or plan updates render as one live checklist pinned above the composer.
 - **Session control**: rename, fork, rewind to an earlier message, and `/clear` start a new session in the same pane.
+- **Claude verbs**: in Claude panes, show the verbs from Claude's verbs list instead of thinking, reasoning, etc. (Option in settings, default off)
 
 **Done when** each bullet works on a Claude agent in the running app and, where Codex has the feature, on a Codex agent too.
 

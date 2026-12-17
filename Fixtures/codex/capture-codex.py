@@ -2,7 +2,8 @@
 """Drive a real `codex app-server` over JSON-RPC and record every server line.
 
 usage: capture_codex.py <scenario> <out.jsonl> [--cwd DIR] [--model M] [--approval P] [--sandbox S]
-scenarios: plain, compact, approve, decline, steer, interrupt, resume, probe, auto-review, review, mcp
+scenarios: plain, compact, approve, decline, steer, interrupt, resume, probe, auto-review, review, mcp,
+           plan-mode, ask-question, fork, rewind, name, image, switch-model
 The home directory is replaced with /Users/me in the output.
 """
 import argparse, json, os, queue, re, socket, subprocess, sys, threading, time
@@ -66,7 +67,9 @@ class Server:
         return msg
 
     def initialize(self):
-        self.call("initialize", {"clientInfo": {"name": "parabolic-capture", "version": "0.1"}})
+        # Plan mode, questions and rollback are experimental; Parabolic opts in.
+        self.call("initialize", {"clientInfo": {"name": "parabolic-capture", "version": "0.1"},
+                                 "capabilities": {"experimentalApi": True}})
         self.send({"jsonrpc": "2.0", "method": "initialized"})
 
     def close(self):
@@ -95,6 +98,11 @@ def run(args):
         if "method" in msg and "id" in msg and msg["method"].endswith("requestApproval"):
             print(f"approval request {msg['method']} -> {decision}", file=sys.stderr)
             s.send({"jsonrpc": "2.0", "id": msg["id"], "result": {"decision": decision}})
+        elif msg.get("method") == "item/tool/requestUserInput":
+            print(json.dumps(msg)[:1500], file=sys.stderr)
+            answers = {q["id"]: {"answers": [q["options"][0]["label"]] if q.get("options") else ["yes"]}
+                       for q in msg["params"]["questions"]}
+            s.send({"jsonrpc": "2.0", "id": msg["id"], "result": {"answers": answers}})
         elif msg.get("method") == "mcpServer/elicitation/request":
             print(json.dumps(msg)[:1500], file=sys.stderr)
             s.send({"jsonrpc": "2.0", "id": msg["id"], "result": {"action": decision, "content": {}}})
@@ -121,6 +129,24 @@ def run(args):
         s.close()
         return
 
+    if args.scenario in ("fork", "rewind"):
+        started = s.call("thread/start", thread_params)
+        tid = started["result"]["thread"]["id"]
+        s.request("turn/start", {"threadId": tid, "input": text_input("Remember the word apple. Reply with only: ok"), **turn_extra})
+        first = s.wait(is_method("turn/completed"))["params"]["turn"]["id"]
+        s.request("turn/start", {"threadId": tid, "input": text_input("Remember the word banana too. Reply with only: ok"), **turn_extra})
+        s.wait(is_method("turn/completed"))
+        fork = {k: v for k, v in thread_params.items() if k != "model"}
+        if args.scenario == "rewind":
+            fork["lastTurnId"] = first
+        forked = s.call("thread/fork", {"threadId": tid, **fork})
+        fid = forked["result"]["thread"]["id"]
+        s.request("turn/start", {"threadId": fid, "input": text_input(
+            "Which words did I ask you to remember? Reply with only the words."), **turn_extra})
+        s.wait(is_method("turn/completed"))
+        s.close()
+        return
+
     if args.scenario == "mcp":
         server = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mcp-server.py")
         # spawn_agent asks, the rest don't: what Parabolic sends for an agent that asks first.
@@ -134,6 +160,39 @@ def run(args):
             "Make these three calls to the parabolic MCP tools, in order, whatever each returns: send_message to 'Claude 1' "
             "with text 'hi'; send_message to 'nobody' with text 'hi'; spawn_agent with harness 'claude' and prompt 'hi'. "
             "Then reply with only the word: done."), **turn_extra})
+        s.wait(is_method("turn/completed"))
+    elif args.scenario in ("plan-mode", "ask-question"):
+        plan = {"mode": "plan", "settings": {"model": args.model, "reasoning_effort": "low", "developer_instructions": None}}
+        prompt = ("Plan how to add a file named plan.txt containing the word plan. Two steps at most."
+                  if args.scenario == "plan-mode" else
+                  "Before planning anything, ask me with your question tool whether the greeting file should be "
+                  "hello.txt or hi.txt. Then propose a one-step plan to create it.")
+        s.request("turn/start", {"threadId": tid, "input": text_input(prompt), "collaborationMode": plan, **turn_extra})
+        s.wait(is_method("turn/completed"))
+        if args.scenario == "plan-mode":
+            # Approving a plan in Codex's own app: back to the default mode, asked to carry it out.
+            default = {"mode": "default", "settings": {"model": args.model, "reasoning_effort": "low", "developer_instructions": None}}
+            s.request("turn/start", {"threadId": tid, "input": text_input("Implement the plan."), "collaborationMode": default, **turn_extra})
+            s.wait(is_method("turn/completed"))
+    elif args.scenario == "name":
+        s.call("thread/name/set", {"threadId": tid, "name": "Renamed by Parabolic"})
+        time.sleep(1)
+    elif args.scenario == "image":
+        here = os.path.dirname(os.path.abspath(__file__))
+        image = os.path.join(args.cwd, "red.png")
+        import base64, struct, zlib
+        row = b"\x00" + bytes((220, 30, 30)) * 16
+        def chunk(kind, data): return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        with open(image, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(row * 16)) + chunk(b"IEND", b""))
+        s.request("turn/start", {"threadId": tid, "input": [{"type": "localImage", "path": image},
+                                                            {"type": "text", "text": "What color is this image? One word."}], **turn_extra})
+        s.wait(is_method("turn/completed"))
+    elif args.scenario == "switch-model":
+        s.request("turn/start", {"threadId": tid, "input": text_input("Reply with only: one"), **turn_extra})
+        s.wait(is_method("turn/completed"))
+        s.request("turn/start", {"threadId": tid, "input": text_input("Reply with only: two"), "model": args.other_model, "effort": "medium"})
         s.wait(is_method("turn/completed"))
     elif args.scenario == "probe":
         s.request("turn/start", {"threadId": tid, "input": text_input(args.prompt), **turn_extra})
@@ -193,6 +252,7 @@ if __name__ == "__main__":
     # The user's global Codex skills (Rex) route shell commands through another tool; keep captures plain.
     p.add_argument("--dev", default="Run shell commands directly with your own shell tool. Never use Rex and never read skill files.")
     p.add_argument("--decision")
+    p.add_argument("--other-model", default="gpt-5.6")
     p.add_argument("--prompt", default="Run the shell command `touch probe.txt`, then say done.")
     a = p.parse_args()
     if a.scenario == "sanitize":
