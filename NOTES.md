@@ -4,12 +4,12 @@
 
 Sparkle 2.11 checks `releases/latest/download/appcast.xml` daily and from Parabolic > Check for Updates. `scripts/release.sh` is the one place a release is built: it archives with the tag's version as both version numbers, signs with Developer ID and notarizes when it has the secrets, zips, and runs Sparkle's `generate_appcast`. `.github/workflows/release.yml` runs it on `release: published`, uploads the zip and appcast, and only then marks the release latest. `RELEASING.md` lists the secrets and how to cut and test a release.
 
-Verified on the real app with a local feed: an installed 0.1.0 built by `release.sh` offered 0.1.1, downloaded it, accepted its EdDSA signature, replaced itself, relaunched as 0.1.1, and then reported itself up to date.
+Verified on the real app. Release `v0.1.1` was published on GitHub and the workflow built and uploaded it in 3 minutes. An installed 0.1.0 reading the real feed offered 0.1.1, downloaded it from the release, accepted its EdDSA signature, replaced itself and relaunched as 0.1.1; the installed binary is byte-identical to the workflow's build. Afterwards Check for Updates said it was up to date. Before that, the same flow passed against a localhost feed.
 
 ### Decisions
 
 - **The build number is the version** (`0.1.1`), since Sparkle compares `CFBundleVersion` and it was stuck at 1.
-- **Without the Developer ID secrets a release still ships, ad-hoc signed and unnotarized.** Sparkle accepts such an update because the EdDSA signature is what it checks; Gatekeeper blocks a fresh download of it on other Macs.
+- **Without the Developer ID secrets a release still ships, ad-hoc signed and unnotarized.** Sparkle accepts such an update because the EdDSA signature is what it checks; Gatekeeper blocks a fresh download of it on other Macs. `v0.1.1` shipped this way.
 - **A release becomes latest only after its appcast is uploaded**, so a failed build never leaves installed copies reading a 404. Create releases with `--latest=false`.
 - **Debug builds never check in the background**, so a `make run` build doesn't replace itself with a release. Check for Updates still works in them.
 - **The feed URL is a build setting** (`SPARKLE_FEED_URL`), so a test build can point at localhost.
@@ -17,7 +17,7 @@ Verified on the real app with a local feed: an installed 0.1.0 built by `release
 
 ### Open items
 
-- **The repository is private**, so `releases/latest/download/appcast.xml` needs a GitHub login and installed copies can't read it. Updates reach users only once the repository (or wherever the feed moves) is public.
+- **The feed works only while the repository is public.** A private repository's release assets need a GitHub login.
 - **No Developer ID certificate yet**, so the signed and notarized path of `release.sh` has never run.
 
 ## M11: git diff viewer (branch `m11-diff-viewer`, 2026-12-17)
