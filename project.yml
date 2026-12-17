@@ -18,6 +18,9 @@ packages:
   ThinkingOrbs:
     url: https://github.com/haplollc/ThinkingOrbs
     from: "1.1.0"
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.11.0"
 targets:
   Parabolic:
     type: application
@@ -29,6 +32,7 @@ targets:
         product: AgentBrowser
       - package: Markdown
       - package: ThinkingOrbs
+      - package: Sparkle
       # Agents launch this; it lands beside the app's own executable.
       - target: parabolic-mcp
         embed: true
@@ -45,6 +49,10 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
           NSAllowsLocalNetworking: true
+        SUFeedURL: $(SPARKLE_FEED_URL)
+        SUPublicEDKey: mwuGy0lcAPcWy5QI/Qh3rcZ+my16Q3pv+VX4fjOtFiI=
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 86400
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.parabolic.Parabolic
@@ -55,6 +63,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
+        # scripts/release.sh and local update tests override this on the command line.
+        SPARKLE_FEED_URL: https://github.com/r0k3tkutt3r/Parabolic/releases/latest/download/appcast.xml
   parabolic-mcp:
     type: tool
     platform: macOS

@@ -27,6 +27,7 @@ struct ParabolicApp: App {
         }
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(after: .appInfo) { CheckForUpdatesCommand(updates: delegate.updates) }
             CommandGroup(replacing: .newItem) { NewAgentCommand() }
             CommandGroup(after: .newItem) { PaneCommands() }
             CommandGroup(before: .windowArrangement) { FocusPaneCommands() }
@@ -55,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = AgentStore()
     let settings = AppSettings()
     let browsers = AgentBrowsers()
+    let updates = Updates()
     /// Built with the delegate, ahead of applicationDidFinishLaunching: UNUserNotificationCenter needs
     /// its delegate by then, or a click that launched the app is never delivered. A View's onAppear
     /// would come too late.

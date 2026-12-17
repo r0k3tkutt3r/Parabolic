@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: xcode-27
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      DEVELOPER_ID_CERT_P12: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
+      DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+      SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+      KEYCHAIN: ${{ runner.temp }}/release.keychain-db
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27.3
+        run: sudo xcode-select -s /Applications/Xcode_27.3.app
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Require the Sparkle signing key
+        run: |
+          if [[ -z "$SPARKLE_ED_PRIVATE_KEY" ]]; then
+            echo "::error::SPARKLE_ED_PRIVATE_KEY is empty, so the appcast can't be signed. See RELEASING.md."
+            exit 1
+          fi
+
+      - name: Import the Developer ID certificate
+        if: env.DEVELOPER_ID_CERT_P12 != ''
+        run: |
+          password=$(uuidgen)
+          echo "$DEVELOPER_ID_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$password" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$password" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$DEVELOPER_ID_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "DEVELOPER_ID_IDENTITY=Developer ID Application" >> "$GITHUB_ENV"
+
+      - name: Build, notarize and make the appcast
+        run: |
+          DOWNLOAD_URL_PREFIX="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/" \
+            scripts/release.sh "${TAG#v}" "$RUNNER_TEMP/release"
+
+      - name: Upload to the release
+        run: gh release upload "$TAG" "$RUNNER_TEMP/release/Parabolic-${TAG#v}.zip" "$RUNNER_TEMP/release/appcast.xml" --clobber
+
+      # Installed copies read the latest release's appcast, so a release becomes latest only once it has one.
+      - name: Mark the release latest
+        run: gh release edit "$TAG" --latest
+
+      - name: Delete the temporary keychain
+        if: always()
+        run: security delete-keychain "$KEYCHAIN" || true

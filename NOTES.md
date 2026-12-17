@@ -1,5 +1,25 @@
 # Notes
 
+## M12: OTA updates (branch `m12-ota-updates`, 2026-12-17)
+
+Sparkle 2.11 checks `releases/latest/download/appcast.xml` daily and from Parabolic > Check for Updates. `scripts/release.sh` is the one place a release is built: it archives with the tag's version as both version numbers, signs with Developer ID and notarizes when it has the secrets, zips, and runs Sparkle's `generate_appcast`. `.github/workflows/release.yml` runs it on `release: published`, uploads the zip and appcast, and only then marks the release latest. `RELEASING.md` lists the secrets and how to cut and test a release.
+
+Verified on the real app with a local feed: an installed 0.1.0 built by `release.sh` offered 0.1.1, downloaded it, accepted its EdDSA signature, replaced itself, relaunched as 0.1.1, and then reported itself up to date.
+
+### Decisions
+
+- **The build number is the version** (`0.1.1`), since Sparkle compares `CFBundleVersion` and it was stuck at 1.
+- **Without the Developer ID secrets a release still ships, ad-hoc signed and unnotarized.** Sparkle accepts such an update because the EdDSA signature is what it checks; Gatekeeper blocks a fresh download of it on other Macs.
+- **A release becomes latest only after its appcast is uploaded**, so a failed build never leaves installed copies reading a 404. Create releases with `--latest=false`.
+- **Debug builds never check in the background**, so a `make run` build doesn't replace itself with a release. Check for Updates still works in them.
+- **The feed URL is a build setting** (`SPARKLE_FEED_URL`), so a test build can point at localhost.
+- **The Sparkle private key is in the login keychain** under the account `dev.parabolic.Parabolic`, and in the `SPARKLE_ED_PRIVATE_KEY` repository secret.
+
+### Open items
+
+- **The repository is private**, so `releases/latest/download/appcast.xml` needs a GitHub login and installed copies can't read it. Updates reach users only once the repository (or wherever the feed moves) is public.
+- **No Developer ID certificate yet**, so the signed and notarized path of `release.sh` has never run.
+
 ## M11: git diff viewer (branch `m11-diff-viewer`, 2026-12-17)
 
 `WorkingTreeDiff` joins `git status --porcelain=v2 -z` with `git diff --cached` and `git diff`: status decides which files show and how they changed, the parsed patch (`UnifiedDiff.swift`) supplies numbered lines. Untracked files are read from disk as added lines. `Fixtures/git/capture-git.sh` rebuilds the fixtures from a scratch repository: a rename, a binary file, no newline at end of file, new, deleted and mode-only files, a path with spaces, and a merge conflict.
