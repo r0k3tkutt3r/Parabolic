@@ -27,12 +27,22 @@ targets:
       - package: ParabolicKit
       - package: Markdown
       - package: ThinkingOrbs
+      # Agents launch this; it lands beside the app's own executable.
+      - target: parabolic-mcp
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
     info:
       path: Sources/Parabolic/Info.plist
       properties:
         CFBundleDisplayName: Parabolic
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: ""
+        # Browser panes open dev servers and any other page an agent asks for.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+          NSAllowsLocalNetworking: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.parabolic.Parabolic
@@ -43,3 +53,13 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
+  parabolic-mcp:
+    type: tool
+    platform: macOS
+    sources: [ParabolicKit/Sources/parabolic-mcp]
+    settings:
+      base:
+        PRODUCT_NAME: parabolic-mcp
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: NO

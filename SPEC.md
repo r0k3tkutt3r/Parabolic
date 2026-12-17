@@ -172,7 +172,7 @@ Tools (server name `parabolic`):
 | `list_agents` | id, name, harness, model, status, folder of every agent |
 | `send_message(to, text)` | delivers `[from <name>]: text` as a user message to the target; queued if the target is mid-turn |
 | `read_transcript(agent, last_n)` | final assistant messages of another agent |
-| `open_pane(kind, agent?, url?)` | opens an agent, diff, or browser pane in the grid |
+| `open_pane(kind, agent?, url?)` | opens an agent or diff pane in the grid; for `browser`, opens the page in the caller's own browser, which stays hidden until the user shows it |
 | `spawn_agent(harness, model, folder, prompt)` | creates and starts a new agent in a new pane |
 
 Inject a short **developer instruction** into every agent (`--append-system-prompt` / `developerInstructions`) naming its own id and these tools.
@@ -187,13 +187,13 @@ A chain is an edge `source → target` with a template (default: `Output from {s
 
 ### M10: Agent browser
 
-Each agent gets its own `WKWebView` instance with a persistent `WKWebsiteDataStore(forIdentifier: agentUUID)`, so cookies and storage are isolated per agent. Shown as a browser pane (address bar, back/forward, reload). Bridge tools:
+Each agent gets its own `WKWebView` instance with a persistent `WKWebsiteDataStore(forIdentifier: agentUUID)`, so cookies and storage are isolated per agent. Hidden by default: a toggle on each agent (pane header or toolbar, ⇧⌘B) shows it in a new pane (address bar, back/forward, reload). Bridge tools:
 
 `browser_navigate(url)`, `browser_read()` (visible text + title + URL), `browser_snapshot()` (interactive elements as `[ref] role "label"` lines), `browser_click(ref)`, `browser_type(ref, text)`, `browser_eval(js)`, `browser_screenshot()` (PNG path the agent can read).
 
-All calls act on the caller's own browser; opening the pane is automatic on first use.
+All calls act on the caller's own browser, shown or hidden; using it never opens a pane.
 
-**Done when** an agent told to "start a dev server and check the page title in your browser" does it through the bridge, the page is visible in its pane, and two agents logged into the same site hold separate sessions.
+**Done when** an agent told to "start a dev server and check the page title in your browser" does it through the bridge with its browser hidden, toggling the browser shows that page in a pane, and two agents logged into the same site hold separate sessions.
 
 ### M11: Git diff viewer
 

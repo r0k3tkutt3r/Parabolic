@@ -95,7 +95,7 @@ public struct ClaudeEventParser: Sendable {
         let detail = [request.description, ToolSummary.overflow(tool: tool, input: input)]
             .compactMap { $0?.isEmpty == false ? $0 : nil }
             .joined(separator: "\n\n")
-        return [.approvalRequested(Approval(id: ApprovalID(id), tool: request.displayName ?? tool,
+        return [.approvalRequested(Approval(id: ApprovalID(id), tool: ToolSummary.mcpTitle(tool) ?? request.displayName ?? tool,
                                             summary: ToolSummary.line(tool: tool, input: input, cwd: cwd),
                                             detail: detail.isEmpty ? nil : detail))]
     }
@@ -277,6 +277,7 @@ enum ToolSummary {
     static let maxLength = 120
 
     static func line(tool: String, input: JSONValue, cwd: String?) -> String {
+        if let call = BridgeTool(qualifiedName: tool) { return truncated(line(call, input).replacing("\n", with: " ")) }
         guard let field = primaryField[tool], let value = input[field]?.string else {
             return truncated(input.compactText)
         }
@@ -289,8 +290,38 @@ enum ToolSummary {
 
     /// The input's primary value in full, when the one-line summary cuts it short.
     static func overflow(tool: String, input: JSONValue) -> String? {
+        if isMCP(tool) { return fields(input) }
         let value = primaryField[tool].flatMap { input[$0]?.string } ?? input.compactText
         return value.contains("\n") || value.count > maxLength ? value : nil
+    }
+
+    private static func line(_ call: BridgeTool, _ input: JSONValue) -> String {
+        func joined(_ keys: String...) -> String { keys.compactMap { input[$0]?.string }.joined(separator: ": ") }
+        return switch call {
+        case .listAgents: ""
+        case .sendMessage: joined("to", "text")
+        case .readTranscript: joined("agent")
+        case .openPane: joined("kind", "agent", "url")
+        case .spawnAgent: joined("harness", "prompt")
+        }
+    }
+
+    static func isMCP(_ tool: String) -> Bool { tool.hasPrefix("mcp__") }
+
+    /// "Send message" for `mcp__parabolic__send_message`, with the server named when it isn't
+    /// Parabolic: two can offer the same tool. nil for a tool no MCP server offers.
+    static func mcpTitle(_ tool: String) -> String? {
+        let rest = tool.dropFirst(5)
+        guard isMCP(tool), let split = rest.firstRange(of: "__"), split.upperBound < rest.endIndex else { return nil }
+        let server = rest[..<split.lowerBound], words = rest[split.upperBound...].replacing("_", with: " ")
+        let title = words.prefix(1).uppercased() + words.dropFirst()
+        return server == BridgeTool.server ? title : "\(server): \(title)"
+    }
+
+    /// Every argument on a line of its own, so an approval shows all of what it allows.
+    private static func fields(_ input: JSONValue) -> String? {
+        guard case .object(let fields) = input, !fields.isEmpty else { return nil }
+        return fields.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value.string ?? $0.value.compactText)" }.joined(separator: "\n")
     }
 
     private static func truncated(_ s: String) -> String {

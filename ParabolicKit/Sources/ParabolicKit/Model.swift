@@ -55,6 +55,11 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     public var fastMode: Bool?
     /// nil means `.default`.
     public var permissionMode: PermissionMode?
+    /// The page the agent last opened in its browser.
+    public var browserURL: URL?
+    /// Other agents' messages that came mid-turn, kept here so quitting doesn't lose them. They start
+    /// the next turn, and show once they do.
+    var inbox: [String]?
 
     public init(id: AgentID = AgentID(), name: String, harness: HarnessKind, model: String,
                 workspaceID: UUID, sessionID: String? = nil, createdAt: Date = .now) {
@@ -175,10 +180,14 @@ public struct AgentConfig: Sendable {
     public let effort: String?
     public let fastMode: Bool
     public let permissionMode: PermissionMode
+    /// nil when the bridge isn't running.
+    public let bridge: BridgeAccess?
     public init(agentID: AgentID, folder: URL, model: String, resume: SessionRef?,
-                effort: String? = nil, fastMode: Bool = false, permissionMode: PermissionMode = .default) {
+                effort: String? = nil, fastMode: Bool = false, permissionMode: PermissionMode = .default,
+                bridge: BridgeAccess? = nil) {
         self.agentID = agentID; self.folder = folder; self.model = model; self.resume = resume
         self.effort = effort; self.fastMode = fastMode; self.permissionMode = permissionMode
+        self.bridge = bridge
     }
 }
 

@@ -84,6 +84,7 @@ extension ToolCard {
 extension ToolCall {
     var symbol: String {
         switch name.lowercased() {
+        case let name where name.hasPrefix("mcp__parabolic__"): "bubble.left.and.bubble.right"
         case "bash", "shell", "command_execution": "terminal"
         case "read": "doc.text"
         case "write": "doc.badge.plus"

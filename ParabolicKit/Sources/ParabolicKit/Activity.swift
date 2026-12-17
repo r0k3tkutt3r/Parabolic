@@ -21,6 +21,7 @@ extension ToolCall {
         case "task", "agent": .delegating
         case "todowrite", "taskcreate", "taskupdate", "tasklist", "taskget", "goal", "exitplanmode": .planning
         case "compact": .compacting
+        case BridgeTool.spawnAgent.qualifiedName: .delegating
         default: .other
         }
     }

@@ -27,10 +27,12 @@ final class FakeCodex: Sendable {
         }
     }
 
-    func harness(model: String = "", resume: String? = nil, mode: PermissionMode = .default) async throws -> (CodexHarness, SessionRef?) {
+    func harness(model: String = "", resume: String? = nil, mode: PermissionMode = .default,
+                 bridge: BridgeAccess? = nil) async throws -> (CodexHarness, SessionRef?) {
         let harness = CodexHarness(server: server)
         let ref = try await harness.start(AgentConfig(agentID: AgentID(), folder: URL(filePath: "/tmp"), model: model,
-                                                      resume: resume.map(SessionRef.init(id:)), permissionMode: mode))
+                                                      resume: resume.map(SessionRef.init(id:)), permissionMode: mode,
+                                                      bridge: bridge))
         return (harness, ref)
     }
 }
@@ -95,6 +97,57 @@ func isTurnEnd(_ event: AgentEvent) -> Bool {
         let rest = await collect(harness.events, until: isTurnEnd).map(label)
         #expect(rest == ["toolFinished exec-turn-1 error=\(decision == .deny)", "message msg-turn-1 done:\(wire)",
                          "turnCompleted interrupted=false done:\(wire)"])
+        await harness.stop()
+    }
+
+    @Test func anMCPToolsApprovalIsAnsweredAsAnElicitation() async throws {
+        let fake = try FakeCodex()
+        let (harness, _) = try await fake.harness()
+        func ask(_ decision: ApprovalDecision) async throws -> (Approval?, String?) {
+            try await harness.send(UserInput(text: "mcp"))
+            let asked = await collect(harness.events) { if case .approvalRequested = $0 { true } else { isTurnEnd($0) } }
+            guard case .approvalRequested(let approval)? = asked.last else { return (nil, asked.last.map(label)) }
+            try await harness.respond(to: approval.id, decision)
+            return (approval, await collect(harness.events, until: isTurnEnd).last.map(label))
+        }
+        let denied = try await ask(.deny)
+        #expect(denied.0?.tool == "Spawn agent")
+        #expect(denied.0?.summary == "claude: hi")
+        #expect(denied.0?.detail == "harness: claude\nprompt: hi")
+        #expect(denied.1 == "turnCompleted interrupted=false action:decline")
+        let once = try await ask(.allowOnce)
+        #expect(once.1 == "turnCompleted interrupted=false action:accept")
+        #expect(once.0 != nil && once.0?.id != denied.0?.id, "each request is a card of its own")
+        #expect(try await ask(.allowForSession).0 != nil, "allowing once doesn't last")
+        let later = try await ask(.deny)
+        #expect(later.0 == nil, "allowed for the session, it runs unasked")
+        #expect(later.1 == "turnCompleted interrupted=false action:accept")
+        await harness.stop()
+    }
+
+    @Test func aFormFromAnMCPServerIsRefusedNotLeftWaiting() async throws {
+        let fake = try FakeCodex()
+        let (harness, _) = try await fake.harness()
+        try await harness.send(UserInput(text: "form"))
+        let heard = await collect(harness.events, until: isTurnEnd).map(label)
+        #expect(heard.last == "turnCompleted interrupted=false rejected")
+        await harness.stop()
+    }
+
+    @Test func aThreadOpensWithTheBridgeBesideTheUsersOwnServers() async throws {
+        let fake = try FakeCodex()
+        let access = BridgeAccess(shim: "/app/parabolic-mcp", socket: "/s/bridge.sock", agent: AgentID(), agentName: "Codex 1")
+        let (harness, _) = try await fake.harness(bridge: access)
+        try await harness.send(UserInput(text: "config"))
+        guard case .turnCompleted(let summary)? = await collect(harness.events, until: isTurnEnd).last else { Issue.record("no end"); return }
+        let sent = try JSONDecoder().decode([JSONValue].self, from: Data(summary.finalText.utf8))
+        guard case .object(let config) = sent[0] else { Issue.record("no config"); return }
+        #expect(Array(config.keys) == ["mcp_servers.parabolic"], "a plain mcp_servers key would drop the user's servers")
+        let server = config["mcp_servers.parabolic"]
+        #expect(server?["command"] == "/app/parabolic-mcp")
+        #expect(server?["env"]?["PARABOLIC_AGENT_ID"] == .string(access.agent.description))
+        #expect(server?["tools"] == ["spawn_agent": ["approval_mode": "prompt"]])
+        #expect(sent[1].string?.contains(access.agent.description) == true)
         await harness.stop()
     }
 

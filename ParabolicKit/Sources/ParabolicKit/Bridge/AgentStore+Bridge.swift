@@ -1,0 +1,106 @@
+import Foundation
+
+extension AgentStore {
+    /// Starts the bridge. Agents whose harness starts after this can reach it; `shim` is the
+    /// `parabolic-mcp` executable they launch.
+    public func openBridge(shim: URL) throws {
+        let server = try BridgeServer(path: root.appending(path: "bridge.sock").path) { [weak self] caller, tool, arguments async throws(BridgeError) in
+            let call = try BridgeCall(tool: tool, arguments: arguments)
+            guard let self else { throw BridgeError("Parabolic is quitting.") }
+            return try await self.perform(call, for: caller)
+        }
+        bridge = (server, shim)
+        // Quitting ended the turns these were waiting on.
+        for session in sessions where session.record.inbox != nil { session.releaseWaiting() }
+    }
+
+    func bridgeAccess(for agent: AgentRecord) -> BridgeAccess? {
+        bridge.map { BridgeAccess(shim: $0.shim.path, socket: $0.server.path, agent: agent.id, agentName: agent.name) }
+    }
+
+    /// Does what an agent asked and returns what to tell it.
+    func perform(_ call: BridgeCall, for callerID: AgentID) async throws(BridgeError) -> String {
+        guard let caller = session(callerID) else { throw BridgeError("This agent is no longer in Parabolic.") }
+        switch call {
+        case .listAgents:
+            return JSONValue.array(sessions.map { describe($0, isCaller: $0 === caller) }).compactText
+        case .sendMessage(let to, let text):
+            let target = try agent(named: to)
+            guard target !== caller else { throw BridgeError("\"\(to)\" is you.") }
+            return target.deliver(text, from: caller.record.name)
+                ? "Delivered to \(target.record.name)."
+                : "\(target.record.name) is busy and gets this when its turn ends."
+        case .readTranscript(let name, let last):
+            let target = try agent(named: name)
+            let messages = target.transcript.items.compactMap { if case .assistant(_, let text, false) = $0 { text } else { nil } }
+            return messages.isEmpty ? "\(target.record.name) hasn't written anything yet."
+                : messages.suffix(last).joined(separator: "\n\n---\n\n")
+        case .openAgent(let name):
+            let target = try name.map { name throws(BridgeError) in try agent(named: name) } ?? caller
+            try open(.agent(target.id), for: caller)
+            return "\(target.record.name) is open in a pane."
+        case .openDiff(let name):
+            let target = try name.map { name throws(BridgeError) in try agent(named: name) } ?? caller
+            let folder = target.folder
+            try open(.diff(folder: folder), for: caller)
+            return "The uncommitted changes in \(folder.path) are open in a pane."
+        case .openBrowser(let url):
+            caller.remember(page: url)
+            onBrowse?(caller.id, url)
+            return layout.showsBrowser(of: caller.id) ? "\(url.absoluteString) is open in your browser, which the user has on screen."
+                : "\(url.absoluteString) is open in your browser. It's hidden; the user can show it with the globe button on your pane."
+        case .spawnAgent(let harness, let model, let folder, let prompt):
+            return try await spawn(harness, model: model, folder: folder, prompt: prompt, for: caller)
+        }
+    }
+
+    private func spawn(_ harness: HarnessKind, model: String?, folder: String?, prompt: String,
+                       for caller: AgentSession) async throws(BridgeError) -> String {
+        let place = folder.map {
+            URL(filePath: ($0 as NSString).expandingTildeInPath, directoryHint: .isDirectory, relativeTo: caller.folder).standardizedFileURL
+        } ?? caller.folder
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: place.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw BridgeError("There is no folder at \(place.path).")
+        }
+        let options = await modelOptions(harness)
+        if let model, !options.isEmpty, !options.contains(where: { $0.id == model }) {
+            throw BridgeError("\(harness.displayName) has no model \"\(model)\". It has \(options.map(\.id).joined(separator: ", ")).")
+        }
+        guard let chosen = model ?? preferredModel?(harness) ?? (options.first(where: \.isDefault) ?? options.first)?.id else {
+            throw BridgeError("Couldn't load \(harness.displayName)'s models, so there is none to start on.")
+        }
+        // The caller's own mode, so an agent can't get around "Ask first" by starting one that doesn't.
+        let agent = createAgent(harness: harness, model: chosen, folder: place, permissionMode: caller.permissionMode)
+        agent.deliver(prompt, from: caller.record.name)
+        let started = "Started \(agent.record.name) (id \(agent.id)) on \(chosen) in \(place.path)."
+        do throws(BridgeError) { try open(.agent(agent.id), for: caller) } catch {
+            return "\(started) It's in the sidebar: \(error.description)"
+        }
+        return started
+    }
+
+    private func open(_ content: PaneLayout.Content, for caller: AgentSession) throws(BridgeError) {
+        var opened = false
+        arrange { opened = $0.open(content, beside: caller.id) }
+        guard opened else { throw BridgeError("All \(PaneLayout.maxPanes) panes are in use, so the user has to close one first.") }
+    }
+
+    private func agent(named name: String) throws(BridgeError) -> AgentSession {
+        if let exact = sessions.first(where: { $0.id.description == name.lowercased() }) { return exact }
+        let matches = sessions.filter { $0.record.name.caseInsensitiveCompare(name) == .orderedSame }
+        if matches.count == 1 { return matches[0] }
+        throw BridgeError(matches.isEmpty ? "No agent is named \"\(name)\". list_agents shows them all."
+            : "\(matches.count) agents are named \"\(name)\". Use an id from list_agents.")
+    }
+
+    private func describe(_ session: AgentSession, isCaller: Bool) -> JSONValue {
+        var fields: [String: JSONValue] = [
+            "id": .string(session.id.description), "name": .string(session.record.name),
+            "harness": .string(session.record.harness.rawValue), "model": .string(session.record.model),
+            "status": .string(session.status.rawValue), "folder": .string(session.folder.path),
+        ]
+        if isCaller { fields["is_you"] = .bool(true) }
+        return .object(fields)
+    }
+}

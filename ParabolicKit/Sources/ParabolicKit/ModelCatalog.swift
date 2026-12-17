@@ -8,7 +8,7 @@ public final class ModelCatalog {
     public static let shared = ModelCatalog()
 
     private var loaded: [HarnessKind: [ModelOption]] = [:]
-    @ObservationIgnored private var loading: Set<HarnessKind> = []
+    @ObservationIgnored private var loading: [HarnessKind: Task<Void, Never>] = [:]
 
     /// The harness's models; until its list arrives, Claude's aliases stand in and Codex has none.
     public func options(for kind: HarnessKind) -> [ModelOption] {
@@ -16,13 +16,19 @@ public final class ModelCatalog {
         return loaded[kind] ?? Self.standIn(kind)
     }
 
+    /// The same, once the harness has answered or failed to.
+    func loadedOptions(for kind: HarnessKind) async -> [ModelOption] {
+        load(kind)
+        await loading[kind]?.value
+        return options(for: kind)
+    }
+
     private func load(_ kind: HarnessKind) {
-        guard loaded[kind] == nil, !loading.contains(kind) else { return }
-        loading.insert(kind)
-        Task {
+        guard loaded[kind] == nil, loading[kind] == nil else { return }
+        loading[kind] = Task {
             let options = try? await Self.fetch(kind)
             if let options, !options.isEmpty { loaded[kind] = options }
-            loading.remove(kind)
+            loading[kind] = nil
         }
     }
 

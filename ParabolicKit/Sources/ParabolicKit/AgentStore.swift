@@ -22,12 +22,13 @@ public final class AgentSession: Identifiable {
         let resuming: Bool
     }
 
-    @ObservationIgnored private let folder: URL
+    @ObservationIgnored let folder: URL
     @ObservationIgnored let log: EventLog
     @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
     @ObservationIgnored private let recordChanged: @MainActor () -> Void
     @ObservationIgnored private let isFocused: @MainActor (AgentID) -> Bool
     @ObservationIgnored private let alert: @MainActor (AgentAlert) -> Void
+    @ObservationIgnored private let bridge: @MainActor (AgentRecord) -> BridgeAccess?
     @ObservationIgnored private var connection: Connection?
     /// Tail of the serial queue of harness calls; start must land before the first send.
     @ObservationIgnored private var queueTail: Task<Void, Never>?
@@ -44,7 +45,8 @@ public final class AgentSession: Identifiable {
          makeHarness: @escaping @Sendable (HarnessKind) -> any Harness,
          recordChanged: @escaping @MainActor () -> Void,
          isFocused: @escaping @MainActor (AgentID) -> Bool,
-         alert: @escaping @MainActor (AgentAlert) -> Void) {
+         alert: @escaping @MainActor (AgentAlert) -> Void,
+         bridge: @escaping @MainActor (AgentRecord) -> BridgeAccess?) {
         self.id = record.id
         self.record = record
         self.folder = folder
@@ -53,6 +55,7 @@ public final class AgentSession: Identifiable {
         self.recordChanged = recordChanged
         self.isFocused = isFocused
         self.alert = alert
+        self.bridge = bridge
         transcript = Transcript(replaying: log.read())
         // Replaying a turn that quitting cut short is not news.
         abandonTurn("Interrupted: Parabolic quit during this turn.", notify: false)
@@ -69,6 +72,16 @@ public final class AgentSession: Identifiable {
         }
     }
 
+    /// Takes another agent's message as a user message, now or, mid-turn, once the turn ends: unlike
+    /// the user, another agent doesn't get to steer. Returns whether it went at once.
+    @discardableResult
+    func deliver(_ text: String, from sender: String) -> Bool {
+        record.inbox = (record.inbox ?? []) + ["[from \(sender)]: \(text)"]
+        recordChanged()
+        releaseWaiting()
+        return record.inbox == nil
+    }
+
     /// Runs a command's turn; the transcript shows what the user typed to ask for it.
     func startTurn(showing typed: String, canSteer: Bool, _ call: @escaping @Sendable (any Harness) async throws -> Void) {
         ingest(.userMessage(id: UUID().uuidString, text: typed))
@@ -83,10 +96,16 @@ public final class AgentSession: Identifiable {
         enqueue(on: connection) { try await call(connection.harness) }
     }
 
-    /// Once a turn that couldn't be steered is over, sends what was typed during it.
-    private func releaseHeld() {
-        guard !status.isMidTurn, let messages = held else { return }
+    /// Between turns, sends what had to wait for the last one to end.
+    func releaseWaiting() {
+        guard !status.isMidTurn else { return }
+        let messages = (held ?? []) + (record.inbox ?? [])
         held = nil
+        if let inbox = record.inbox {
+            inbox.forEach { ingest(.userMessage(id: UUID().uuidString, text: $0)) }
+            record.inbox = nil
+            recordChanged()
+        }
         guard !messages.isEmpty else { return }
         runTurn { try await $0.send(UserInput(text: messages.joined(separator: "\n\n"))) }
     }
@@ -108,6 +127,8 @@ public final class AgentSession: Identifiable {
         hasUnseenResult = false
         fastModeStatus = nil
         ingest(.cleared)
+        // Their senders were told these would arrive.
+        releaseWaiting()
     }
 
     public var canSetPermissionMode: Bool { !status.isMidTurn || record.harness.switchesModeMidTurn }
@@ -123,6 +144,11 @@ public final class AgentSession: Identifiable {
 
     private func remember(_ mode: PermissionMode) {
         record.permissionMode = mode == .default ? nil : mode
+        recordChanged()
+    }
+
+    func remember(page url: URL) {
+        record.browserURL = url
         recordChanged()
     }
 
@@ -179,7 +205,7 @@ public final class AgentSession: Identifiable {
         sessionConfirmed = false
         let config = AgentConfig(agentID: id, folder: folder, model: record.model, resume: resume,
                                  effort: record.effort, fastMode: record.fastMode == true,
-                                 permissionMode: permissionMode)
+                                 permissionMode: permissionMode, bridge: bridge(record))
         fastModeStatus = nil
         unconfirmedModes = []
         Task { [weak self] in
@@ -197,7 +223,8 @@ public final class AgentSession: Identifiable {
         if case .fastMode(let status) = event { fastModeStatus = status }
         if case .permissionMode(let mode, let reason) = event { harnessReports(mode, reason) }
         ingest(event)
-        releaseHeld()
+        // A harness that reports an error is on its way out; `ended` releases to its successor.
+        if status != .error { releaseWaiting() }
     }
 
     /// The mode the harness says is in force wins over the one asked for, so the app never shows a
@@ -224,7 +251,7 @@ public final class AgentSession: Identifiable {
         connection = nil
         if ending.resuming && !sessionConfirmed { forgetSession() }
         abandonTurn("\(record.harness.displayName) stopped during this turn.")
-        releaseHeld()
+        releaseWaiting()
     }
 
     /// The harness quit before confirming the session it was asked to resume, so that session is
@@ -258,7 +285,7 @@ public final class AgentSession: Identifiable {
         ingest(.turnFailed(String(describing: error)))
         ingest(.status(.error))
         await disconnect()
-        releaseHeld()
+        releaseWaiting()
     }
 
     private func ingest(_ event: AgentEvent, notify: Bool = true) {
@@ -301,11 +328,20 @@ public final class AgentStore {
         var layout: PaneLayout?
     }
 
-    @ObservationIgnored private let root: URL
+    @ObservationIgnored let root: URL
     @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
     @ObservationIgnored private let ledger: ProcessLedger
     /// Told when an agent finishes, fails or asks for approval, whether or not anyone is looking.
     @ObservationIgnored public var onAlert: (@MainActor (AgentAlert) -> Void)?
+    /// Told when an agent opens a page in its browser, which the app keeps.
+    @ObservationIgnored public var onBrowse: (@MainActor (AgentID, URL) -> Void)?
+    @ObservationIgnored public var onRemove: (@MainActor (AgentID) -> Void)?
+    /// The model the user wants new agents of a harness to start on, for agents that other agents create.
+    @ObservationIgnored public var preferredModel: (@MainActor (HarnessKind) -> String?)?
+    @ObservationIgnored var modelOptions: @MainActor (HarnessKind) async -> [ModelOption] = {
+        await ModelCatalog.shared.loadedOptions(for: $0)
+    }
+    @ObservationIgnored var bridge: (server: BridgeServer, shim: URL)?
 
     public nonisolated static var defaultRoot: URL {
         URL.applicationSupportDirectory.appending(path: "Parabolic", directoryHint: .isDirectory)
@@ -398,6 +434,7 @@ public final class AgentStore {
         sessions.removeAll { $0.id == id }
         layout.keepAgents { $0 != id }
         save()
+        onRemove?(id)
         Task {
             await session.disconnect()
             // Only once disconnected: until then an event in flight could write the log back.
@@ -407,6 +444,7 @@ public final class AgentStore {
 
     /// Stops every harness process. Call from applicationWillTerminate.
     public func shutdown() {
+        bridge?.server.stop()
         // The app may exit before any async stop runs, so signal the process groups synchronously.
         ledger.terminateAll()
         for session in sessions {
@@ -420,7 +458,8 @@ public final class AgentStore {
                      makeHarness: makeHarness,
                      recordChanged: { [weak self] in self?.save() },
                      isFocused: { [weak self] in self?.layout.focusedAgent == $0 },
-                     alert: { [weak self] in self?.onAlert?($0) })
+                     alert: { [weak self] in self?.onAlert?($0) },
+                     bridge: { [weak self] in self?.bridgeAccess(for: $0) })
     }
 
     /// "Claude 3" when Claude 1 and 2 exist; never reuses a number still on screen.

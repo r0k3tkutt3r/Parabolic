@@ -17,6 +17,18 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         case agent(AgentID)
         /// A new chat in progress, with the project it starts in.
         case newChat(folder: URL?)
+        /// The uncommitted git changes in a folder.
+        case diff(folder: URL)
+        /// An agent's browser. Hidden, with no pane, until the user shows it.
+        case browser(AgentID)
+
+        /// The agent that has to exist for this to be shown.
+        var agent: AgentID? {
+            switch self {
+            case .agent(let id), .browser(let id): id
+            case .newChat, .diff: nil
+            }
+        }
     }
 
     public struct Pane: Identifiable, Codable, Hashable, Sendable {
@@ -73,6 +85,32 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         focusedID = pane.id
     }
 
+    /// Shows content on an agent's behalf: in the pane that already has it, else in a new one next to
+    /// the agent's own. Focus stays where the user left it. Returns false when there's no room.
+    public mutating func open(_ content: Content, beside agent: AgentID) -> Bool {
+        if panes.contains(where: { $0.content == content }) { return true }
+        guard canSplit else { return false }
+        var neighbour = panes.first { $0.agent == agent }?.id ?? focusedID
+        // Beside a stack of two, the pane with a column to itself has the room: it makes a 2×2.
+        if panes.count == 3, case .split(.row, let columns) = root, columns.count == 2,
+           let alone = columns.first(where: { $0.panes.count == 1 }) {
+            neighbour = alone.id
+        }
+        root = root.inserting(Pane(content: content), after: neighbour, along: panes.count == 1 ? .row : .column)
+        return true
+    }
+
+    public func showsBrowser(of agent: AgentID) -> Bool { panes.contains { $0.content == .browser(agent) } }
+
+    /// Shows an agent's browser in a new pane, if there's room, or hides it.
+    public mutating func toggleBrowser(of agent: AgentID) {
+        if let shown = panes.first(where: { $0.content == .browser(agent) }) {
+            if panes.count == 1 { set(.agent(agent), in: shown.id) } else { close(shown.id) }
+        } else {
+            _ = open(.browser(agent), beside: agent)
+        }
+    }
+
     /// Closes a pane; the last pane stays. Focus moves to the pane before it.
     public mutating func close(_ id: UUID) {
         let order = panes
@@ -118,10 +156,10 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         }
     }
 
-    /// Panes showing an agent that no longer exists become new chats.
+    /// Panes that need an agent that no longer exists become new chats.
     public mutating func keepAgents(_ exists: (AgentID) -> Bool) {
         root = root.mapPanes { pane in
-            guard let agent = pane.agent, !exists(agent) else { return pane }
+            guard let agent = pane.content.agent, !exists(agent) else { return pane }
             var emptied = pane
             emptied.content = .newChat(folder: nil)
             return emptied

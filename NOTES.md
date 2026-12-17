@@ -1,5 +1,32 @@
 # Notes
 
+## M8: the bridge (branch `m8-bridge`, 2026-12-16)
+
+`BridgeServer` listens on `bridge.sock` and speaks MCP. `parabolic-mcp` only names its agent on the first line and then copies bytes, so every tool is defined in `BridgeTool.swift` and done in `AgentStore+Bridge.swift`. The bridge tests run the real `parabolic-mcp` binary over a real socket.
+
+Verified on the real app with Haiku and Codex agents. Claude, asked to "ask the Codex agent what files it changed", sent the question while Codex was mid-turn. It arrived when that turn ended, Codex answered with `send_message`, and both messages showed in both transcripts. Claude opened a diff pane on Codex's folder. A resumed Codex thread spawned a Haiku agent through an approval card, and the new agent did its task and messaged Codex back. Claude opened a page in its browser without changing the layout, and the globe button showed it. M7 was checked again by loading both `heavy-tools` captures into the app: every rule applied, and raw output restored everything through the split header's button and the menu command behind ⇧⌘R.
+
+### Decisions
+
+- **`spawn_agent` asks for approval in "Ask first"; the other tools never do.** It starts a new process on the user's usage. The new agent gets its creator's permission mode.
+- **An agent's browser is hidden until the user shows it** (the user's call), so `open_pane` with kind `browser` loads a page without opening a pane. The page loads at once and stays alive while hidden.
+- **Messages waiting for a busy agent are saved with it**, and start a turn on the next launch if Parabolic quits first.
+- **The diff and browser panes are minimal.** M11 and M10 build them out. The diff reloads when an agent in that folder starts or stops working, not on every file change.
+
+### What the CLIs do
+
+- **Codex merges a dotted `mcp_servers.parabolic` key** in a thread's `config` with the user's own servers.
+- **Codex asks about MCP tools with `mcpServer/elicitation/request`**, not an approval request, and forgets "for session" answers, so `CodexHarness` remembers them.
+- **In Codex's auto mode its reviewer judges `spawn_agent`** and no question reaches Parabolic.
+- **Claude records its system prompt once per conversation.** A conversation started before M8 gets the tools, but not the instructions until it is compacted or cleared.
+
+### Open items
+
+- **A message can reach an agent in a looser mode.** An "Ask first" agent can ask one in auto mode to do something. The instructions say such a message carries no permission, but nothing enforces it.
+- **Two agents can keep messaging each other.** The instructions discourage it; there is no hop limit like M9's.
+- **Only one copy of Parabolic has a bridge.** A second one, such as a debug build beside the installed app, runs its agents without it.
+- **`developerInstructions` may replace `developer_instructions`** from the user's own Codex config. Not tested; this machine has none.
+
 ## M7: tool output filtering (branch `m7-output-filter`, 2026-12-15)
 
 The rules live in `OutputFilter.swift` and run when a transcript is drawn; the session log stays raw. The `{}` button in the toolbar, or in a split pane's header, switches one pane to raw output, as does ⇧⌘R. The choice is saved with the pane.

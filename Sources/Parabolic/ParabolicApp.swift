@@ -18,6 +18,7 @@ struct ParabolicApp: App {
                 .environment(settings)
                 .environment(themes)
                 .environment(commands)
+                .environment(delegate.browsers)
                 .modifier(LendsOpenWindow(notifier: delegate.notifier))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     commands.reload()
@@ -52,6 +53,7 @@ struct ParabolicApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = AgentStore()
     let settings = AppSettings()
+    let browsers = BrowserLibrary()
     /// Built with the delegate, ahead of applicationDidFinishLaunching: UNUserNotificationCenter needs
     /// its delegate by then, or a click that launched the app is never delivered. A View's onAppear
     /// would come too late.
@@ -60,6 +62,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         notifier = Notifier(store: store, settings: settings)
         super.init()
+        store.preferredModel = { [settings] in settings.defaultModel(for: $0) }
+        store.onBrowse = { [browsers] in browsers.load($1, for: $0) }
+        store.onRemove = { [browsers] in browsers.forget($0) }
+        openBridge(retries: 5)
+    }
+
+    /// Without the bridge agents still run, only alone. A copy of the app that is still quitting holds
+    /// the socket for a moment, so this tries again.
+    private func openBridge(retries: Int) {
+        do {
+            guard let shim = Bundle.main.url(forAuxiliaryExecutable: "parabolic-mcp") else { throw CocoaError(.fileNoSuchFile) }
+            try store.openBridge(shim: shim)
+        } catch let error as POSIXError where error.code == .EADDRINUSE && retries > 0 {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                openBridge(retries: retries - 1)
+            }
+        } catch {
+            NSLog("Parabolic: agents can't reach each other, because the bridge didn't open: %@", String(describing: error))
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -106,6 +128,19 @@ private struct PaneCommands: View {
         }
         .keyboardShortcut("r", modifiers: [.command, .shift])
         .disabled(store?.layout.focusedAgent == nil)
+        Button(browserAgent.map { store?.layout.showsBrowser(of: $0) == true } == true ? "Hide Browser" : "Show Browser") {
+            if let browserAgent { store?.arrange { $0.toggleBrowser(of: browserAgent) } }
+        }
+        .keyboardShortcut("b", modifiers: [.command, .shift])
+        .disabled(browserAgent == nil)
+    }
+
+    /// The focused agent, or the one whose browser is focused.
+    private var browserAgent: AgentID? {
+        switch store?.layout.focused.content {
+        case .agent(let id), .browser(let id): id
+        default: nil
+        }
     }
 
     /// The last pane closes the window, as ⌘W does everywhere else.

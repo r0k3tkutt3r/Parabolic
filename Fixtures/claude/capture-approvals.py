@@ -39,9 +39,17 @@ HEAVY = ("Do these steps in order, with no commentary between them. "
          "2. Read all five files in src/ with the Read tool, one call per file. "
          "3. Mark the first item completed. 4. Run exactly `sh noisy.sh` with the Bash tool. "
          "5. Mark the second item completed. Then reply with only the word: done.")
+MCP = ("Make these three calls to the parabolic MCP tools, in order, whatever each returns: send_message to 'Claude 1' with "
+       "text 'hi'; send_message to 'nobody' with text 'hi'; spawn_agent with harness 'claude' and prompt 'hi'. "
+       "Then reply with only the word: done.")
+# spawn_agent asks and send_message doesn't: what Parabolic passes for an agent that asks first.
+MCP_ARGS = ["--mcp-config", json.dumps({"mcpServers": {"parabolic": {
+                "command": "/usr/bin/python3", "args": [os.path.join(HERE, "..", "mcp-server.py")]}}}),
+            "--allowedTools", "mcp__parabolic__send_message"]
 SEEDS = {"heavy-tools": seed_heavy}
 SCENARIOS = {
     "heavy-tools": [(HEAVY, allow)],
+    "mcp": [(MCP, allow)],
     "approval-allow-once": [(TOUCH.format(name="once.txt"), allow)],
     "approval-allow-session": [
         (TOUCH.format(name="again.txt"), allow_session),
@@ -63,6 +71,7 @@ def run(name, init=True, keep=False):
     args = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--permission-prompt-tool", "stdio", "--model", MODELS.get(name, "haiku"),
             "--setting-sources", "project"]
+    if name == "mcp": args += MCP_ARGS
     # Some models get the todo tools only when asked for.
     env = dict(os.environ, CLAUDE_CODE_ENABLE_TODO_TOOLS="1") if name == "heavy-tools" else None
     p = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)

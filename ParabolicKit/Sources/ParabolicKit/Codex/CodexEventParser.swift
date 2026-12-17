@@ -3,8 +3,6 @@ import Foundation
 /// Turns the notifications and server requests of one Codex thread into AgentEvents. A pure value:
 /// feed it the thread's lines in order, it returns the events each line produces.
 struct CodexEventParser: Sendable {
-    static let approvalMethods: Set<String> = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"]
-
     /// Thread-scoped noise seen in captures. Status changes are re-derived from turn and approval
     /// events; the turn diff repeats what each file change item carries.
     static let ignoredMethods: Set<String> = [
@@ -15,6 +13,17 @@ struct CodexEventParser: Sendable {
         // The reviewer's verdict arrives on item/autoApprovalReview/completed; this repeats it in prose.
         "item/autoApprovalReview/started", "guardianWarning",
     ]
+
+    /// A request Codex is waiting on, and how its answer is worded.
+    struct PendingApproval: Equatable {
+        enum Form: Equatable {
+            case decision
+            /// The tool's qualified name.
+            case elicitation(tool: String)
+        }
+        let request: RPCID
+        let form: Form
+    }
 
     private struct Turn {
         let id: String
@@ -28,8 +37,8 @@ struct CodexEventParser: Sendable {
     private var usage: TokenUsageNotification.Usage.Breakdown?
     /// Tool items by id, so an approval request (which names only the item) can describe it.
     private var items: [String: ThreadItem] = [:]
-    /// Approval requests asked and not yet resolved, with the JSON-RPC id that answers each.
-    private var approvals: [ApprovalID: RPCID] = [:]
+    /// Approval requests asked and not yet resolved.
+    private var approvals: [ApprovalID: PendingApproval] = [:]
     private var answered: Set<RPCID> = []
     /// The card of the review under way. Codex enters review mode before its turn starts.
     private var review: String?
@@ -41,11 +50,14 @@ struct CodexEventParser: Sendable {
 
     var activeTurnID: String? { turn?.id }
 
-    /// The JSON-RPC id to answer, or nil when the request is no longer pending.
-    mutating func answer(_ approval: ApprovalID) -> RPCID? {
-        guard let id = approvals[approval] else { return nil }
-        answered.insert(id)
-        return id
+    /// Whether a request became an approval the user can answer.
+    func isPending(_ request: RPCID) -> Bool { approvals.values.contains { $0.request == request } }
+
+    /// What to answer, or nil when the request is no longer pending.
+    mutating func answer(_ approval: ApprovalID) -> PendingApproval? {
+        guard let pending = approvals[approval] else { return nil }
+        answered.insert(pending.request)
+        return pending
     }
 
     mutating func parse(_ line: CodexLine) -> [AgentEvent] {
@@ -100,7 +112,7 @@ struct CodexEventParser: Sendable {
             return Self.refusal(p).map { [.notice($0)] } ?? []
         case "serverRequest/resolved":
             guard let p = line.params(ServerRequestResolved.self) else { return nil }
-            guard let approval = approvals.first(where: { $0.value == p.requestId })?.key else { return [] }
+            guard let approval = approvals.first(where: { $0.value.request == p.requestId })?.key else { return [] }
             approvals[approval] = nil
             return answered.remove(p.requestId) == nil ? [.approvalResolved(id: approval, decision: nil)] : []
         default:
@@ -169,6 +181,12 @@ struct CodexEventParser: Sendable {
                 : changes.map { "\($0.kind?.type ?? "update") \(relative($0.path))" }.joined(separator: "\n")
             return (applied ? changes.map { .fileChange(id: item.id, path: $0.path, diff: $0.diff) } : [])
                 + [.toolFinished(id: item.id, result: ToolResult(output: output, isError: !applied))]
+        case "mcpToolCall":
+            let output = (item.result?.content ?? [])
+                // An image is megabytes of base64.
+                .map { $0["text"]?.string ?? "[\($0["type"]?.string ?? "data")]" }.joined(separator: "\n")
+            return [.toolFinished(id: item.id, result: ToolResult(output: item.error?.message ?? output,
+                                                                  isError: item.status != "completed"))]
         case "enteredReviewMode":
             return []
         case "exitedReviewMode":
@@ -203,6 +221,11 @@ struct CodexEventParser: Sendable {
             let paths = changes.map { relative($0.path) }
             let summary = paths.count > 1 ? "\(paths[0]) and \(paths.count - 1) more" : paths.first ?? ""
             return ToolCall(id: item.id, name: "Edit", inputJSON: input.compactText, summary: Self.oneLine(summary))
+        case "mcpToolCall":
+            let name = BridgeTool.qualifiedName(server: item.server ?? "", tool: item.tool ?? "")
+            let input = item.arguments ?? .object([:])
+            return ToolCall(id: item.id, name: name, inputJSON: input.compactText,
+                            summary: ToolSummary.line(tool: name, input: input, cwd: folder))
         case "contextCompaction":
             return ToolCall(id: item.id, name: "Compact", inputJSON: "{}", summary: "Compacting the conversation")
         case "enteredReviewMode":
@@ -221,12 +244,13 @@ struct CodexEventParser: Sendable {
         case "aborted": verdict = "didn't finish judging"
         default: return nil
         }
-        let what = p.action?.command.map { oneLine(unwrapShell($0)) } ?? "an action"
+        let what = p.action?.command.map { oneLine(unwrapShell($0)) } ?? p.action?.toolName ?? "an action"
         return ["Codex's reviewer \(verdict): \(what)", p.review.rationale].compactMap(\.self).joined(separator: "\n")
     }
 
     private mutating func request(_ id: RPCID, method: String, _ line: CodexLine) -> [AgentEvent]? {
         let approval: Approval
+        var form = PendingApproval.Form.decision
         switch method {
         case "item/commandExecution/requestApproval":
             guard let p = line.params(CommandApprovalRequest.self) else { return nil }
@@ -243,10 +267,18 @@ struct CodexEventParser: Sendable {
             approval = Approval(id: ApprovalID(p.itemId), tool: "Edit",
                                 summary: item.flatMap(toolCall)?.summary ?? "Change files",
                                 detail: detail.isEmpty ? nil : detail)
+        case "mcpServer/elicitation/request":
+            guard let p = line.params(ElicitationRequest.self), let tool = p.approvedTool else { return nil }
+            let input = p.meta?.toolParams ?? .object([:])
+            // Request ids start over with each server, so the turn keeps this one unique in the log.
+            approval = Approval(id: ApprovalID("\(p.turnId ?? "")-elicitation-\(id)"), tool: ToolSummary.mcpTitle(tool) ?? tool,
+                                summary: ToolSummary.line(tool: tool, input: input, cwd: folder),
+                                detail: ToolSummary.overflow(tool: tool, input: input))
+            form = .elicitation(tool: tool)
         default:
             return nil
         }
-        approvals[approval.id] = id
+        approvals[approval.id] = PendingApproval(request: id, form: form)
         return [.approvalRequested(approval)]
     }
 

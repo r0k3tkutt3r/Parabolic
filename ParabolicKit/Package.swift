@@ -7,6 +7,8 @@ let package = Package(
     products: [.library(name: "ParabolicKit", targets: ["ParabolicKit"])],
     targets: [
         .target(name: "ParabolicKit", resources: [.copy("Resources/slash-commands.json")]),
-        .testTarget(name: "ParabolicKitTests", dependencies: ["ParabolicKit"]),
+        // Built here for the tests; project.yml builds the same source into the app.
+        .executableTarget(name: "parabolic-mcp"),
+        .testTarget(name: "ParabolicKitTests", dependencies: ["ParabolicKit", "parabolic-mcp"]),
     ]
 )

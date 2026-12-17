@@ -36,10 +36,26 @@ enum Attention: Equatable {
 extension AgentStore {
     /// A new pane opens as a new chat in the focused agent's project.
     func split(_ axis: PaneLayout.Axis) {
-        let folder = layout.focusedAgent.flatMap(session).flatMap { session in
-            workspaces.first { $0.id == session.record.workspaceID }?.folder
+        arrange { $0.split(axis, content: .newChat(folder: folder(of: $0.focused.content))) }
+    }
+
+    /// The project folder a pane is about.
+    func folder(of content: PaneLayout.Content) -> URL? {
+        switch content {
+        case .agent(let id), .browser(let id):
+            session(id).flatMap { session in workspaces.first { $0.id == session.record.workspaceID }?.folder }
+        case .newChat(let folder): folder
+        case .diff(let folder): folder
         }
-        arrange { $0.split(axis, content: .newChat(folder: folder)) }
+    }
+
+    func title(of content: PaneLayout.Content) -> String {
+        switch content {
+        case .agent(let id): session(id)?.record.name ?? ""
+        case .newChat: "New chat"
+        case .diff: "Changes"
+        case .browser(let id): session(id).map { "\($0.record.name)’s browser" } ?? "Browser"
+        }
     }
 }
 
@@ -80,6 +96,21 @@ struct RawOutputToggle: View {
         Toggle("Raw Output", systemImage: "curlybraces",
                isOn: Binding(get: { pane.showsRawOutput }, set: { _ in store.arrange { $0.toggleRawOutput(in: pane.id) } }))
             .help(pane.showsRawOutput ? "Filter tool output" : "Show raw tool output")
+    }
+}
+
+/// Shows or hides an agent's browser in a pane of its own.
+struct BrowserToggle: View {
+    let agent: AgentID
+    @Environment(AgentStore.self) private var store
+
+    var body: some View {
+        let isShown = store.layout.showsBrowser(of: agent)
+        Toggle("Browser", systemImage: "globe",
+               isOn: Binding(get: { isShown }, set: { _ in store.arrange { $0.toggleBrowser(of: agent) } }))
+            .disabled(!isShown && !store.layout.canSplit)
+            .help(isShown ? "Hide this agent's browser" : store.layout.canSplit ? "Show this agent's browser"
+                : "Close a pane to make room for this agent's browser")
     }
 }
 
@@ -148,6 +179,10 @@ private struct PaneView: View {
             if let session { AgentView(session: session, showsRawOutput: pane.showsRawOutput) } else { theme[.surface] }
         case .newChat(let folder):
             NewChatView(initialFolder: folder) { id in store.arrange { $0.set(.agent(id), in: pane.id) } }
+        case .diff(let folder):
+            DiffPane(folder: folder)
+        case .browser(let agent):
+            if let session = store.session(agent) { BrowserPane(session: session) } else { theme[.surface] }
         }
     }
 }
@@ -178,21 +213,16 @@ private struct PaneHeader: View {
                     .foregroundStyle(theme[stateToken(session)])
                     .lineLimit(1)
             } else {
-                BrandMark(size: 14)
-                Text("New chat")
+                mark
+                Text(store.title(of: pane.content))
                     .font(type.secondary.weight(.semibold))
                     .foregroundStyle(theme[isFocused ? .textPrimary : .textSecondary])
+                    .lineLimit(1)
             }
             Spacer(minLength: 4)
-            if session != nil {
-                RawOutputToggle(pane: pane)
-                    .toggleStyle(.button)
-                    .buttonStyle(.plain)
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 18, height: 18)
-                    .contentShape(.rect)
-                    .foregroundStyle(theme[pane.showsRawOutput ? .accent : .textTertiary])
+            if let session {
+                headerToggle(BrowserToggle(agent: session.id), isOn: store.layout.showsBrowser(of: session.id))
+                headerToggle(RawOutputToggle(pane: pane), isOn: pane.showsRawOutput)
             }
             if let number, number <= 9 {
                 Text("⌘\(number)")
@@ -218,6 +248,25 @@ private struct PaneHeader: View {
         .background(theme[.surface])
         .overlay(alignment: .bottom) { Rectangle().fill(theme[.divider]).frame(height: 1) }
         .onHover { hovering = $0 }
+    }
+
+    private func headerToggle(_ toggle: some View, isOn: Bool) -> some View {
+        toggle
+            .toggleStyle(.button)
+            .buttonStyle(.plain)
+            .labelStyle(.iconOnly)
+            .font(.system(size: 11, weight: .semibold))
+            .frame(width: 18, height: 18)
+            .contentShape(.rect)
+            .foregroundStyle(theme[isOn ? .accent : .textTertiary])
+    }
+
+    @ViewBuilder private var mark: some View {
+        switch pane.content {
+        case .agent, .newChat: BrandMark(size: 14)
+        case .diff: IconTile(symbol: "plus.forwardslash.minus", size: 18)
+        case .browser: IconTile(symbol: "globe", size: 18)
+        }
     }
 
     private func stateLabel(_ session: AgentSession) -> String {

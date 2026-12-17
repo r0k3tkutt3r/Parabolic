@@ -20,6 +20,8 @@ actor CodexHarness: Harness {
     private var isTurnPending = false
     private var interruptsPendingTurn = false
     private var stopped = false
+    /// MCP tools the user allowed for the session. Codex has no such answer for them, so it asks every time.
+    private var allowedTools: Set<String> = []
 
     /// `untrusted` is what makes Codex ask before a command that writes, even inside the
     /// workspace-write sandbox; `on-request` ran `touch x.txt` without asking. Its auto mode needs
@@ -59,6 +61,8 @@ actor CodexHarness: Harness {
         Task { for await signal in inbox { await self.receive(signal) } }
         let cwd = config.folder.path
         let model = config.model.isEmpty ? nil : config.model
+        let overrides = config.bridge.map(Self.overrides)
+        let instructions = config.bridge?.instructions
         let opened: ThreadResult
         do {
             if let resume = config.resume {
@@ -66,13 +70,14 @@ actor CodexHarness: Harness {
                     "thread/resume",
                     ThreadResumeParams(threadId: resume.id, cwd: cwd, model: model,
                                        approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer,
-                                       sandbox: Self.sandbox),
+                                       sandbox: Self.sandbox, config: overrides, developerInstructions: instructions),
                     as: ThreadResult.self, attaching: sink)
             } else {
                 opened = try await server.request(
                     "thread/start",
                     ThreadStartParams(cwd: cwd, model: model, approvalPolicy: approvals.policy,
-                                      approvalsReviewer: approvals.reviewer, sandbox: Self.sandbox),
+                                      approvalsReviewer: approvals.reviewer, sandbox: Self.sandbox,
+                                      config: overrides, developerInstructions: instructions),
                     as: ThreadResult.self, attaching: sink)
             }
         } catch {
@@ -83,6 +88,16 @@ actor CodexHarness: Harness {
         // The store treats a resume as confirmed only on this event.
         continuation.yield(.sessionStarted(SessionRef(id: opened.thread.id), model: opened.model ?? config.model))
         return SessionRef(id: opened.thread.id)
+    }
+
+    /// Adds the bridge to the MCP servers the user has configured: the dotted key merges with them,
+    /// where an `mcp_servers` object would replace them.
+    static func overrides(_ bridge: BridgeAccess) -> JSONValue {
+        let asking = BridgeTool.allCases.filter(\.needsApproval).map { ($0.rawValue, ["approval_mode": "prompt"] as JSONValue) }
+        return ["mcp_servers.\(BridgeTool.server)": [
+            "command": .string(bridge.shim), "env": .object(bridge.environment.mapValues(JSONValue.string)),
+            "default_tools_approval_mode": "approve", "tools": .object(Dictionary(uniqueKeysWithValues: asking)),
+        ]]
     }
 
     func send(_ input: UserInput) async throws {
@@ -113,14 +128,23 @@ actor CodexHarness: Harness {
     }
 
     func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {
-        guard let id = parser.answer(approval) else { return }
-        let answer = switch decision {
-        case .allowOnce: "accept"
-        case .allowForSession: "acceptForSession"
-        case .deny: "decline"
+        guard let pending = parser.answer(approval) else { return }
+        switch pending.form {
+        case .decision:
+            let answer = switch decision {
+            case .allowOnce: "accept"
+            case .allowForSession: "acceptForSession"
+            case .deny: "decline"
+            }
+            try await server.respond(to: pending.request, ApprovalResponse(decision: answer))
+        case .elicitation(let tool):
+            if decision == .allowForSession { allowedTools.insert(tool) }
+            let answer = decision == .deny ? ElicitationResponse(action: "decline") : Self.accepted
+            try await server.respond(to: pending.request, answer)
         }
-        try await server.respond(to: id, ApprovalResponse(decision: answer))
     }
+
+    private static let accepted = ElicitationResponse(action: "accept", content: .object([:]))
 
     func perform(_ action: HarnessAction) async throws {
         guard let thread else { throw Failure.notStarted }
@@ -176,11 +200,15 @@ actor CodexHarness: Harness {
     private func receive(_ signal: CodexAppServer.Signal) async {
         switch signal {
         case .line(let line):
-            if case .request(let id, let method) = line.kind, !CodexEventParser.approvalMethods.contains(method) {
-                await server.reject(id, "Parabolic can't answer \(method) yet.")
+            if let id = line.elicitation(for: allowedTools) {
+                try? await server.respond(to: id, Self.accepted)
+                return
             }
             let before = parser.activeTurnID
             for event in parser.parse(line) { continuation.yield(event) }
+            if case .request(let id, let method) = line.kind, !parser.isPending(id) {
+                await server.reject(id, "Parabolic can't answer \(method) yet.")
+            }
             switch (before, parser.activeTurnID) {
             case (_, let started?): if turn != started { await turnStarted(started) }
             case (let ended?, nil) where turn == ended: turn = nil

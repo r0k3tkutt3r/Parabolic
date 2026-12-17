@@ -2,7 +2,7 @@
 """Drive a real `codex app-server` over JSON-RPC and record every server line.
 
 usage: capture_codex.py <scenario> <out.jsonl> [--cwd DIR] [--model M] [--approval P] [--sandbox S]
-scenarios: plain, compact, approve, decline, steer, interrupt, resume, probe, auto-review, review
+scenarios: plain, compact, approve, decline, steer, interrupt, resume, probe, auto-review, review, mcp
 The home directory is replaced with /Users/me in the output.
 """
 import argparse, json, os, queue, re, socket, subprocess, sys, threading, time
@@ -95,6 +95,9 @@ def run(args):
         if "method" in msg and "id" in msg and msg["method"].endswith("requestApproval"):
             print(f"approval request {msg['method']} -> {decision}", file=sys.stderr)
             s.send({"jsonrpc": "2.0", "id": msg["id"], "result": {"decision": decision}})
+        elif msg.get("method") == "mcpServer/elicitation/request":
+            print(json.dumps(msg)[:1500], file=sys.stderr)
+            s.send({"jsonrpc": "2.0", "id": msg["id"], "result": {"action": decision, "content": {}}})
     s.on_message = answer
 
     s.initialize()
@@ -118,9 +121,21 @@ def run(args):
         s.close()
         return
 
+    if args.scenario == "mcp":
+        server = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mcp-server.py")
+        # spawn_agent asks, the rest don't: what Parabolic sends for an agent that asks first.
+        thread_params["config"] = {"mcp_servers.parabolic": {
+            "command": "/usr/bin/python3", "args": [os.path.realpath(server)],
+            "default_tools_approval_mode": "approve", "tools": {"spawn_agent": {"approval_mode": "prompt"}}}}
     started = s.call("thread/start", thread_params)
     tid = started["result"]["thread"]["id"]
-    if args.scenario == "probe":
+    if args.scenario == "mcp":
+        s.request("turn/start", {"threadId": tid, "input": text_input(
+            "Make these three calls to the parabolic MCP tools, in order, whatever each returns: send_message to 'Claude 1' "
+            "with text 'hi'; send_message to 'nobody' with text 'hi'; spawn_agent with harness 'claude' and prompt 'hi'. "
+            "Then reply with only the word: done."), **turn_extra})
+        s.wait(is_method("turn/completed"))
+    elif args.scenario == "probe":
         s.request("turn/start", {"threadId": tid, "input": text_input(args.prompt), **turn_extra})
         s.wait(is_method("turn/completed"))
     elif args.scenario == "compact":

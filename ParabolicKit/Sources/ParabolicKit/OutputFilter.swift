@@ -96,7 +96,8 @@ public enum OutputFilter {
 
     /// A card's name and the one line beside it. A read is named for its file, whichever command read it.
     public static func title(of card: ToolCard, raw: Bool = false) -> (name: String, detail: String) {
-        guard !raw, card.activity == .reading else { return (card.call.name, card.call.summary) }
+        guard !raw else { return (card.call.name, card.call.summary) }
+        guard card.activity == .reading else { return (ToolSummary.mcpTitle(card.call.name) ?? card.call.name, card.call.summary) }
         var paths: [String] = []
         if case .array(let reads)? = card.call.input?["reads"] { paths = reads.compactMap(\.string) }
         return ("Read", paths.isEmpty ? card.call.summary : paths.joined(separator: ", "))

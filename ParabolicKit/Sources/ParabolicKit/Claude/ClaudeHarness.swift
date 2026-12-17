@@ -46,6 +46,13 @@ public actor ClaudeHarness: Harness {
         if let effort = config.effort { args += ["--effort", effort] }
         // Fast mode is a setting, not a flag; the CLI reports in system/init whether it took.
         if config.fastMode { args += ["--settings", #"{"fastMode":true}"#] }
+        if let bridge = config.bridge {
+            let server: JSONValue = ["command": .string(bridge.shim),
+                                     "env": .object(bridge.environment.mapValues(JSONValue.string))]
+            args += ["--mcp-config", JSONValue.object(["mcpServers": [BridgeTool.server: server]]).compactText,
+                     "--allowedTools", BridgeTool.allCases.filter { !$0.needsApproval }.map(\.qualifiedName).joined(separator: ","),
+                     "--append-system-prompt", bridge.instructions]
+        }
         return args
     }
 

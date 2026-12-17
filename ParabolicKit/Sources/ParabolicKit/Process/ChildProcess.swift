@@ -79,8 +79,7 @@ struct ChildProcess: Sendable {
 
     /// Feeds each stdout line to `body` until the child exits. Exit, not pipe EOF, ends the read: a
     /// grandchild that inherited stdout or stderr (a dev server a tool started) can hold the pipes
-    /// open long after the child is gone. Splits on 0x0A only: JSON text may legally contain U+2028,
-    /// which `AsyncLineSequence` would treat as a line break.
+    /// open long after the child is gone.
     func readUntilExit(_ body: (String) -> Void) async -> Exit {
         let out = PipeReader(stdout), err = PipeReader(stderr)
         let status = Task { await waitForExit() }
@@ -92,18 +91,9 @@ struct ChildProcess: Sendable {
             err.close()
         }
         async let tail = Self.tail(of: err.chunks)
-        var line: [UInt8] = []
-        for await chunk in out.chunks {
-            var rest = chunk[...]
-            while let newline = rest.firstIndex(of: 0x0A) {
-                line.append(contentsOf: rest[..<newline])
-                body(String(decoding: line, as: UTF8.self))
-                line.removeAll(keepingCapacity: true)
-                rest = rest[(newline + 1)...]
-            }
-            line.append(contentsOf: rest)
-        }
-        if !line.isEmpty { body(String(decoding: line, as: UTF8.self)) }
+        var lines = LineSplitter()
+        for await chunk in out.chunks { lines.split(chunk).forEach(body) }
+        if let last = lines.rest { body(last) }
         let stderr = await tail
         closer.cancel()
         return Exit(status: await status.value, stderr: stderr)
@@ -130,9 +120,32 @@ struct ChildProcess: Sendable {
     }
 }
 
-/// Drains a pipe from a dispatch source rather than a blocked thread, so it can be closed while
-/// another process still holds the write end.
-private final class PipeReader: Sendable {
+/// Cuts a byte stream into lines. Splits on 0x0A only: JSON text may legally contain U+2028, which
+/// `AsyncLineSequence` would treat as a line break.
+struct LineSplitter {
+    private var partial: [UInt8] = []
+
+    /// The lines this chunk completes.
+    mutating func split(_ chunk: [UInt8]) -> [String] {
+        var lines: [String] = []
+        var rest = chunk[...]
+        while let newline = rest.firstIndex(of: 0x0A) {
+            partial.append(contentsOf: rest[..<newline])
+            lines.append(String(decoding: partial, as: UTF8.self))
+            partial.removeAll(keepingCapacity: true)
+            rest = rest[(newline + 1)...]
+        }
+        partial.append(contentsOf: rest)
+        return lines
+    }
+
+    /// A last line the stream ended without finishing.
+    var rest: String? { partial.isEmpty ? nil : String(decoding: partial, as: UTF8.self) }
+}
+
+/// Drains a pipe or socket from a dispatch source rather than a blocked thread, so it can be closed
+/// while another process still holds the other end.
+final class PipeReader: Sendable {
     let chunks: AsyncStream<[UInt8]>
     private let source: any DispatchSourceRead
 

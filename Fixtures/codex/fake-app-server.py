@@ -1,5 +1,5 @@
 """A scripted stand-in for `codex app-server`, for CodexHarnessTests. The first word of a turn's
-text picks what the turn does: hello, approve, policy, long, ghost, die."""
+text picks what the turn does: hello, approve, policy, config, mcp, long, ghost, die."""
 import json, sys, time
 
 threads = 0
@@ -7,6 +7,7 @@ turns = 0
 waiting = {}  # server request id -> (thread, turn, item)
 active = {}   # thread -> turn
 reviewing = set()
+opened = {}   # thread -> the params it was started with
 
 
 def out(obj):
@@ -29,8 +30,11 @@ for raw in sys.stdin:
     method, params, rid = msg.get("method"), msg.get("params") or {}, msg.get("id")
     if method is None:
         thread, turn, item = waiting.pop(rid)
-        decision = msg["result"]["decision"]
         note("serverRequest/resolved", threadId=thread, requestId=rid)
+        if "error" in msg or "action" in msg["result"]:
+            finish(thread, turn, "rejected" if "error" in msg else f"action:{msg['result']['action']}")
+            continue
+        decision = msg["result"]["decision"]
         status = "declined" if decision == "decline" else "completed"
         note("item/completed", threadId=thread, turnId=turn,
              item={"type": "commandExecution", "id": item, "command": "/bin/zsh -lc 'touch x'", "status": status,
@@ -46,6 +50,7 @@ for raw in sys.stdin:
     elif method == "thread/start":
         threads += 1
         thread = f"thread-{threads}"
+        opened[thread] = params
         out({"id": rid, "result": {"thread": {"id": thread}, "model": params.get("model") or "fake-default"}})
         note("thread/started", threadId=thread)
     elif method == "thread/resume":
@@ -63,6 +68,16 @@ for raw in sys.stdin:
         word = text.split()[0]
         if word == "policy":
             finish(thread, turn, f"{params.get('approvalPolicy')}/{params.get('approvalsReviewer')}")
+        elif word == "config":
+            finish(thread, turn, json.dumps([opened[thread].get("config"), opened[thread].get("developerInstructions")]))
+        elif word in ("mcp", "form"):
+            # As Codex asks to run an MCP tool; "form" is an MCP server's own question.
+            ask = 100 + turns
+            waiting[ask] = (thread, turn, None)
+            meta = {"codex_approval_kind": "mcp_tool_call", "tool_name": "spawn_agent", "tool_params": {"harness": "claude", "prompt": "hi"}}
+            out({"id": ask, "method": "mcpServer/elicitation/request",
+                 "params": {"threadId": thread, "turnId": turn, "serverName": "parabolic", "mode": "form", "message": "Allow?",
+                            "requestedSchema": {"type": "object", "properties": {}}, "_meta": meta if word == "mcp" else None}})
         elif word == "hello":
             finish(thread, turn, f"hi from {thread}")
         elif word == "approve":

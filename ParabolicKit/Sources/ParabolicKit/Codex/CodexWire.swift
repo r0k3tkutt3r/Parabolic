@@ -83,6 +83,13 @@ struct CodexLine: Sendable {
     }
 
     private struct Envelope<P: Decodable>: Decodable { let params: P }
+
+    /// The request to answer, if this asks whether one of `tools` may run.
+    func elicitation(for tools: Set<String>) -> RPCID? {
+        guard !tools.isEmpty, case .request(let id, "mcpServer/elicitation/request") = kind,
+              let tool = params(ElicitationRequest.self)?.approvedTool, tools.contains(tool) else { return nil }
+        return id
+    }
 }
 
 struct RPCError: Decodable, Error, Sendable {
@@ -112,6 +119,8 @@ struct ThreadStartParams: Encodable {
     let approvalPolicy: String
     let approvalsReviewer: String
     let sandbox: String
+    let config: JSONValue?
+    let developerInstructions: String?
 }
 
 struct ThreadResumeParams: Encodable {
@@ -121,6 +130,8 @@ struct ThreadResumeParams: Encodable {
     let approvalPolicy: String
     let approvalsReviewer: String
     let sandbox: String
+    let config: JSONValue?
+    let developerInstructions: String?
     /// The turns would only be replayed into a transcript Parabolic already has on disk.
     let excludeTurns = true
 }
@@ -168,6 +179,12 @@ struct ModelListParams: Encodable {
 
 struct ApprovalResponse: Encodable {
     let decision: String
+}
+
+/// Answers an MCP elicitation, the form an MCP tool's approval takes.
+struct ElicitationResponse: Encodable {
+    let action: String
+    var content: JSONValue?
 }
 
 // MARK: Responses Parabolic reads
@@ -276,6 +293,14 @@ struct ThreadItem: Decodable {
     let changes: [FileUpdate]?
     /// What a review covers on entering review mode, and its findings on leaving.
     let review: String?
+    /// An MCP tool call's server, tool, arguments, and what came of it.
+    let server: String?
+    let tool: String?
+    let arguments: JSONValue?
+    let result: MCPResult?
+    let error: RPCError?
+
+    struct MCPResult: Decodable { let content: [JSONValue] }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -292,10 +317,16 @@ struct ThreadItem: Decodable {
         status = c.lenient(.status)
         changes = c.lenient(.changes)
         review = c.lenient(.review)
+        server = c.lenient(.server)
+        tool = c.lenient(.tool)
+        arguments = c.lenient(.arguments)
+        result = c.lenient(.result)
+        error = c.lenient(.error)
     }
 
     enum CodingKeys: CodingKey {
         case type, id, text, summary, content, command, cwd, commandActions, aggregatedOutput, exitCode, status, changes, review
+        case server, tool, arguments, result, error
     }
 }
 
@@ -313,13 +344,45 @@ struct FileChangeApprovalRequest: Decodable {
     let reason: String?
 }
 
+/// An MCP server's question to the user. Codex asks its own this way too, when a tool needs approval;
+/// only those name a tool.
+struct ElicitationRequest: Decodable {
+    struct Meta: Decodable {
+        let kind: String?
+        let toolName: String?
+        let toolParams: JSONValue?
+
+        enum CodingKeys: String, CodingKey {
+            case kind = "codex_approval_kind"
+            case toolName = "tool_name"
+            case toolParams = "tool_params"
+        }
+    }
+    let serverName: String
+    let turnId: String?
+    let meta: Meta?
+
+    enum CodingKeys: String, CodingKey {
+        case serverName, turnId
+        case meta = "_meta"
+    }
+
+    var approvedTool: String? {
+        guard meta?.kind == "mcp_tool_call" else { return nil }
+        return meta?.toolName.map { BridgeTool.qualifiedName(server: serverName, tool: $0) }
+    }
+}
+
 /// Codex's own reviewer judged an approval that would otherwise have come to the user.
 struct AutoReviewNotification: Decodable {
     struct Review: Decodable {
         let status: String
         let rationale: String?
     }
-    struct Action: Decodable { let command: String? }
+    struct Action: Decodable {
+        let command: String?
+        let toolName: String?
+    }
     let review: Review
     let action: Action?
 }

@@ -120,7 +120,7 @@ enum CodexFixture {
         let approval = Approval(id: ApprovalID("exec-1"), tool: "Shell", summary: "cd sub && make",
                                 detail: "Build needs the network")
         #expect(parser.parse(line) == [.approvalRequested(approval)])
-        #expect(parser.answer(approval.id) == .int(7))
+        #expect(parser.answer(approval.id)?.request == .int(7))
         #expect(parser.answer(ApprovalID("exec-2")) == nil, "only a pending request can be answered")
     }
 
@@ -191,7 +191,7 @@ enum CodexFixture {
 
     @Test func everyCaptureParsesWithoutUnknownEvents() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: CodexFixture.dir.path).filter { $0.hasSuffix(".jsonl") }
-        #expect(names.count == 12)
+        #expect(names.count == 13)
         for name in names {
             let unknown = try CodexFixture.events(name).compactMap { e -> String? in
                 if case .unknown(let type, _) = e { type } else { nil }
