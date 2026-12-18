@@ -7,11 +7,15 @@ struct AgentView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(CommandLibrary.self) private var commands
     @Environment(\.theme) private var theme
+    @Environment(\.motion) private var motion
+    @State private var draft = ComposerDraft()
     let session: AgentSession
     var showsRawOutput = false
 
     private var items: [TranscriptItem] { session.transcript.items }
     private var pending: ApprovalCard? { items.newestPendingApproval }
+
+    private var hasTodos: Bool { session.transcript.todos.contains { $0.status != .completed } }
 
     var body: some View {
         Group {
@@ -19,21 +23,28 @@ struct AgentView: View {
                 AgentWelcome(session: session, folder: workspace?.name)
             } else {
                 TranscriptView(items: items, showsRawOutput: showsRawOutput, status: session.status, activity: session.transcript.activity,
+                               verb: session.activityVerb(enabled: settings.showsClaudeVerbs),
                                keyTargetID: pending?.id)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerView(isWorking: session.status.isMidTurn,
-                         harness: session.record.harness,
-                         model: modelChoice,
-                         permission: PermissionChoice(harness: session.record.harness, current: session.permissionMode,
-                                                      isLocked: !session.canSetPermissionMode,
-                                                      set: { session.setPermissionMode($0) }),
-                         answerPending: pending.map { card in { session.respond(to: card.approval.id, $0) } },
-                         onSend: { session.submit($0, commands: commands.table, set: settings.commandSet) },
-                         onStop: { session.interrupt() })
+            VStack(spacing: 0) {
+                if hasTodos {
+                    TodoChecklist(todos: session.transcript.todos)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                composer
+            }
+            .animation(motion.spring, value: hasTodos)
         }
         .background(theme[.surface])
+        .environment(\.composerDraft, draft)
+        .environment(\.respondToCard, CardResponder(key: session.id,
+                                                     answer: { session.answer(question: $0, $1) },
+                                                     decide: { session.respond(toPlan: $0, $1) }))
+        .environment(\.rewind, RewindAction(key: session.id, isEnabled: !session.status.isMidTurn) { id, attachments in
+            if let text = session.rewind(to: id) { draft.put(text, attachments: attachments) }
+        })
         .environment(\.respondToApproval, ApprovalResponder(key: session.id) { session.respond(to: $0, $1) })
         .environment(\.showChange, ChangeOpener(key: session.id) { [store] path in
             if !store.showChange(at: path, by: session.id) { NSSound.beep() }
@@ -41,6 +52,19 @@ struct AgentView: View {
         .environment(\.agentIdentity, AgentIdentity(harness: session.record.harness.displayName,
                                                     symbol: session.record.harness.symbol,
                                                     model: session.record.model))
+    }
+
+    private var composer: some View {
+        ComposerView(isWorking: session.status.isMidTurn,
+                     harness: session.record.harness,
+                     model: modelChoice,
+                     permission: PermissionChoice(harness: session.record.harness, current: session.permissionMode,
+                                                  isLocked: !session.canSetPermissionMode,
+                                                  set: { session.setPermissionMode($0) }),
+                     answerPending: pending.map { card in { session.respond(to: card.approval.id, $0) } },
+                     folder: session.folder,
+                     onSend: { session.submit($0, attachments: $1, commands: commands.table, set: settings.commandSet) },
+                     onStop: { session.interrupt() })
     }
 
     private var workspace: Workspace? {

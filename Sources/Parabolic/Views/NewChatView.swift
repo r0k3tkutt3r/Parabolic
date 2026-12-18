@@ -42,6 +42,7 @@ struct NewChatView: View {
                          placeholder: folder == nil ? "Choose a project to start" : "Describe a task or ask a question",
                          canSend: folder != nil && !model.isEmpty,
                          onSwitchHarness: switchHarness,
+                         folder: folder,
                          onSend: start,
                          onStop: {})
         }
@@ -97,8 +98,8 @@ struct NewChatView: View {
         pickedMode = nil
     }
 
-    private func start(_ text: String) -> ComposerRequest? {
-        let command = commands.table.match(text, set: settings.commandSet, target: harness)
+    private func start(_ text: String, _ attachments: [Attachment]) -> ComposerRequest? {
+        let command = attachments.isEmpty ? commands.table.match(text, set: settings.commandSet, target: harness) : nil
         switch command?.action {
         case .app(.model): return .pickModel
         // There is nothing to clear yet.
@@ -109,7 +110,7 @@ struct NewChatView: View {
         let session = store.createAgent(harness: harness, model: model, folder: folder, permissionMode: mode)
         if effort != nil { session.setEffort(effort) }
         if fastMode { session.setFastMode(true) }
-        let request = session.submit(text, commands: commands.table, set: settings.commandSet)
+        let request = session.submit(text, attachments: attachments, commands: commands.table, set: settings.commandSet)
         onCreate(session.id)
         return request
     }

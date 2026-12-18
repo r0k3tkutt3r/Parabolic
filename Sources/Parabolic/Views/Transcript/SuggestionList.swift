@@ -1,11 +1,16 @@
 import SwiftUI
-import ParabolicKit
 
-/// The commands that complete what's typed, above the message box.
-struct SlashSuggestionList: View {
-    let suggestions: [SlashSuggestion]
+struct SuggestionRow: Identifiable {
+    let id: String
+    let title: String
+    let detail: String
+}
+
+struct SuggestionList: View {
+    let rows: [SuggestionRow]
     let selectedID: String?
-    let onPick: (SlashSuggestion) -> Void
+    let label: String
+    let onPick: (SuggestionRow) -> Void
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
@@ -18,28 +23,28 @@ struct SlashSuggestionList: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         ScrollViewReader { proxy in
-            ScrollView { rows }
+            ScrollView { rowList }
                 .onChange(of: selectedID) { if let selectedID { proxy.scrollTo(selectedID) } }
         }
-        .frame(height: CGFloat(min(suggestions.count, Self.maxRows)) * rowHeight + 2 * Self.inset)
+        .frame(height: CGFloat(min(rows.count, Self.maxRows)) * rowHeight + 2 * Self.inset)
         .background(theme[.composer], in: shape)
         .overlay(shape.strokeBorder(theme[.cardStroke]))
         .clipShape(shape)
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Commands")
+        .accessibilityLabel(label)
     }
 
-    private var rows: some View {
+    private var rowList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(suggestions) { suggestion in
+            ForEach(rows) { suggestion in
                 let isSelected = suggestion.id == selectedID
                 Button { onPick(suggestion) } label: {
                     HStack(spacing: 12) {
-                        Text(suggestion.name)
+                        Text(suggestion.title)
                             .font(type.codeFont)
                             .foregroundStyle(theme[.textPrimary])
-                        Text(suggestion.summary)
+                        Text(suggestion.detail)
                             .font(type.caption)
                             .foregroundStyle(theme[.textSecondary])
                             .lineLimit(1)

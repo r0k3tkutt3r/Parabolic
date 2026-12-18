@@ -15,10 +15,19 @@ struct ComposerView: View {
     var canSend = true
     /// Set for a chat that has no agent yet: the harness chip then switches harness on click.
     var onSwitchHarness: (() -> Void)?
-    let onSend: (String) -> ComposerRequest?
+    var folder: URL?
+    let onSend: (String, [Attachment]) -> ComposerRequest?
     let onStop: () -> Void
 
     @State private var text = ""
+    @State private var caret: Int?
+    @State private var caretRequest: CaretRequest?
+    @State private var attachments: [Attachment] = []
+    @State private var isDropTarget = false
+    @State private var isTextDropTarget = false
+    @State private var fileIndex: (folder: URL, paths: [String])?
+    @State private var fileMatches: (search: MentionSearch, paths: [String])?
+    @Environment(\.composerDraft) private var draft
     @State private var isPickingModel = false
     /// The suggestion chosen with the arrows; nil highlights the first.
     @State private var highlighted: String?
@@ -36,22 +45,60 @@ struct ComposerView: View {
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var suggestions: [SlashSuggestion] {
-        hidesSuggestions ? [] : commands.table.suggestions(for: text, set: settings.commandSet)
+    private var hasInput: Bool { !trimmed.isEmpty || !attachments.isEmpty }
+
+    private struct MentionSearch: Equatable {
+        let folder: URL
+        let mention: FileMention
     }
 
-    private var selected: SlashSuggestion? {
-        let suggestions = suggestions
-        return suggestions.first { $0.id == highlighted } ?? suggestions.first
+    private var mentionSearch: MentionSearch? {
+        guard let folder, let caret, let mention = FileMention.typing(in: text, caret: caret) else { return nil }
+        return MentionSearch(folder: folder, mention: mention)
+    }
+
+    private enum Suggestion {
+        case command(SlashSuggestion)
+        case file(String, FileMention)
+
+        var row: SuggestionRow {
+            switch self {
+            case .command(let command):
+                SuggestionRow(id: command.id, title: command.name, detail: command.summary)
+            case .file(let path, _):
+                SuggestionRow(id: path, title: (path as NSString).lastPathComponent,
+                              detail: (path as NSString).deletingLastPathComponent)
+            }
+        }
+    }
+
+    private var suggestions: [Suggestion] {
+        guard !hidesSuggestions else { return [] }
+        if let search = mentionSearch {
+            guard let fileMatches, fileMatches.search == search else { return [] }
+            return fileMatches.paths.map { .file($0, search.mention) }
+        }
+        guard attachments.isEmpty else { return [] }
+        return commands.table.suggestions(for: text, set: settings.commandSet).map(Suggestion.command)
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let suggestions = suggestions
+        let rows = suggestions.map(\.row)
+        let selection = rows.firstIndex { $0.id == highlighted } ?? rows.indices.first
         VStack(alignment: .leading, spacing: 4) {
+            if !attachments.isEmpty {
+                AttachmentRow(attachments: attachments) { attachment in attachments.removeAll { $0 == attachment } }
+                    .padding(.horizontal, ComposerTextView.horizontalInset)
+            }
             ComposerTextView(text: $text, font: type.transcript.nsFont(monospaced: false),
                              textColor: NSColor(theme[.textPrimary]), returnSends: sendKey == .returnKey,
-                             onSend: send, answerPending: answerPending,
-                             onSuggestionKey: selected == nil ? nil : { press($0) }, wantsFocus: isFocusedPane)
+                             onSend: send, answerPending: attachments.isEmpty ? answerPending : nil,
+                             onSuggestionKey: selection.map { index in { press($0, in: suggestions, at: index) } },
+                             onAttach: attach, onFileDrag: { isTextDropTarget = $0 },
+                             onCaret: { caret = $0 }, caretRequest: caretRequest,
+                             focusRequests: draft?.focusRequests ?? 0, wantsFocus: isFocusedPane)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text(placeholderText)
@@ -78,7 +125,7 @@ struct ComposerView: View {
                 }
                 .lineLimit(1)
                 Spacer(minLength: 0)
-                if !trimmed.isEmpty, hasRoomForHint {
+                if hasInput, hasRoomForHint {
                     Text("\(sendKey.glyph) to \(isWorking ? "steer" : "send")")
                         .font(type.caption)
                         .foregroundStyle(theme[.textTertiary])
@@ -87,22 +134,55 @@ struct ComposerView: View {
                 actionButtons
             }
             .animation(motion.spring, value: isWorking)
-            .animation(motion.spring, value: trimmed.isEmpty)
+            .animation(motion.spring, value: hasInput)
         }
         .padding(.horizontal, 10)
         .padding(.top, 8)
         .padding(.bottom, 8)
         .composerSurface(glass, shape: shape, theme: theme)
+        .overlay {
+            shape.strokeBorder(theme[.accent], lineWidth: 2)
+                .opacity(isDropTarget || isTextDropTarget ? 1 : 0)
+                .allowsHitTesting(false)
+        }
+        .dropDestination(for: URL.self) { urls, _ in attach(urls) } isTargeted: { isDropTarget = $0 }
         // A narrow pane has room for the controls only.
         .onGeometryChange(for: Bool.self) { [size = type.transcript.size] in $0.size.width > size * 36 } action: { hasRoomForHint = $0 }
         .overlay(alignment: .top) {
             // Zero height at the top edge, so the list grows up from there.
             Color.clear.frame(height: 0).overlay(alignment: .bottom) {
-                if let selected {
-                    SlashSuggestionList(suggestions: suggestions, selectedID: selected.id, onPick: run)
-                        .padding(.bottom, 8)
+                if let selection {
+                    SuggestionList(rows: rows, selectedID: rows[selection].id,
+                                   label: mentionSearch == nil ? "Commands" : "Files") { row in
+                        if let index = rows.firstIndex(where: { $0.id == row.id }) { pick(suggestions[index]) }
+                    }
+                    .padding(.bottom, 8)
                 }
             }
+        }
+        .task(id: folder) {
+            fileIndex = nil
+            guard let folder else { return }
+            let paths = await FileIndex.files(in: folder)
+            guard !Task.isCancelled else { return }
+            fileIndex = (folder, paths)
+        }
+        .task(id: mentionSearch.flatMap { fileIndex?.folder == $0.folder ? $0 : nil }) {
+            guard let search = mentionSearch, let fileIndex, fileIndex.folder == search.folder else { return }
+            let paths = await Self.rank(search.mention.query, in: fileIndex.paths)
+            guard !Task.isCancelled else { return }
+            fileMatches = (search, paths)
+        }
+        .onChange(of: mentionSearch) {
+            highlighted = nil
+            hidesSuggestions = false
+        }
+        .onChange(of: draft?.restore) { _, restore in
+            guard let restore else { return }
+            text = restore.text
+            attachments = restore.attachments
+            caret = nil
+            caretRequest = CaretRequest(offset: (text as NSString).length)
         }
         .onChange(of: text) {
             highlighted = nil
@@ -117,7 +197,7 @@ struct ComposerView: View {
 
     private var placeholderText: String {
         if let placeholder { return placeholder }
-        if answerPending != nil { return "↩ allow once, ⎋ deny, or steer the task (\(sendKey.glyph))" }
+        if answerPending != nil, attachments.isEmpty { return "↩ allow once, ⎋ deny, or steer the task (\(sendKey.glyph))" }
         return isWorking ? "Steer the current task" : "Message"
     }
 
@@ -134,50 +214,73 @@ struct ComposerView: View {
             .help("Stop")
             .transition(.scale.combined(with: .opacity))
         }
-        if !isWorking || !trimmed.isEmpty {
+        if !isWorking || hasInput {
             Button(action: send) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 13, weight: .bold))
                     .frame(width: 28, height: 28)
                     .foregroundStyle(theme[.composer])
-                    .background(theme[trimmed.isEmpty || !canSend ? .textTertiary : .accent], in: Circle())
+                    .background(theme[!hasInput || !canSend ? .textTertiary : .accent], in: Circle())
             }
             .buttonStyle(.plain)
-            .disabled(trimmed.isEmpty || !canSend)
+            .disabled(!hasInput || !canSend)
             .help(isWorking ? "Steer (\(sendKey.glyph))" : "Send (\(sendKey.glyph))")
             .transition(.scale.combined(with: .opacity))
         }
     }
 
     private func send() {
-        guard !trimmed.isEmpty, canSend else { return }
-        let request = onSend(trimmed)
+        guard hasInput, canSend else { return }
+        let request = onSend(trimmed, attachments)
         text = ""
-        switch request {
-        case .pickModel: isPickingModel = true
-        case nil: break
+        caret = nil
+        attachments = []
+        if request == .pickModel { isPickingModel = true }
+    }
+
+    @discardableResult
+    private func attach(_ urls: [URL]) -> Bool {
+        let files = urls.filter(\.isFileURL).map { Attachment(url: $0.standardizedFileURL) }
+        for file in files where !attachments.contains(where: { $0.url == file.url }) {
+            attachments.append(file)
+        }
+        return !files.isEmpty
+    }
+
+    @concurrent
+    private static func rank(_ query: String, in paths: [String]) async -> [String] {
+        FuzzyMatch.rank(query, in: paths)
+    }
+
+    private func pick(_ suggestion: Suggestion) {
+        switch suggestion {
+        case .command(let command):
+            text = command.name
+            send()
+        case .file(let path, let mention):
+            let insertion = mention.inserting(path, into: text)
+            text = insertion.text
+            caret = insertion.caret
+            caretRequest = CaretRequest(offset: insertion.caret)
         }
     }
 
-    private func run(_ suggestion: SlashSuggestion) {
-        text = suggestion.name
-        send()
-    }
-
-    private func press(_ key: SuggestionKey) {
-        guard let selected, let index = suggestions.firstIndex(of: selected) else { return }
+    private func press(_ key: SuggestionKey, in suggestions: [Suggestion], at index: Int) {
+        let selected = suggestions[index]
         switch key {
-        case .up: highlighted = suggestions[max(index - 1, 0)].id
-        case .down: highlighted = suggestions[min(index + 1, suggestions.count - 1)].id
-        // A first match nobody chose is only filled in: `/re` would otherwise clear the conversation
-        // through `/reset`.
+        case .up: highlighted = suggestions[max(index - 1, 0)].row.id
+        case .down: highlighted = suggestions[min(index + 1, suggestions.count - 1)].row.id
         case .run:
-            if selected.id == highlighted || selected.name.caseInsensitiveCompare(text) == .orderedSame {
-                run(selected)
+            // Fill an unselected partial command first, so /re cannot reset a session by accident.
+            if case .command(let command) = selected, command.id != highlighted,
+               command.name.caseInsensitiveCompare(text) != .orderedSame {
+                text = command.name
             } else {
-                text = selected.name
+                pick(selected)
             }
-        case .complete: text = selected.name + " "
+        case .complete:
+            if case .command(let command) = selected { text = command.name + " " }
+            else { pick(selected) }
         case .hide: hidesSuggestions = true
         }
     }
@@ -225,191 +328,11 @@ private extension View {
     }
 }
 
-/// The keys the suggestion list takes from the message box while it's open.
-enum SuggestionKey {
-    case up, down, run, complete, hide
-
-    init?(_ event: NSEvent) {
-        guard event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return nil }
-        switch event.keyCode {
-        case 126: self = .up
-        case 125: self = .down
-        case 36, 76: self = .run
-        case 48: self = .complete
-        case 53: self = .hide
-        default: return nil
-        }
-    }
-}
-
-// Interprets ⌘↩ as send, or plain ↩ when Settings says so; the other Return chords fall through to
-// the text view and insert a newline, unless an approval is pending and the box is empty, when ↩
-// and ⎋ answer it.
-final class SendingTextView: NSTextView {
-    var onSend: (() -> Void)?
-    var returnSends = false
-    var answerPending: ((ApprovalDecision) -> Void)?
-    /// Non-nil while the suggestion list is open.
-    var onSuggestionKey: ((SuggestionKey) -> Void)?
-    /// In the focused pane: takes the keyboard on appearing and when its pane gains focus.
-    var wantsFocus = true
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil, wantsFocus { takeFocus() }
-    }
-
-    /// Unless a click put the keyboard in other text, such as a transcript selection being copied,
-    /// or opened a popover, a child window that holds the keyboard itself.
-    func takeFocus() {
-        Task { @MainActor in
-            guard let window, window.childWindows?.isEmpty ?? true else { return }
-            if let other = window.firstResponder as? NSTextView, !(other is SendingTextView) { return }
-            window.makeFirstResponder(self)
-        }
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // Key equivalents visit every view in the window; only the composer being typed in sends.
-        if window?.firstResponder === self, event.modifierFlags.contains(.command), isSendKey(event) {
-            onSend?()
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if let onSuggestionKey, !hasMarkedText(), let key = SuggestionKey(event) {
-            onSuggestionKey(key)
-        } else if let decision = approvalDecision(for: event) {
-            answerPending?(decision)
-        } else if isSendKey(event) {
-            onSend?()
-        } else {
-            super.keyDown(with: event)
-        }
-    }
-
-    private func approvalDecision(for event: NSEvent) -> ApprovalDecision? {
-        guard answerPending != nil, string.isEmpty, !hasMarkedText(),
-              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
-        else { return nil }
-        switch event.keyCode {
-        case 36, 76: return .allowOnce
-        case 53: return .deny
-        default: return nil
-        }
-    }
-
-    private func isSendKey(_ event: NSEvent) -> Bool {
-        let returnKeys: Set<UInt16> = [36, 76]
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard event.type == .keyDown, returnKeys.contains(event.keyCode), !hasMarkedText() else { return false }
-        if flags.contains(.command) { return !flags.contains(.option) }
-        return returnSends && flags.isDisjoint(with: [.shift, .option, .control])
-    }
-}
-
-struct ComposerTextView: NSViewRepresentable {
-    @Binding var text: String
-    let font: NSFont
-    let textColor: NSColor
-    let returnSends: Bool
-    let onSend: () -> Void
-    let answerPending: ((ApprovalDecision) -> Void)?
-    var onSuggestionKey: ((SuggestionKey) -> Void)?
-    var wantsFocus = true
-
-    static let horizontalInset: CGFloat = 4
-    static let verticalInset: CGFloat = 6
-    private static let maxHeight: CGFloat = 220
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let textView = SendingTextView(frame: .zero)
-        textView.delegate = context.coordinator
-        textView.onSend = onSend
-        textView.answerPending = answerPending
-        textView.onSuggestionKey = onSuggestionKey
-        textView.wantsFocus = wantsFocus
-        textView.font = font
-        textView.textColor = textColor
-        textView.insertionPointColor = textColor
-        textView.returnSends = returnSends
-        textView.isRichText = false
-        textView.allowsUndo = true
-        textView.drawsBackground = false
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
-        textView.textContainerInset = NSSize(width: Self.horizontalInset, height: Self.verticalInset)
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.textContainer?.widthTracksTextView = true
-
-        let scrollView = NSScrollView()
-        scrollView.documentView = textView
-        scrollView.hasVerticalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        return scrollView
-    }
-
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        context.coordinator.parent = self
-        guard let textView = scrollView.documentView as? SendingTextView else { return }
-        textView.onSend = onSend
-        textView.answerPending = answerPending
-        textView.onSuggestionKey = onSuggestionKey
-        textView.returnSends = returnSends
-        let gainedFocus = wantsFocus && !textView.wantsFocus
-        textView.wantsFocus = wantsFocus
-        if gainedFocus { textView.takeFocus() }
-        if textView.font != font { textView.font = font }
-        if textView.textColor != textColor {
-            textView.textColor = textColor
-            textView.insertionPointColor = textColor
-        }
-        if textView.string != text {
-            textView.string = text
-            textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
-        }
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        guard let textView = nsView.documentView as? NSTextView,
-              let container = textView.textContainer,
-              let layout = textView.textLayoutManager else { return nil }
-        let width = proposal.width ?? 400
-        container.size = NSSize(width: max(width - 2 * Self.horizontalInset, 1), height: .greatestFiniteMagnitude)
-        layout.ensureLayout(for: layout.documentRange)
-        let font = textView.font ?? font
-        let lineHeight = ceil(font.ascender - font.descender + font.leading)
-        let content = max(layout.usageBoundsForTextContainer.height, lineHeight) + 2 * Self.verticalInset
-        let overflows = content > Self.maxHeight
-        if nsView.hasVerticalScroller != overflows { nsView.hasVerticalScroller = overflows }
-        return CGSize(width: width, height: min(content, Self.maxHeight))
-    }
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var parent: ComposerTextView
-
-        init(_ parent: ComposerTextView) { self.parent = parent }
-
-        func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
-            parent.text = textView.string
-        }
-    }
-}
-
 #Preview("Composer") {
     VStack {
-        ComposerView(isWorking: false, onSend: { _ in nil }, onStop: {})
-        ComposerView(isWorking: true, onSend: { _ in nil }, onStop: {})
-        ComposerView(isWorking: true, answerPending: { _ in }, onSend: { _ in nil }, onStop: {})
+        ComposerView(isWorking: false, onSend: { _, _ in nil }, onStop: {})
+        ComposerView(isWorking: true, onSend: { _, _ in nil }, onStop: {})
+        ComposerView(isWorking: true, answerPending: { _ in }, onSend: { _, _ in nil }, onStop: {})
     }
     .environment(AppSettings())
     .environment(CommandLibrary())
