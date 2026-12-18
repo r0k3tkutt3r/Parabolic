@@ -17,6 +17,14 @@ import Testing
         #expect(ClaudeModels.parse(#"{"type":"system","subtype":"init"}"#) == nil)
     }
 
+    @Test func claudesInitializeCommandsBecomeSkillSuggestions() throws {
+        let line = try #require(Fixture.lines("initialize.jsonl").first)
+        let options = try #require(SkillCatalog.claudeOptions(line))
+        #expect(options.map(\.name) == ["analog-found-footage-horror", "animation", "anime-style"])
+        #expect(options.first { $0.name == "animation" }?.summary.contains("Blender") == true)
+        #expect(SkillCatalog.claudeOptions(#"{"type":"system","subtype":"init"}"#) == nil)
+    }
+
     @Test func arrowKeysStepTheEffortAndStopAtTheEnds() {
         let opus = ModelOption(id: "opus", displayName: "Opus", efforts: ["low", "medium", "high", "xhigh", "max"],
                                defaultEffort: "high")

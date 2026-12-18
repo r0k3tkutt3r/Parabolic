@@ -25,6 +25,7 @@ struct ComposerView: View {
     @State private var attachments: [Attachment] = []
     @State private var isDropTarget = false
     @State private var isTextDropTarget = false
+    @State private var skillOptions: (scope: SkillScope, options: [SkillOption])?
     @State private var fileIndex: (folder: URL, paths: [String])?
     @State private var fileMatches: (search: MentionSearch, paths: [String])?
     @Environment(\.composerDraft) private var draft
@@ -57,16 +58,53 @@ struct ComposerView: View {
         return MentionSearch(folder: folder, mention: mention)
     }
 
+    private struct SkillScope: Equatable {
+        let defaults: HarnessKind
+        let folder: URL
+    }
+
+    private struct SkillQuery {
+        let prefix: Character
+        let typed: Substring
+        let range: Range<String.Index>
+    }
+
+    private var skillScope: SkillScope {
+        SkillScope(defaults: settings.commandSet,
+                   folder: folder ?? FileManager.default.homeDirectoryForCurrentUser)
+    }
+
+    private var skillQuery: SkillQuery? {
+        switch settings.commandSet {
+        case .claude:
+            guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return nil }
+            return SkillQuery(prefix: "/", typed: text.dropFirst(), range: text.startIndex..<text.endIndex)
+        case .codex:
+            guard let caret, caret <= text.utf16.count,
+                  let end = String.Index(text.utf16.index(text.utf16.startIndex, offsetBy: caret), within: text)
+            else { return nil }
+            let start = text[..<end].lastIndex(where: \.isWhitespace).map { text.index(after: $0) } ?? text.startIndex
+            let token = text[start..<end]
+            guard token.first == "$" else { return nil }
+            let tokenEnd = text[end...].firstIndex(where: \.isWhitespace) ?? text.endIndex
+            return SkillQuery(prefix: "$", typed: token.dropFirst(), range: start..<tokenEnd)
+        }
+    }
+
     private enum Suggestion {
         case command(SlashSuggestion)
+        case skill(SkillOption, SkillQuery)
         case file(String, FileMention)
 
         var row: SuggestionRow {
             switch self {
             case .command(let command):
-                SuggestionRow(id: command.id, title: command.name, detail: command.summary)
+                return SuggestionRow(id: command.id, title: command.name, detail: command.summary)
+            case .skill(let option, let query):
+                let name = String(query.prefix) + option.name
+                return SuggestionRow(id: name, title: name, detail: option.summary)
             case .file(let path, _):
-                SuggestionRow(id: path, title: (path as NSString).lastPathComponent,
+                return SuggestionRow(id: path, title: (path as NSString).lastPathComponent,
                               detail: (path as NSString).deletingLastPathComponent)
             }
         }
@@ -78,8 +116,17 @@ struct ComposerView: View {
             guard let fileMatches, fileMatches.search == search else { return [] }
             return fileMatches.paths.map { .file($0, search.mention) }
         }
-        guard attachments.isEmpty else { return [] }
-        return commands.table.suggestions(for: text, set: settings.commandSet).map(Suggestion.command)
+        let slash = attachments.isEmpty ? commands.table.suggestions(for: text, set: settings.commandSet) : []
+        let commandRows = slash.map(Suggestion.command)
+        guard let query = skillQuery, let skillOptions, skillOptions.scope == skillScope else { return commandRows }
+        var seen = Set(slash.map { $0.id.lowercased() })
+        let typed = query.typed.lowercased()
+        let skillRows: [Suggestion] = skillOptions.options.compactMap { option in
+            let name = option.name.lowercased()
+            guard !name.isEmpty, name.hasPrefix(typed), seen.insert(String(query.prefix) + name).inserted else { return nil }
+            return .skill(option, query)
+        }
+        return commandRows + skillRows
     }
 
     var body: some View {
@@ -153,12 +200,19 @@ struct ComposerView: View {
             Color.clear.frame(height: 0).overlay(alignment: .bottom) {
                 if let selection {
                     SuggestionList(rows: rows, selectedID: rows[selection].id,
-                                   label: mentionSearch == nil ? "Commands" : "Files") { row in
+                                   label: suggestionLabel) { row in
                         if let index = rows.firstIndex(where: { $0.id == row.id }) { pick(suggestions[index]) }
                     }
                     .padding(.bottom, 8)
                 }
             }
+        }
+        .task(id: skillQuery == nil ? nil : skillScope) {
+            let scope = skillScope
+            guard skillQuery != nil, skillOptions?.scope != scope else { return }
+            let options = await SkillCatalog.options(for: scope.defaults, in: scope.folder)
+            guard !Task.isCancelled else { return }
+            skillOptions = (scope, options)
         }
         .task(id: folder) {
             fileIndex = nil
@@ -193,6 +247,11 @@ struct ComposerView: View {
         .padding(.top, 6)
         .frame(maxWidth: Layout.columnWidth)
         .frame(maxWidth: .infinity)
+    }
+
+    private var suggestionLabel: String {
+        if mentionSearch != nil { return "Files" }
+        return skillQuery?.prefix == "$" ? "Skills" : "Commands"
     }
 
     private var placeholderText: String {
@@ -257,12 +316,23 @@ struct ComposerView: View {
         case .command(let command):
             text = command.name
             send()
+        case .skill(let option, let query):
+            let name = String(query.prefix) + option.name
+            let space = query.range.upperBound == text.endIndex ? " " : ""
+            let offset = text[..<query.range.lowerBound].utf16.count + name.utf16.count + 1
+            var updated = text
+            updated.replaceSubrange(query.range, with: name + space)
+            insert(updated, at: offset)
         case .file(let path, let mention):
             let insertion = mention.inserting(path, into: text)
-            text = insertion.text
-            caret = insertion.caret
-            caretRequest = CaretRequest(offset: insertion.caret)
+            insert(insertion.text, at: insertion.caret)
         }
+    }
+
+    private func insert(_ updated: String, at offset: Int) {
+        text = updated
+        caret = offset
+        caretRequest = CaretRequest(offset: offset)
     }
 
     private func press(_ key: SuggestionKey, in suggestions: [Suggestion], at index: Int) {
