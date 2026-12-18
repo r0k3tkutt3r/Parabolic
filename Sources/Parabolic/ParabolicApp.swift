@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         store.onRemove = { [browsers] in browsers.forget($0) }
         openBridge(retries: 5)
+        store.followUsage()
     }
 
     /// Without the bridge agents still run, only alone. A copy of the app that is still quitting holds

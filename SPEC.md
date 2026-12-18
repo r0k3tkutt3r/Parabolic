@@ -15,7 +15,7 @@ Work the milestones in order. Each one is a **tracer bullet**: a thin slice thro
 | App ↔ agent control | Parabolic runs an **MCP server** (the **bridge**) that both harnesses load. Inter-agent messaging, pane control, browser control all go through it. | One mechanism serves the agent browser, app control, and agent messaging for both harnesses. |
 | Approvals | Claude: `--permission-prompt-tool stdio`, the CLI's SDK control protocol (`can_use_tool` control requests answered on stdin; allow-for-session sends the CLI's own suggestions scoped to `session`). Codex: the app-server's approval server requests. | Decided in M2 by experiment: the stdio route needs no socket or shim, and it is what the official Agent SDK uses. The bridge still ships in M8. |
 | Steering | A message sent mid-turn goes to the harness at once: Claude folds a mid-turn user line into the running turn (`Fixtures/claude/steer.jsonl`); Codex uses `turn/steer`. | The composer never waits for a turn to end. |
-| Persistence | `~/Library/Application Support/Parabolic/`: `workspaces.json`, and one `sessions/<agent-id>.jsonl` of **normalized events** per agent. The CLIs keep their own transcripts; we store the harness session/thread id to resume. | Plain files, readable in a terminal, no schema migrations. |
+| Persistence | `~/Library/Application Support/Parabolic/`: `workspaces.json`, `usage.json` (the last usage limits seen), and one `sessions/<agent-id>.jsonl` of **normalized events** per agent. The CLIs keep their own transcripts; we store the harness session/thread id to resume. | Plain files, readable in a terminal, no schema migrations. |
 | Updates | Sparkle 2, appcast attached to each GitHub release, fed from `https://github.com/<owner>/Parabolic/releases/latest/download/appcast.xml`. | OTA updates with no server to run. |
 
 ## Architecture
@@ -230,8 +230,9 @@ The user wants every agent to do what the Claude Code CLI and desktop app do. Mo
 
 A meter at the bottom of the sidebar, always visible: for each CLI, percent used and reset time of each rate-limit window, in the theme's warning color from 80%. Limits belong to the account, so `UsageStore` keeps one value per harness and persists the last one seen with its age.
 
-- **Claude**: `rate_limit_event` lines (captured in `Fixtures/claude/approval-*.jsonl`). `ClaudeEventParser` ignores them today; emit them as a new `AgentEvent` case.
+- **Claude**: the `get_usage` control request (captured in `Fixtures/claude/usage-limits.jsonl`), sent when a turn ends and when a `rate_limit_event` arrives. Decided in M14 by experiment: the event itself doesn't come with every turn, and can be a point off what `/usage` shows.
 - **Codex**: `account/rateLimits/read` at launch, then `account/rateLimits/updated` notifications.
+- **Mid-turn**: one long turn can spend a whole limit, so while any agent of a harness is mid-turn, one of them is asked again every 30 seconds.
 
 **Done when** every window of both CLIs shows in the sidebar, each percentage and reset time matches Claude's `/usage` and Codex's `/status` (which shows percent left, not used), and a finished turn updates them.
 

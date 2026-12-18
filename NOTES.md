@@ -1,5 +1,23 @@
 # Notes
 
+## M14: usage limits at a glance (branch `m14-usage-limits`, 2026-12-18)
+
+`UsageStore` keeps one reading per harness, the limit windows and when they were read, in `usage.json`. Claude agents report theirs as `.rateLimits` events. Codex's arrive on the shared app-server's own stream, because they belong to no thread: `CodexRateLimits` takes the full read made at every server start and merges the sparse updates into it. `UsageMeter` draws both at the bottom of the sidebar.
+
+Verified on the real app. The meter's four windows matched `/usage` (16% and 48% used, resets 8:40 PM and Mon 12 AM) and Codex's `/status` (100% and 89% left, resets 8:46 PM and 3:36 PM on Dec 24). Codex's showed at launch with no agent running. During a 75-second command the readings refreshed every 30 seconds on both harnesses, and a finished turn refreshed each within the same second. After a relaunch Claude's last reading came back with its age. A reading edited to 86% drew in the warning color, and one whose reset had passed read "has reset".
+
+### What the CLIs do
+
+- **Claude's `rate_limit_event` is a poor source.** Of four short turns in one session, only the first sent one. It gave 0.47 for 47.1%, which `/usage` rounds up to 48%. `get_usage` with `skip_behaviors` agrees with `/usage`, costs no tokens, and answered within 0.3 seconds mid-turn.
+- **A newly started `claude` can show `/usage` up to a minute old.** It reuses the last answer any process fetched, while a process that has just worked fetches a new one. The meter can therefore be briefly ahead of `/usage` in a terminal; compare them a minute after the last turn.
+- **Codex's 5-hour window slides while unused**: at 0% its reset is always five hours from the read.
+
+### Open items
+
+- **Claude limits that cover one model are only partly handled.** `seven_day_opus` and `seven_day_sonnet` would show by name. `get_usage` also has a `model_scoped` list, empty on this account, so its shape is uncaptured and ignored.
+- **Claude has no reading until its first turn on a new install**, since nothing asks for one at launch.
+- **An agent that was resumed against a Codex thread that no longer exists stays stopped** until `/clear`. Seen on Codex 1; it predates this milestone.
+
 ## M12: OTA updates (branch `m12-ota-updates`, 2026-12-17)
 
 Sparkle 2.11 checks `releases/latest/download/appcast.xml` daily and from Parabolic > Check for Updates. `scripts/release.sh` is the one place a release is built: it archives with the tag's version as both version numbers, signs with Developer ID and notarizes when it has the secrets, zips, and runs Sparkle's `generate_appcast`. `.github/workflows/release.yml` runs it on `release: published`, uploads the zip and appcast, and only then marks the release latest. `RELEASING.md` lists the secrets and how to cut and test a release.

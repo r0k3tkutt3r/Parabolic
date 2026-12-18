@@ -70,6 +70,9 @@ struct SidebarView: View {
 
     private var footer: some View {
         VStack(spacing: 0) {
+            UsageMeter(readings: store.usage.readings)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
             TokenBurnCard()
                 .padding(.horizontal, 10)
                 .padding(.bottom, 10)
