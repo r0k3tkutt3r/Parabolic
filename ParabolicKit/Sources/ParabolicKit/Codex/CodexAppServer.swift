@@ -34,7 +34,12 @@ actor CodexAppServer {
     }
 
     private let ledger: ProcessLedger
-    private let launch: @Sendable () throws -> ChildProcess
+    private let spawnServer: @Sendable () throws -> ChildProcess
+    /// The account's limits, all of them each time any changes. For one consumer.
+    nonisolated let rateLimits: AsyncStream<[RateLimitWindow]>
+    private let rateLimitSink: AsyncStream<[RateLimitWindow]>.Continuation
+    private var limits = CodexRateLimits()
+    private var limitReads: Set<RPCID> = []
     private var process: ChildProcess?
     /// The `initialize` handshake of `process`; requests wait for it.
     private var handshake: Task<Void, any Error>?
@@ -44,7 +49,8 @@ actor CodexAppServer {
 
     init(ledger: ProcessLedger, launch: @escaping @Sendable () throws -> ChildProcess = CodexAppServer.launchCodex) {
         self.ledger = ledger
-        self.launch = launch
+        spawnServer = launch
+        (rateLimits, rateLimitSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
     static func launchCodex() throws -> ChildProcess {
@@ -55,6 +61,9 @@ actor CodexAppServer {
     }
 
     var pid: pid_t? { process?.pid }
+
+    /// Starts the server ahead of any request. One that can't start says why on the first request.
+    func launch() async { _ = try? await running() }
 
     /// Sends a request and decodes its result. With `inbox`, the thread the result names is
     /// attached to it.
@@ -98,7 +107,7 @@ actor CodexAppServer {
     }
 
     private func spawn() throws {
-        let child = try launch()
+        let child = try spawnServer()
         ledger.record(child.pid)
         process = child
         let (lines, sink) = AsyncStream<ReaderEvent>.makeStream()
@@ -120,11 +129,28 @@ actor CodexAppServer {
                 _ = try await call(child, "initialize",
                                    InitializeParams(clientInfo: ClientInfo(name: "parabolic", version: "0.1")), attach: nil)
                 try write(child, NotificationLine(method: "initialized"))
+                refreshLimits()
             } catch {
                 child.signalGroup(SIGTERM)
                 throw error
             }
         }
+    }
+
+    /// `receive` takes the answer rather than a waiting caller, so it can't land on top of an update
+    /// that came after it.
+    func refreshLimits() {
+        guard let process else { return }
+        nextID += 1
+        limitReads.insert(.int(nextID))
+        try? write(process, RequestLine(id: .int(nextID), method: "account/rateLimits/read", params: JSONValue.null))
+    }
+
+    /// An account without limits, such as one using an API key, answers with an error.
+    private func limitsRead(_ line: CodexLine) {
+        guard let read = try? JSONDecoder().decode(RPCResponse<CodexRateLimits.ReadResult>.self, from: line.data).result else { return }
+        limits = CodexRateLimits(read)
+        rateLimitSink.yield(limits.windows)
     }
 
     private enum ReaderEvent: Sendable {
@@ -151,12 +177,20 @@ actor CodexAppServer {
         guard let line = CodexLine(text) else { return }
         switch line.kind {
         case .response(let id):
+            if limitReads.remove(id) != nil { return limitsRead(line) }
             guard let call = pending.removeValue(forKey: id) else { return }
             if let inbox = call.attach,
                let thread = (try? JSONDecoder().decode(RPCResponse<ThreadResult>.self, from: line.data))?.result?.thread.id {
                 threads[thread] = inbox
             }
             call.continuation.resume(returning: line.data)
+        case .notification(method: "account/rateLimits/updated"):
+            guard let update = line.params(CodexRateLimits.Update.self) else { return }
+            limits.merge(update)
+            rateLimitSink.yield(limits.windows)
+        case .notification(method: "account/updated"):
+            // Another account or plan can have other windows, which an update wouldn't clear.
+            refreshLimits()
         case .notification:
             guard let thread = line.threadID else { return }
             threads[thread]?.yield(.line(line))
@@ -181,6 +215,7 @@ actor CodexAppServer {
         let reason = "Codex app-server exited (\(Self.describe(exit.status)))" + (detail.isEmpty ? "" : ":\n\(detail)")
         for call in pending.values { call.continuation.resume(throwing: Failure.exited(reason)) }
         pending.removeAll()
+        limitReads.removeAll()
         for inbox in threads.values {
             inbox.yield(.exited(reason))
             inbox.finish()

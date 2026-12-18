@@ -267,6 +267,7 @@ private final class GatedHarness: Harness {
     init(_ events: AsyncStream<AgentEvent>) { self.events = events }
     func start(_ config: AgentConfig) async throws -> SessionRef? { nil }
     func send(_ input: UserInput) async throws { calls.withLock { $0.append(input.text) } }
+    func refreshLimits() async {}
     func perform(_ action: HarnessAction) async throws { calls.withLock { $0.append("\(action)") } }
     func interrupt() async throws {}
     func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {}

@@ -79,8 +79,8 @@ public actor ClaudeHarness: Harness {
             var parser = ClaudeEventParser()
             let exit = await child.readUntilExit { line in
                 let decoded = ClaudeLine(json: line)
-                if let decoded, let reply = self.control.withLock({ $0.receive(decoded) }) {
-                    Task { try? await self.write(reply) }
+                if let decoded {
+                    for message in self.control.withLock({ $0.receive(decoded) }) { Task { try? await self.write(message) } }
                 }
                 for event in parser.parse(decoded, raw: line) { continuation.yield(event) }
             }
@@ -171,6 +171,8 @@ public actor ClaudeHarness: Harness {
             try control(prefix, request)
         }
     }
+
+    public func refreshLimits() async { try? write(control.withLock { $0.usageRequest() }) }
 
     /// The control request that does an action mid-session, and its id's prefix; nil for an action
     /// that is a message instead.

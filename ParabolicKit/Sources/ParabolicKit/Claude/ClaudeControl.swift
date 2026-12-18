@@ -13,33 +13,46 @@ struct ClaudeControl {
     static let modeRequestPrefix = "mode-"
     /// Marks our context usage requests, so the parser knows their answers.
     static let contextRequestPrefix = "ctx-"
+    /// Marks our usage limit requests.
+    static let usageRequestPrefix = "use-"
     static let keepPlanningMessage = "The user wants to keep planning. Stop now and wait for their feedback on the plan."
 
     private var pending: [String: PermissionRequest] = [:]
-    private var contextRequests = 0
+    private var meterRequests = 0
 
-    /// Notes a line from the CLI. Returns a request or reply to write at once: a control request we
-    /// don't handle gets an error, so the CLI never waits on us for it, and each turn's end asks how
-    /// full the context is.
-    mutating func receive(_ line: ClaudeLine) -> JSONValue? {
+    /// Notes a line from the CLI. Returns the requests and replies to write at once: a control request
+    /// we don't handle gets an error, so the CLI never waits on us for it, and each turn's end asks
+    /// how full the context is and how much of the account's limits is used.
+    mutating func receive(_ line: ClaudeLine) -> [JSONValue] {
         switch line.type {
         case "control_request":
-            guard let id = line.requestID, let request = line.request else { return nil }
+            guard let id = line.requestID, let request = line.request else { return [] }
             guard request.subtype == "can_use_tool" else {
-                return Self.error(requestID: id, message: "Parabolic does not handle control request \(request.subtype)")
+                return [Self.error(requestID: id, message: "Parabolic does not handle control request \(request.subtype)")]
             }
             pending[id] = PermissionRequest(id: id, input: request.input ?? .object([:]),
                                             suggestions: request.permissionSuggestions ?? [])
         case "control_cancel_request":
             if let id = line.requestID { pending[id] = nil }
         case "result":
-            contextRequests += 1
-            return Self.request(id: Self.contextRequestPrefix + String(contextRequests),
-                                ["subtype": "get_context_usage", "detail": "summary"])
+            return [meterRequest(Self.contextRequestPrefix, ["subtype": "get_context_usage", "detail": "summary"]), usageRequest()]
+        case "rate_limit_event":
+            // Only a cue: it doesn't come with every turn, and can be a point off what `/usage` shows.
+            return [usageRequest()]
         default:
             break
         }
-        return nil
+        return []
+    }
+
+    /// What the CLI's own `/usage` shows, without its breakdown of what used it.
+    mutating func usageRequest() -> JSONValue {
+        meterRequest(Self.usageRequestPrefix, ["subtype": "get_usage", "skip_behaviors": .bool(true)])
+    }
+
+    private mutating func meterRequest(_ prefix: String, _ request: JSONValue) -> JSONValue {
+        meterRequests += 1
+        return Self.request(id: prefix + String(meterRequests), request)
     }
 
     /// The reply to a pending request, which is then no longer pending; nil if none is.

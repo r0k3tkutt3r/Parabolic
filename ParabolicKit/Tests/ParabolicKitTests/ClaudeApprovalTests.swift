@@ -142,10 +142,10 @@ import Testing
     @Test func anUnknownControlRequestGetsAnErrorReplyAtOnce() throws {
         var control = ClaudeControl()
         let reply = control.receive(try #require(ClaudeLine(json: Self.hookCallback)))
-        #expect(reply == json("""
+        #expect(reply == [json("""
             {"type":"control_response","response":{"subtype":"error","request_id":"hk-1","error":"Parabolic does not handle control request hook_callback"}}
-            """))
-        #expect(control.receive(try #require(ClaudeLine(json: #"{"type":"user","message":{"content":"hi"}}"#))) == nil)
+            """)])
+        #expect(control.receive(try #require(ClaudeLine(json: #"{"type":"user","message":{"content":"hi"}}"#))).isEmpty)
     }
 
     @Test func wholeNumbersInTheEchoedInputStayIntegers() throws {
@@ -160,8 +160,8 @@ import Testing
     private static func control(after fixture: String) throws -> ClaudeControl {
         var control = ClaudeControl()
         for line in try Fixture.lines(fixture) {
-            // A turn's end asks how full the context is; nothing else is written unasked.
-            if let decoded = ClaudeLine(json: line) { #expect((control.receive(decoded) == nil) == (decoded.type != "result")) }
+            // Only the meters are asked for unprompted: at a turn's end, and when a limit moves.
+            if let decoded = ClaudeLine(json: line) { #expect(control.receive(decoded).isEmpty == !["result", "rate_limit_event"].contains(decoded.type)) }
         }
         return control
     }

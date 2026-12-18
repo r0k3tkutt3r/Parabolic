@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Records the M13 fixtures (plan mode, questions, subagents, todos, mid-session control requests,
-attachments, fork and rewind) from the real `claude` CLI.
+attachments, fork and rewind) and M14's usage limits from the real `claude` CLI.
 
 usage: capture-m13.py <scenario|all> [--keep]
 Writes Fixtures/claude/<scenario>.jsonl (stdout only, home and cwd scrubbed) and prints every
@@ -69,6 +69,10 @@ SCENARIOS = {
         ("ctl:" + json.dumps({"subtype": "get_context_usage", "detail": "summary"}), None),
         ("ctl:" + json.dumps({"subtype": "rename_session", "title": "Renamed by Parabolic", "source": "host"}), None),
         ("Reply with only the name of the model you are.", None),
+    ]},
+    "usage-limits": {"turns": [
+        ("Reply with only the word: one", None),
+        ("ctl:" + json.dumps({"subtype": "get_usage", "skip_behaviors": True}), None),
     ]},
     "attachments": {"seed": seed_notes, "turns": [
         ("img:What color is this image? Reply with one word.", None),

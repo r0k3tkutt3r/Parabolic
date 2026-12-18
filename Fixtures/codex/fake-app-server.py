@@ -1,5 +1,5 @@
 """A scripted stand-in for `codex app-server`, for CodexHarnessTests. The first word of a turn's
-text picks what the turn does: hello, approve, policy, config, mcp, ask, params, init, opened, name, ghost, die."""
+text picks what the turn does: hello, approve, policy, config, mcp, ask, params, init, opened, name, limits, plan, overtake, ghost, die."""
 import json, sys, time
 
 threads = 0
@@ -10,6 +10,8 @@ reviewing = set()
 opened = {}   # thread -> the params it was started with
 names = {}    # thread -> the name it was given
 initialized = {}  # the initialize params
+plan = "plus"
+overtaken = False
 
 
 def out(obj):
@@ -50,6 +52,14 @@ for raw in sys.stdin:
         out({"id": rid, "result": {"userAgent": "fake"}})
     elif method == "initialized":
         pass
+    elif method == "account/rateLimits/read":
+        codex = {"limitId": "codex", "primary": {"usedPercent": 10, "windowDurationMins": 300, "resetsAt": 1000},
+                 "secondary": {"usedPercent": 20, "windowDurationMins": 10080, "resetsAt": 2000}}
+        if plan == "free":
+            codex = {"limitId": "codex", "primary": {"usedPercent": 30, "windowDurationMins": 43200, "resetsAt": 3000}}
+        out({"id": rid, "result": {"rateLimits": codex, "rateLimitsByLimitId": {"codex": codex}}})
+        if overtaken:
+            note("account/rateLimits/updated", rateLimits={"limitId": "codex", "primary": dict(codex["primary"], usedPercent=85)})
     elif method == "model/list":
         out({"id": rid, "result": {"nextCursor": None, "data": [
             {"id": "small", "isDefault": False}, {"id": "secret", "hidden": True}, {"id": "big", "isDefault": True}]}})
@@ -111,6 +121,19 @@ for raw in sys.stdin:
                             "questions": [{"id": "file", "header": "File", "question": "Which file?", "isOther": True,
                                            "isSecret": False, "options": [{"label": "a.txt", "description": "The first"},
                                                                           {"label": "b.txt", "description": "The second"}]}]}})
+        elif word == "limits":
+            # Server-wide and sparse: no thread, and only the window that moved.
+            note("account/rateLimits/updated", rateLimits={"limitId": "codex", "primary":
+                 {"usedPercent": 85, "windowDurationMins": 300, "resetsAt": 1000}, "secondary": None})
+            finish(thread, turn, "ok")
+        elif word == "plan":
+            plan = "free"
+            note("account/updated", authMode="chatgpt", planType=plan)
+            finish(thread, turn, "ok")
+        elif word == "overtake":
+            # The next read's answer comes with an update right behind it.
+            overtaken = True
+            finish(thread, turn, "ok")
         elif word == "hello":
             finish(thread, turn, f"hi from {thread}")
         elif word == "approve":

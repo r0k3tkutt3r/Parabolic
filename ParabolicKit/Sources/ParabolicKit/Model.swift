@@ -255,13 +255,18 @@ public enum PlanDecision: String, Codable, Sendable {
 public struct RateLimitWindow: Hashable, Codable, Sendable {
     /// The harness's name for the window, such as `five_hour`.
     public let name: String
+    /// The same for people, such as "5-hour".
+    public let title: String
     /// From 0 to 1.
     public let utilization: Double
     public let resetsAt: Date?
     public let isLimited: Bool
-    public init(name: String, utilization: Double, resetsAt: Date?, isLimited: Bool) {
-        self.name = name; self.utilization = utilization; self.resetsAt = resetsAt; self.isLimited = isLimited
+    public init(name: String, title: String, utilization: Double, resetsAt: Date?, isLimited: Bool) {
+        self.name = name; self.title = title; self.utilization = utilization; self.resetsAt = resetsAt; self.isLimited = isLimited
     }
+
+    /// The window has started over since the reading, so its utilization no longer holds.
+    public func hasReset(by date: Date) -> Bool { resetsAt.map { $0 <= date } ?? false }
 }
 
 /// The normalized event model. Nothing above the harness boundary sees CLI JSON.
@@ -289,6 +294,7 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     /// The agent's whole checklist, each time it changes.
     case todos([TodoItem])
     case contextUsage(ContextUsage)
+    /// All of the account's usage limits, each time any is reported.
     case rateLimits([RateLimitWindow])
     /// The conversation went back to before this user message: it and every row after it are gone.
     case rewound(toItem: String)
@@ -409,6 +415,8 @@ public protocol Harness: Sendable {
     /// For a plan the harness is waiting on; a no-op for one it isn't.
     func respond(toPlan id: String, _ decision: PlanDecision) async throws
     func perform(_ action: HarnessAction) async throws
+    /// Asks how much of the account's limits is used, also mid-turn. No answer is no failure.
+    func refreshLimits() async
     /// Terminates the underlying process. Idempotent.
     func stop() async
     var events: AsyncStream<AgentEvent> { get }

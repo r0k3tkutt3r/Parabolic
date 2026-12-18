@@ -15,8 +15,6 @@ public final class AgentSession: Identifiable {
     public private(set) var fastModeStatus: FastModeStatus?
     /// A turn ended while this agent wasn't in the focused pane, and it hasn't been focused since.
     public internal(set) var hasUnseenResult = false
-    /// The account's usage limits as this agent's harness last reported them; not kept across launches.
-    public private(set) var latestRateLimits: [RateLimitWindow]?
 
     /// A running harness plus a token, so a late exit or queued call from a replaced harness
     /// can't act on its successor.
@@ -34,6 +32,7 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored private let alert: @MainActor (AgentAlert) -> Void
     @ObservationIgnored private let bridge: @MainActor (AgentRecord) -> BridgeAccess?
     @ObservationIgnored private let turnFinished: @MainActor (AgentSession, TurnSummary) -> Void
+    @ObservationIgnored private let limitsReported: @MainActor (HarnessKind, [RateLimitWindow]) -> Void
     @ObservationIgnored private var connection: Connection?
     /// Tail of the serial queue of harness calls; start must land before the first send.
     @ObservationIgnored private var queueTail: Task<Void, Never>?
@@ -54,7 +53,8 @@ public final class AgentSession: Identifiable {
          isFocused: @escaping @MainActor (AgentID) -> Bool,
          alert: @escaping @MainActor (AgentAlert) -> Void,
          bridge: @escaping @MainActor (AgentRecord) -> BridgeAccess?,
-         turnFinished: @escaping @MainActor (AgentSession, TurnSummary) -> Void) {
+         turnFinished: @escaping @MainActor (AgentSession, TurnSummary) -> Void,
+         limitsReported: @escaping @MainActor (HarnessKind, [RateLimitWindow]) -> Void) {
         self.id = record.id
         self.record = record
         self.folder = folder
@@ -65,6 +65,7 @@ public final class AgentSession: Identifiable {
         self.alert = alert
         self.bridge = bridge
         self.turnFinished = turnFinished
+        self.limitsReported = limitsReported
         transcript = Transcript(replaying: log.read())
         // Replaying a turn that quitting cut short is not news.
         abandonTurn("Interrupted: Parabolic quit during this turn.", notify: false)
@@ -282,6 +283,8 @@ public final class AgentSession: Identifiable {
         enqueue(on: connection) { try await connection.harness.interrupt() }
     }
 
+    func refreshLimits() async { await connection?.harness.refreshLimits() }
+
     func disconnect() async {
         let harness = connection?.harness
         connection = nil
@@ -314,7 +317,7 @@ public final class AgentSession: Identifiable {
         if case .sessionStarted = event { sessionConfirmed = true }
         if case .fastMode(let status) = event { fastModeStatus = status }
         if case .permissionMode(let mode, let reason) = event { harnessReports(mode, reason) }
-        if case .rateLimits(let windows) = event { latestRateLimits = windows }
+        if case .rateLimits(let windows) = event { limitsReported(record.harness, windows) }
         ingest(event)
         if case .turnCompleted(let turn) = event { turnFinished(self, turn) }
         // A harness that reports an error is on its way out; `ended` releases to its successor.
@@ -419,6 +422,7 @@ public final class AgentStore {
     public private(set) var layout = PaneLayout()
     /// The file the diff pane for its folder should scroll to.
     public internal(set) var revealedChange: ChangeReveal?
+    public let usage: UsageStore
     private var router = ChainRouter()
     public var chains: [Chain] { router.chains }
 
@@ -457,6 +461,7 @@ public final class AgentStore {
         self.root = root
         self.makeHarness = makeHarness
         ledger = ProcessLedger(file: root.appending(path: "pids"))
+        usage = UsageStore(file: root.appending(path: "usage.json"))
         try? FileManager.default.createDirectory(at: root.appending(path: "sessions"), withIntermediateDirectories: true)
         ledger.reapOrphans()
 
@@ -476,6 +481,30 @@ public final class AgentStore {
 
     /// Every Codex agent is a thread on this one process.
     nonisolated static let codexServer = CodexAppServer(ledger: ProcessLedger(file: defaultRoot.appending(path: "pids")))
+
+    /// Keeps `usage` current from launch on.
+    public func followUsage() { followUsage(codex: Self.codexServer) }
+
+    func followUsage(codex server: CodexAppServer, pollingEvery interval: Duration = .seconds(30)) {
+        // Codex reports limits for the whole server rather than in any agent's thread.
+        Task { [usage] in
+            await server.launch()
+            for await windows in server.rateLimits { usage.record(windows, from: .codex) }
+        }
+        // One long turn can spend a whole limit, so its end is too late to hear of it. The limits are
+        // the account's, so one working agent asks for all of its harness's.
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard let self else { return }
+                for kind in HarnessKind.allCases {
+                    let working = sessions.first { $0.record.harness == kind && $0.status.isMidTurn }
+                    // Not awaited: a harness that never answers must not hold up the other's.
+                    Task { await working?.refreshLimits() }
+                }
+            }
+        }
+    }
 
     public nonisolated static func liveHarness(_ kind: HarnessKind) -> any Harness {
         switch kind {
@@ -613,7 +642,8 @@ public final class AgentStore {
                      isFocused: { [weak self] in self?.layout.focusedAgent == $0 },
                      alert: { [weak self] in self?.onAlert?($0) },
                      bridge: { [weak self] in self?.bridgeAccess(for: $0) },
-                     turnFinished: { [weak self] in self?.sendOn($1, of: $0) })
+                     turnFinished: { [weak self] in self?.sendOn($1, of: $0) },
+                     limitsReported: { [usage] in usage.record($1, from: $0) })
     }
 
     /// "Claude 3" when Claude 1 and 2 exist; never reuses a number still on screen.

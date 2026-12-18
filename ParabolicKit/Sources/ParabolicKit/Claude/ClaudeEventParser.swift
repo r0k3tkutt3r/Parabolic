@@ -88,7 +88,8 @@ public struct ClaudeEventParser: Sendable {
         case "control_response": controlResponse(line)
         case "control_cancel_request":
             line.requestID.map { [.approvalResolved(id: ApprovalID($0), decision: nil)] } ?? [.unknown(type: line.type, raw: raw)]
-        case "rate_limit_event": rateLimits(line)
+        // ClaudeControl asks for the figures themselves.
+        case "rate_limit_event": []
         default: [.unknown(type: line.type, raw: raw)]
         }
     }
@@ -109,13 +110,23 @@ public struct ClaudeEventParser: Sendable {
         }
     }
 
-    private func rateLimits(_ line: ClaudeLine) -> [AgentEvent] {
-        let windows = (line.rateLimitInfo?.unifiedWindows ?? [:]).sorted { $0.key < $1.key }.map { name, window in
-            RateLimitWindow(name: name, utilization: window.utilization ?? 0,
-                            resetsAt: window.resetsAt.map(Date.init(timeIntervalSince1970:)),
-                            isLimited: window.status == "rejected")
+    /// The windows `/usage` lists. The answer has other, unrelated entries beside them.
+    private static func windows(_ limits: [String: JSONValue]) -> [RateLimitWindow] {
+        limits.keys.filter { $0.hasPrefix("five_hour") || $0.hasPrefix("seven_day") }.sorted().compactMap { name in
+            guard let percent = limits[name]?["utilization"]?.number else { return nil }
+            return RateLimitWindow(name: name, title: title(ofWindow: name), utilization: percent / 100,
+                                   resetsAt: limits[name]?["resets_at"]?.string.flatMap(date), isLimited: percent >= 100)
         }
-        return windows.isEmpty ? [] : [.rateLimits(windows)]
+    }
+
+    private static func date(_ text: String) -> Date? {
+        (try? Date(text, strategy: .iso8601)) ?? (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+    }
+
+    /// Weekly limits of one model are named after it, as in `seven_day_opus`.
+    private static func title(ofWindow name: String) -> String {
+        name.replacing("five_hour", with: "5-hour").replacing("seven_day", with: "weekly")
+            .split(separator: "_").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
 
     private func controlRequest(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
@@ -151,13 +162,17 @@ public struct ClaudeEventParser: Sendable {
         })
     }
 
-    /// Of our own requests' answers, a context reading and a refused mode switch are news; a granted
+    /// Of our own requests' answers, meter readings and a refused mode switch are news; a granted
     /// switch is what the app already shows.
     private func controlResponse(_ line: ClaudeLine) -> [AgentEvent] {
         guard let response = line.response else { return [] }
         if response.requestID.hasPrefix(ClaudeControl.contextRequestPrefix) {
             guard let used = response.body?.totalTokens else { return [] }
             return [.contextUsage(ContextUsage(usedTokens: used, windowTokens: response.body?.maxTokens))]
+        }
+        if response.requestID.hasPrefix(ClaudeControl.usageRequestPrefix) {
+            let windows = Self.windows(response.body?.rateLimits ?? [:])
+            return windows.isEmpty ? [] : [.rateLimits(windows)]
         }
         guard response.subtype == "error", response.requestID.hasPrefix(ClaudeControl.modeRequestPrefix) else { return [] }
         return [.permissionMode(.default, reason: response.error)]

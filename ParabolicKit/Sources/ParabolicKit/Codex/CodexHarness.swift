@@ -211,6 +211,9 @@ actor CodexHarness: Harness {
         }
     }
 
+    /// The answer is the whole server's, so it arrives on the server's own stream.
+    func refreshLimits() async { await server.refreshLimits() }
+
     private func startPendingTurn(_ request: (CodexAppServer) async throws -> Empty) async throws {
         isTurnPending = true
         do { _ = try await request(server) } catch {

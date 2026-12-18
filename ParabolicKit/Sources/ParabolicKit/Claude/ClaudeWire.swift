@@ -34,6 +34,10 @@ enum JSONValue: Codable, Hashable, Sendable {
         if case .string(let s) = self { s } else { nil }
     }
 
+    var number: Double? {
+        if case .number(let n) = self { n } else { nil }
+    }
+
     var compactText: String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -92,7 +96,6 @@ struct ClaudeLine: Decodable {
     let uuid: String?
     /// The CLI's echo of something it did itself, such as a local command's output; not a turn.
     let isReplay: Bool?
-    let rateLimitInfo: RateLimitInfo?
 
     init?(json: String) {
         guard let line = try? JSONDecoder().decode(ClaudeLine.self, from: Data(json.utf8)) else { return nil }
@@ -102,7 +105,6 @@ struct ClaudeLine: Decodable {
     enum CodingKeys: String, CodingKey {
         case type, subtype, model, cwd, event, message, result, errors, usage, request, response, permissionMode, status, uuid, isReplay
         case compactResult = "compact_result"
-        case rateLimitInfo = "rate_limit_info"
         case requestID = "request_id"
         case sessionID = "session_id"
         case parentToolUseID = "parent_tool_use_id"
@@ -145,19 +147,24 @@ struct ClaudeLine: Decodable {
         compactResult = c.lenient(.compactResult)
         uuid = c.lenient(.uuid)
         isReplay = c.lenient(.isReplay)
-        rateLimitInfo = c.lenient(.rateLimitInfo)
     }
 
     struct ControlResponse: Decodable {
         let subtype: String
         let requestID: String
         let error: String?
-        /// The answer's fields Parabolic reads; `get_context_usage` answers with many more.
+        /// The answer's fields Parabolic reads; the CLI sends many more.
         let body: Body?
 
         struct Body: Decodable {
             let totalTokens: Int?
             let maxTokens: Int?
+            let rateLimits: [String: JSONValue]?
+
+            enum CodingKeys: String, CodingKey {
+                case totalTokens, maxTokens
+                case rateLimits = "rate_limits"
+            }
         }
 
         enum CodingKeys: String, CodingKey {
@@ -173,16 +180,6 @@ struct ClaudeLine: Decodable {
             error = c.lenient(.error)
             body = c.lenient(.body)
         }
-    }
-
-    /// The account's usage windows, by the CLI's name for each.
-    struct RateLimitInfo: Decodable {
-        struct Window: Decodable {
-            let utilization: Double?
-            let resetsAt: Double?
-            let status: String?
-        }
-        let unifiedWindows: [String: Window]?
     }
 
     /// What the CLI asks of us. `can_use_tool` is the only subtype seen so far.

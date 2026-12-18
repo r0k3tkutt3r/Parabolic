@@ -103,14 +103,27 @@ import Testing
         ], "the model switch's echo and the rename are not a turn")
     }
 
-    @Test func rateLimitWindowsAreReported() throws {
-        let events = try Fixture.claudeEvents("mid-session.jsonl")
-        let windows = try #require(events.lazy.compactMap { if case .rateLimits(let w) = $0 { w } else { nil } }.first)
-        #expect(windows == [
-            RateLimitWindow(name: "five_hour", utilization: 0.56, resetsAt: Date(timeIntervalSince1970: 1797565800), isLimited: false),
-            RateLimitWindow(name: "seven_day", utilization: 0.4, resetsAt: Date(timeIntervalSince1970: 1797840000), isLimited: false),
-        ])
-        #expect(!AgentEvent.rateLimits(windows).isPersisted)
+    /// The captured answer to a usage request, under the id Parabolic gives its own.
+    @Test func theUsageAnswerListsTheAccountsWindows() throws {
+        let line = try #require(Fixture.lines("usage-limits.jsonl").first { $0.contains(#""request_id":"ctl-1""#) })
+        var parser = ClaudeEventParser()
+        let events = parser.parse(line: line.replacing(#""request_id":"ctl-1""#, with: #""request_id":"use-1""#))
+        #expect(events == [.rateLimits([
+            RateLimitWindow(name: "five_hour", title: "5-hour", utilization: 0.13, resetsAt: Date(timeIntervalSince1970: 1_797_655_200), isLimited: false),
+            RateLimitWindow(name: "seven_day", title: "Weekly", utilization: 0.48, resetsAt: Date(timeIntervalSince1970: 1_797_840_000), isLimited: false),
+        ])])
+        #expect(events.allSatisfy { !$0.isPersisted })
+    }
+
+    @Test func aLimitOfOneModelIsNamedAfterIt() {
+        var parser = ClaudeEventParser()
+        let events = parser.parse(line: #"""
+            {"type":"control_response","response":{"subtype":"success","request_id":"use-1","response":{"rate_limits":{
+            "seven_day_opus":{"utilization":100,"resets_at":"2026-12-21T08:00:00.5+00:00"},"seven_day_sonnet":null,
+            "seven_day_breakdown":{"rows":[]},"extra_usage":{"utilization":3}}}}}
+            """#)
+        #expect(events == [.rateLimits([RateLimitWindow(name: "seven_day_opus", title: "Weekly Opus", utilization: 1,
+                                                        resetsAt: Date(timeIntervalSince1970: 1_797_840_000.5), isLimited: true)])])
     }
 
     /// The captured answer to a context request, under the id Parabolic gives its own.
@@ -145,7 +158,7 @@ import Testing
 
     @Test func everyCaptureParsesWithoutUnknownEvents() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: Fixture.claudeDir.path).filter { $0.hasSuffix(".jsonl") }
-        #expect(names.count == 26)
+        #expect(names.count == 27)
         for name in names {
             let unknown = try Fixture.claudeEvents(name).filter { if case .unknown = $0 { true } else { false } }
             #expect(unknown.isEmpty, "\(name): \(unknown.map(label))")
@@ -188,13 +201,20 @@ import Testing
         ])
     }
 
-    @Test func eachTurnsEndAsksHowFullTheContextIs() throws {
+    @Test func eachTurnsEndAsksForTheMeters() throws {
         var control = ClaudeControl()
         let result = try #require(ClaudeLine(json: #"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#))
         #expect(control.receive(result) == [
-            "type": "control_request", "request_id": "ctx-1", "request": ["subtype": "get_context_usage", "detail": "summary"],
+            ["type": "control_request", "request_id": "ctx-1", "request": ["subtype": "get_context_usage", "detail": "summary"]],
+            ["type": "control_request", "request_id": "use-2", "request": ["subtype": "get_usage", "skip_behaviors": .bool(true)]],
         ])
-        #expect(control.receive(result)?["request_id"] == "ctx-2", "a new id each time")
+        #expect(control.receive(result).map { $0["request_id"] } == ["ctx-3", "use-4"], "new ids each time")
+    }
+
+    @Test func aLimitMovingMidTurnAsksForTheFigures() throws {
+        let event = try #require(Fixture.lines("mid-session.jsonl").first { $0.contains("rate_limit_event") })
+        var control = ClaudeControl()
+        #expect(control.receive(try #require(ClaudeLine(json: event))).map { $0["request"]?["subtype"] } == ["get_usage"])
     }
 
     @Test(arguments: [

@@ -222,17 +222,6 @@ import Testing
         #expect(userRows(agent).map(\.text) == ["/compact"])
     }
 
-    @Test func theLatestUsageLimitsAreKeptButNotLogged() async throws {
-        let windows = [RateLimitWindow(name: "five_hour", utilization: 0.5, resetsAt: nil, isLimited: false)]
-        let fakes = FakeHarnesses(FakeBehavior(turn: { text, session in [.rateLimits(windows)] + FakeBehavior.echo(text, session) }))
-        let root = try temporaryRoot()
-        let store = AgentStore(root: root, makeHarness: fakes.make)
-        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
-        agent.send("hi")
-        await eventually({ agent.latestRateLimits == windows }, "the reading is kept")
-        #expect(AgentStore(root: root, makeHarness: FakeHarnesses().make).session(agent.id)?.latestRateLimits == nil)
-    }
-
     @Test func onlyTheHarnessesOwnModesCanBeChosen() throws {
         let root = try temporaryRoot()
         let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)

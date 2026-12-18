@@ -3,7 +3,7 @@
 
 usage: capture_codex.py <scenario> <out.jsonl> [--cwd DIR] [--model M] [--approval P] [--sandbox S]
 scenarios: plain, compact, approve, decline, steer, interrupt, resume, probe, auto-review, review, mcp,
-           plan-mode, ask-question, fork, rewind, name, image, switch-model
+           plan-mode, ask-question, fork, rewind, name, image, switch-model, rate-limits
 The home directory is replaced with /Users/me in the output.
 """
 import argparse, json, os, queue, re, socket, subprocess, sys, threading, time
@@ -15,7 +15,7 @@ def sanitize(line):
     line = line.replace(HOME, "/Users/me").replace(socket.gethostname(), "my-mac.local")
     # Command output names the user too, as in `ls -l`.
     line = line.replace(os.path.basename(HOME), "me")
-    return re.sub(r'"installationId":"[^"]*"', '"installationId":"00000000-0000-0000-0000-000000000000"', line)
+    return re.sub(r'"(installationId|accountId)":"[^"]*"', r'"\1":"00000000-0000-0000-0000-000000000000"', line)
 
 
 class Server:
@@ -109,6 +109,8 @@ def run(args):
     s.on_message = answer
 
     s.initialize()
+    if args.scenario == "rate-limits":
+        s.call("account/rateLimits/read", None)
     thread_params = {"cwd": args.cwd, "model": args.model, "approvalPolicy": args.approval, "sandbox": args.sandbox}
     if args.dev:
         thread_params["developerInstructions"] = args.dev
@@ -202,7 +204,7 @@ def run(args):
         s.wait(is_method("turn/completed"))
         s.call("thread/compact/start", {"threadId": tid})
         s.wait(is_method("turn/completed"))
-    elif args.scenario == "plain":
+    elif args.scenario in ("plain", "rate-limits"):
         s.request("turn/start", {"threadId": tid, "input": text_input("Reply with exactly: hello from codex"), **turn_extra})
         s.wait(is_method("turn/completed"))
     elif args.scenario in ("approve", "decline"):

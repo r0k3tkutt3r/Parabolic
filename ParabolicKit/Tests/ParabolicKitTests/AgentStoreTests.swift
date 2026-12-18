@@ -38,6 +38,7 @@ final class FakeHarness: Harness {
         var answers: [ApprovalID: QuestionAnswers?] = [:]
         var plans: [String: PlanDecision] = [:]
         var interrupts = 0
+        var limitReads = 0
         var responses: [ApprovalID: ApprovalDecision] = [:]
         var stopped = false
         var actions: [HarnessAction] = []
@@ -92,6 +93,7 @@ final class FakeHarness: Harness {
         calls.withLock { $0.actions.append(action) }
         for e in behavior.performed(action) { continuation.yield(e) }
     }
+    func refreshLimits() async { calls.withLock { $0.limitReads += 1 } }
     func finishTurn() { continuation.yield(.status(.idle)) }
     /// Says something unprompted, as a harness does when its mode changes.
     func report(_ event: AgentEvent) { continuation.yield(event) }
