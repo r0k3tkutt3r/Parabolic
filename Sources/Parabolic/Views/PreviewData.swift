@@ -1,3 +1,4 @@
+import SwiftUI
 import ParabolicKit
 
 enum PreviewData {
@@ -77,4 +78,56 @@ enum PreviewData {
         .turnEnd(id: "e1", summary: TurnSummary(finalText: "", costUSD: 0.0421, durationMs: 12_400, interrupted: false)),
         .turnEnd(id: "e2", summary: TurnSummary(finalText: "", durationMs: 95_000, interrupted: true)),
     ]
+
+    static let parityItems: [TranscriptItem] = [
+        .user(id: "attached", text: "Review the parser and its failing test.", attachments: [
+            Attachment(url: URL(filePath: "/tmp/Parser.swift")),
+            Attachment(url: URL(filePath: "/tmp/Test failure.png")),
+        ]),
+        .tool(ToolCard(call: ToolCall(id: "scan", name: "Agent", inputJSON: "{}", summary: "Inspect the parser"),
+                       output: "Found two callers.", result: ToolResult(output: "Found two callers.", isError: false),
+                       children: [
+                        ToolCard(call: ToolCall(id: "read", name: "Read", inputJSON: "{}", summary: "Parser.swift"),
+                                 result: ToolResult(output: "func parseEvent() {}", isError: false)),
+                        ToolCard(call: ToolCall(id: "find", name: "Grep", inputJSON: "{}", summary: "parseEvent"),
+                                 result: ToolResult(output: "ParserTests.swift:42", isError: false)),
+                       ])),
+        .question(QuestionCard(question: question("answered"), state: .answered(["scope": ["Parser only"]]))),
+        .question(QuestionCard(question: question("expired"), state: .expired)),
+        .plan(PlanCard(plan: ProposedPlan(id: "approved", text: markdown, reply: .request), state: .decided(.approve))),
+        .question(QuestionCard(question: question("pending"))),
+        .plan(PlanCard(plan: ProposedPlan(id: "pending", text: markdown, reply: .request))),
+    ]
+
+    static let todos = [
+        TodoItem(id: "read", title: "Read the parser and its tests", status: .completed),
+        TodoItem(id: "fix", title: "Update the parser and its callers", status: .inProgress),
+        TodoItem(id: "test", title: "Run the test suite"),
+    ]
+
+    private static func question(_ id: String) -> Question {
+        Question(id: ApprovalID(id), items: [
+            .init(id: "scope", header: "Scope", prompt: "How much should change?",
+                  options: [.init(label: "Parser only", detail: "Keep the public API."),
+                            .init(label: "Parser and callers", detail: "Simplify the API as well.")]),
+        ])
+    }
+}
+
+#Preview("M13 transcript cards") {
+    TranscriptView(items: PreviewData.parityItems, status: .awaitingApproval)
+        .environment(\.rewind, RewindAction(isEnabled: true))
+        .frame(width: 680, height: 680)
+}
+
+#Preview("M13 checklist and context") {
+    VStack(alignment: .leading, spacing: 16) {
+        ContextMeter(usage: ContextUsage(usedTokens: 42_000, windowTokens: 200_000), lastTurnCost: 0.0421)
+        ContextMeter(usage: ContextUsage(usedTokens: 171_000, windowTokens: 200_000))
+        ContextMeter(usage: ContextUsage(usedTokens: 198_000, windowTokens: 200_000))
+        ContextMeter(usage: ContextUsage(usedTokens: 17_000, windowTokens: nil))
+        TodoChecklist(todos: PreviewData.todos)
+    }
+    .padding()
+    .frame(width: 550)
 }

@@ -14,13 +14,23 @@ extension [TranscriptItem] {
 /// How full the agent's context window is: a ring and a percentage, with the tokens and the last
 /// turn's cost in its tooltip. Absent until the harness has reported usage.
 struct ContextMeter: View {
-    let session: AgentSession
+    let usage: ContextUsage?
+    var lastTurnCost: Double?
+
+    init(usage: ContextUsage?, lastTurnCost: Double? = nil) {
+        self.usage = usage
+        self.lastTurnCost = lastTurnCost
+    }
+
+    init(session: AgentSession) {
+        self.init(usage: session.transcript.contextUsage, lastTurnCost: session.transcript.items.lastTurnCost)
+    }
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.motion) private var motion
 
     var body: some View {
-        if let usage = session.transcript.contextUsage {
+        if let usage {
             let fraction = usage.fraction
             HStack(spacing: 5) {
                 if let fraction {
@@ -50,7 +60,7 @@ struct ContextMeter: View {
     private func tooltip(_ usage: ContextUsage) -> String {
         var lines = [usage.windowTokens.map { "\(usage.usedTokens.formatted()) of \($0.formatted()) tokens used" }
                      ?? "\(usage.usedTokens.formatted()) tokens used"]
-        if let cost = session.transcript.items.lastTurnCost {
+        if let cost = lastTurnCost {
             lines.append("Last turn: " + cost.formatted(.currency(code: "USD").precision(.fractionLength(2...4))))
         }
         return lines.joined(separator: "\n")
