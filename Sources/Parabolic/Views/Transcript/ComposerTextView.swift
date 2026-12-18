@@ -31,12 +31,19 @@ final class SendingTextView: NSTextView {
     var onSend: (() -> Void)?
     var onAttach: (([URL]) -> Bool)?
     var onFileDrag: ((Bool) -> Void)?
+    var onWidthChange: (() -> Void)?
     var returnSends = false
     var answerPending: ((ApprovalDecision) -> Void)?
     /// Non-nil while the suggestion list is open.
     var onSuggestionKey: ((SuggestionKey) -> Void)?
     /// In the focused pane: takes the keyboard on appearing and when its pane gains focus.
     var wantsFocus = true
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let oldWidth = frame.width
+        super.setFrameSize(newSize)
+        if frame.width != oldWidth { onWidthChange?() }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -147,6 +154,7 @@ final class SendingTextView: NSTextView {
 
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
+    @State private var measuredHeight: CGFloat?
     let font: NSFont
     let textColor: NSColor
     let returnSends: Bool
@@ -163,6 +171,10 @@ struct ComposerTextView: NSViewRepresentable {
     static let horizontalInset: CGFloat = 4
     static let verticalInset: CGFloat = 6
     private static let maxHeight: CGFloat = 220
+
+    private var minimumHeight: CGFloat {
+        ceil(font.ascender - font.descender + font.leading) + 2 * Self.verticalInset
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -197,6 +209,13 @@ struct ComposerTextView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
+        // Keep the wrapping width stable when the scrollbar appears or disappears.
+        scrollView.scrollerStyle = .overlay
+        let coordinator = context.coordinator
+        textView.onWidthChange = { [weak coordinator, weak textView] in
+            if let textView { coordinator?.scheduleHeightUpdate(for: textView) }
+        }
+        coordinator.scheduleHeightUpdate(for: textView)
         return scrollView
     }
 
@@ -214,7 +233,10 @@ struct ComposerTextView: NSViewRepresentable {
         let gainedFocus = wantsFocus && !textView.wantsFocus
         textView.wantsFocus = wantsFocus
         if gainedFocus || requestsFocus { textView.takeFocus() }
-        if textView.font != font { textView.font = font }
+        if textView.font != font {
+            textView.font = font
+            coordinator.scheduleHeightUpdate(for: textView)
+        }
         if textView.textColor != textColor {
             textView.textColor = textColor
             textView.insertionPointColor = textColor
@@ -223,7 +245,10 @@ struct ComposerTextView: NSViewRepresentable {
         defer { coordinator.isUpdating = false }
         let request = caretRequest.flatMap { $0.id == coordinator.appliedCaretID ? nil : $0 }
         if textView.string != text || request != nil {
-            if textView.string != text { textView.string = text }
+            if textView.string != text {
+                textView.string = text
+                coordinator.scheduleHeightUpdate(for: textView)
+            }
             let length = (text as NSString).length
             let offset = min(request?.offset ?? length, length)
             textView.setSelectedRange(NSRange(location: offset, length: 0))
@@ -232,31 +257,46 @@ struct ComposerTextView: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        guard let textView = nsView.documentView as? NSTextView,
-              let container = textView.textContainer,
-              let layout = textView.textLayoutManager else { return nil }
-        let width = proposal.width ?? 400
-        container.size = NSSize(width: max(width - 2 * Self.horizontalInset, 1), height: .greatestFiniteMagnitude)
-        layout.ensureLayout(for: layout.documentRange)
-        let font = textView.font ?? font
-        let lineHeight = ceil(font.ascender - font.descender + font.leading)
-        let content = max(layout.usageBoundsForTextContainer.height, lineHeight) + 2 * Self.verticalInset
-        let overflows = content > Self.maxHeight
-        if nsView.hasVerticalScroller != overflows { nsView.hasVerticalScroller = overflows }
-        return CGSize(width: width, height: min(content, Self.maxHeight))
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 400
+        return CGSize(width: width, height: measuredHeight ?? min(minimumHeight, Self.maxHeight))
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerTextView
         var isUpdating = false
         var appliedCaretID: UUID?
+        private var heightUpdateScheduled = false
 
         init(_ parent: ComposerTextView) { self.parent = parent }
+
+        func scheduleHeightUpdate(for textView: NSTextView) {
+            guard !heightUpdateScheduled else { return }
+            heightUpdateScheduled = true
+            Task { @MainActor [weak self, weak textView] in
+                guard let self else { return }
+                heightUpdateScheduled = false
+                guard let textView, let scrollView = textView.enclosingScrollView,
+                      let layout = textView.textLayoutManager,
+                      textView.frame.width > 0 else { return }
+
+                var contentHeight = parent.minimumHeight
+                layout.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout, .ensuresExtraLineFragment]) { fragment in
+                    let bottom = fragment.layoutFragmentFrame.maxY + 2 * ComposerTextView.verticalInset
+                    contentHeight = max(contentHeight, ceil(bottom))
+                    return contentHeight <= ComposerTextView.maxHeight
+                }
+                let overflows = contentHeight > ComposerTextView.maxHeight
+                if scrollView.hasVerticalScroller != overflows { scrollView.hasVerticalScroller = overflows }
+                let height = min(contentHeight, ComposerTextView.maxHeight)
+                if parent.measuredHeight != height { parent.measuredHeight = height }
+            }
+        }
 
         func textDidChange(_ notification: Notification) {
             guard !isUpdating, let textView = notification.object as? NSTextView else { return }
             parent.text = textView.string
             reportCaret(in: textView)
+            scheduleHeightUpdate(for: textView)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
