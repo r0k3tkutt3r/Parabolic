@@ -12,7 +12,7 @@ public struct FileMention: Equatable, Sendable {
         guard caret > 0, caret <= string.length else { return nil }
         var start = caret
         while start > 0, !Self.isSpace(string.character(at: start - 1)) { start -= 1 }
-        guard string.character(at: start) == UInt16(UInt8(ascii: "@")) else { return nil }
+        guard start < caret, string.character(at: start) == UInt16(UInt8(ascii: "@")) else { return nil }
         let range = NSRange(location: start, length: caret - start)
         return FileMention(range: range, query: string.substring(with: range).dropFirst().description)
     }

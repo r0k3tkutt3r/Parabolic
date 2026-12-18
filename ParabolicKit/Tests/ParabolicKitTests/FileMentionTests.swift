@@ -88,6 +88,8 @@ import Testing
         #expect(done.text == "read @parser/notes.txt and fix", "the space after it is already there")
         #expect(done.caret == 23)
         #expect((done.text as NSString).substring(to: done.caret) == "read @parser/notes.txt ")
+        let atEnd = mention.inserting("parser/notes.txt", into: "read @par")
+        #expect(FileMention.typing(in: atEnd.text, caret: atEnd.caret) == nil)
     }
 
     @Test func aPathWithSpacesIsQuoted() throws {
