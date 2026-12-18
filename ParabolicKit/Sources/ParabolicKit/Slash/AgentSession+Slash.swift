@@ -8,7 +8,12 @@ public enum ComposerRequest: Sendable {
 extension AgentSession {
     /// Takes what the user typed: runs it if it's a command, else sends it as a message.
     /// `set` is the harness whose command names the user types.
-    public func submit(_ text: String, commands: SlashTable, set: HarnessKind) -> ComposerRequest? {
+    public func submit(_ text: String, attachments: [Attachment] = [], commands: SlashTable, set: HarnessKind) -> ComposerRequest? {
+        // A command takes no files, so a message with some is always a message.
+        guard attachments.isEmpty else {
+            send(text, attachments: attachments)
+            return nil
+        }
         guard let match = commands.match(text, set: set, target: record.harness) else {
             send(text)
             return nil

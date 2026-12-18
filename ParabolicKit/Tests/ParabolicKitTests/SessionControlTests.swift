@@ -210,6 +210,18 @@ import Testing
         #expect(kept == [shot])
     }
 
+    @Test func aMessageWithFilesIsNeverRunAsACommand() async throws {
+        let fakes = FakeHarnesses()
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        let shot = ParabolicKit.Attachment(url: root.appending(path: "shot.png"))
+        #expect(agent.submit("/compact", attachments: [shot], commands: .bundled, set: .claude) == nil)
+        await eventually({ agent.status == .idle && agent.record.sessionID != nil }, "turn finishes")
+        #expect(fakes.all.first?.calls.withLock { $0.attachments } == [[shot]])
+        #expect(userRows(agent).map(\.text) == ["/compact"])
+    }
+
     @Test func theLatestUsageLimitsAreKeptButNotLogged() async throws {
         let windows = [RateLimitWindow(name: "five_hour", utilization: 0.5, resetsAt: nil, isLimited: false)]
         let fakes = FakeHarnesses(FakeBehavior(turn: { text, session in [.rateLimits(windows)] + FakeBehavior.echo(text, session) }))
