@@ -127,7 +127,7 @@ public struct WorkingTreeDiff: Equatable, Sendable {
         return .hunks([Hunk(header: "@@ -0,0 +1,\(lines.count) @@", lines: rows)])
     }
 
-    private static func git(_ arguments: [String], in folder: URL) async throws -> [String] {
+    static func git(_ arguments: [String], in folder: URL) async throws -> [String] {
         guard let executable = LoginEnvironment.which("git") else { throw Failure(description: "Couldn't find git.") }
         // Even `git status` writes to the index to refresh it, unless told not to take locks; a
         // write would wake the folder watch and reload again.
