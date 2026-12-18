@@ -138,6 +138,8 @@ final class AppSettings {
     var sendKey: SendKey { didSet { save(sendKey, "sendKey") } }
     /// The harness whose slash command names every composer takes.
     var commandSet: HarnessKind { didSet { save(commandSet, "commandSet") } }
+    /// Claude agents' spinners say the verbs Claude's own does ("Marinating") instead of what the agent is doing.
+    var showsClaudeVerbs: Bool { didSet { save(showsClaudeVerbs, "showsClaudeVerbs") } }
     var notifyOn: Set<AgentAlert.Kind> { didSet { save(notifyOn, "notifyOn") } }
     var notificationSound: Bool { didSet { save(notificationSound, "notificationSound") } }
 
@@ -162,6 +164,7 @@ final class AppSettings {
         defaultFolder = load("defaultFolder", URL?.none)
         sendKey = load("sendKey", .commandReturn)
         commandSet = load("commandSet", HarnessKind.allCases[0])
+        showsClaudeVerbs = load("showsClaudeVerbs", false)
         notifyOn = load("notifyOn", Set(AgentAlert.Kind.allCases))
         notificationSound = load("notificationSound", true)
         NSApplication.shared.appearance = appearance.nsAppearance

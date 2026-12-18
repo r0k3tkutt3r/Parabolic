@@ -226,6 +226,13 @@ private struct AgentSettings: View {
                     }
                 }
             }
+            Section {
+                Toggle("Show Claude's spinner verbs", isOn: $settings.showsClaudeVerbs)
+            } footer: {
+                Text("Claude agents say words like \"Marinating\" while they work, as Claude Code does, instead of Thinking or Reading.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Default models") {
                 ForEach(HarnessKind.allCases, id: \.self) { kind in
                     DefaultModelRow(kind: kind)
@@ -248,7 +255,7 @@ private struct AgentSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 450)
+        .frame(height: 540)
     }
 
     private var folderLabel: String {

@@ -5,6 +5,8 @@ import ParabolicKit
 struct RootView: View {
     @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
+    @Environment(AppSettings.self) private var settings
+    @State private var rename = RenameDraft()
 
     var body: some View {
         NavigationSplitView {
@@ -22,12 +24,15 @@ struct RootView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if let focused {
-                        StatusPill(status: focused.status, activity: focused.transcript.activity)
+                        ContextMeter(session: focused)
+                        StatusPill(status: focused.status, activity: focused.transcript.activity,
+                                   verb: focused.activityVerb(enabled: settings.showsClaudeVerbs))
                     }
                     // Split panes each carry their own.
                     if let focused, !isSplit {
                         ChainChips(agent: focused.id)
                         SendOutputMenu(agent: focused.id)
+                        SessionMenu(session: focused)
                         ChangesToggle(agent: focused.id)
                         BrowserToggle(agent: focused.id)
                         RawOutputToggle(pane: store.layout.focused)
@@ -42,6 +47,9 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 820, minHeight: 520)
+        .environment(\.requestRename, RenameRequest { startRename($0) })
+        .renameAlert($rename)
+        .focusedSceneValue(\.renameAgent, RenameAgentAction { id in if let session = store.session(id) { startRename(session) } })
         .focusedSceneValue(\.newAgent, NewAgentAction { startNewChat(in: nil) })
         .focusedSceneValue(store)
     }
@@ -59,6 +67,10 @@ struct RootView: View {
     private var selection: Binding<AgentID?> {
         Binding(get: { store.layout.focusedAgent },
                 set: { id in if let id { store.arrange { $0.show(id) } } })
+    }
+
+    private func startRename(_ session: AgentSession) {
+        rename = RenameDraft(session: session, text: session.record.name)
     }
 
     private func startNewChat(in folder: URL?) {

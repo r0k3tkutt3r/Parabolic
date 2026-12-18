@@ -127,8 +127,14 @@ private struct NewAgentCommand: View {
 
 private struct PaneCommands: View {
     @FocusedValue(AgentStore.self) private var store
+    @FocusedValue(\.renameAgent) private var renameAgent
 
     var body: some View {
+        Divider()
+        Button("Rename Agent…") { if let agent = store?.layout.focusedAgent { renameAgent?.perform(agent) } }
+            .disabled(renameAgent == nil || store?.layout.focusedAgent == nil)
+        Button("Fork Agent") { if let agent = store?.layout.focusedAgent { store?.forkAndOpen(agent) } }
+            .disabled(store?.layout.focusedAgent.flatMap { store?.session($0) }?.status.isMidTurn ?? true)
         Divider()
         Button("Split Right") { store?.split(.row) }
             .keyboardShortcut("d")

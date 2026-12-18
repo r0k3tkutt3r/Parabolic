@@ -19,6 +19,194 @@ extension HarnessKind {
     }
 }
 
+extension HarnessKind {
+    /// Words this harness's own spinner cycles through while it works, shown in place of "Thinking",
+    /// "Reading" and the like when the user asks for them. Empty for a harness with none.
+    var activityVerbs: [String] {
+        switch self {
+        case .claude: Self.claudeVerbs
+        case .codex: []
+        }
+    }
+
+    private static let claudeVerbs = """
+        Osmosing
+        Marinating
+        Transfiguring
+        Mulling
+        Roosting
+        Determining
+        Scampering
+        Contemplating
+        Tinkering
+        Calculating
+        Envisioning
+        Caramelizing
+        Crunching
+        Herding
+        Actualizing
+        Newspapering
+        Undulating
+        Whatchamacalliting
+        Spelunking
+        Metamorphosing
+        Booping
+        Beboppin'
+        Gesticulating
+        Polishing
+        Precipitating
+        Kerfuffling
+        Burrowing
+        Nucleating
+        Brewing
+        Transmogrifying
+        Prestidigitating
+        Wandering
+        Accomplishing
+        Vibing
+        Enchanting
+        Boondoggling
+        Whisking
+        Gallivanting
+        Hyperspacing
+        Hatching
+        Photosynthesizing
+        Clauding
+        Cerebrating
+        Boogieing
+        Pondering
+        Considering
+        Topsy-turvying
+        Swooping
+        Fermenting
+        Zesting
+        Incubating
+        Cultivating
+        Meandering
+        Perambulating
+        Philosophizing
+        Cascading
+        Concocting
+        Hullaballooing
+        Deciphering
+        Dilly-dallying
+        Perusing
+        Slithering
+        Pouncing
+        Galloping
+        Symbioting
+        Ebbing
+        Garnishing
+        Shimmying
+        Fiddle-faddling
+        Reticulating
+        Honking
+        Frosting
+        Tempering
+        Inferring
+        Sprouting
+        Smooshing
+        Doodling
+        Whirring
+        Synthesizing
+        Drizzling
+        Ideating
+        Noodling
+        Thundering
+        Cooking
+        Discombobulating
+        Effecting
+        Bloviating
+        Puzzling
+        Waddling
+        Sock-hopping
+        Quantumizing
+        Proofing
+        Seasoning
+        Composing
+        Catapulting
+        Wrangling
+        Leavening
+        Baking
+        Architecting
+        Mustering
+        Befuddling
+        Stewing
+        Churning
+        Embellishing
+        Ruminating
+        Gitifying
+        Puttering
+        Scurrying
+        Orbiting
+        Whirlpooling
+        Transmuting
+        Lollygagging
+        Fluttering
+        Frolicking
+        Infusing
+        Shenaniganing
+        Razzmatazzing
+        Nebulizing
+        Spinning
+        Flibbertigibbeting
+        Blanching
+        Schlepping
+        Misting
+        Bunning
+        Sketching
+        Manifesting
+        Beaming
+        Imagining
+        Sublimating
+        Julienning
+        Onioning
+        Jitterbugging
+        Pollinating
+        Crafting
+        Twisting
+        Levitating
+        Unfurling
+        Harmonizing
+        Improvising
+        Tomfoolering
+        Crystallizing
+        Pontificating
+        Wibbling
+        Bootstrapping
+        Cogitating
+        Grooving
+        Orchestrating
+        Percolating
+        Gusting
+        Ionizing
+        Actioning
+        Kneading
+        Flummoxing
+        Unraveling
+        Razzle-dazzling
+        Zigzagging
+        Recombobulating
+        Germinating
+        Swirling
+        Channeling
+        Forging
+        Combobulating
+        Skedaddling
+        Warping
+        Finagling
+        Elucidating
+        Billowing
+        Deliberating
+        Simmering
+        Moseying
+        Moonwalking
+        Choreographing
+        Flambéing
+        Sautéing
+        """.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+}
+
 extension AgentStatus {
     var label: String {
         switch self {
@@ -55,6 +243,12 @@ extension AgentActivity {
         case .tool(.compacting): .breathing
         case .tool(.other): .connecting
         }
+    }
+
+    /// The words for this activity: the turn's verb when there is one, except that waiting on the user stays plain.
+    func label(verb: String?) -> String {
+        guard let verb, self != .awaitingApproval else { return label }
+        return verb
     }
 
     var label: String {

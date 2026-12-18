@@ -7,6 +7,8 @@ struct TranscriptView: View {
     var showsRawOutput = false
     let status: AgentStatus
     var activity: AgentActivity?
+    /// What the spinner says in place of the activity's own words, for the turn in progress.
+    var verb: String?
     /// The pending approval Return and Escape answer, if any.
     var keyTargetID: String?
 
@@ -35,7 +37,7 @@ struct TranscriptView: View {
                 if status == .working, activity != .reasoning {
                     let current = activity ?? .thinking
                     ZStack(alignment: .leading) {
-                        ThinkingOrbLabel(current.label + "…", design: current.orb, isPaused: motion.reduced)
+                        ThinkingOrbLabel(current.label(verb: verb) + "…", design: current.orb, isPaused: motion.reduced)
                             .font(type.secondary)
                             .foregroundStyle(theme[.textSecondary])
                             .id(current.orb)

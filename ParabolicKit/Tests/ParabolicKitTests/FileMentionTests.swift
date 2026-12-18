@@ -71,4 +71,27 @@ import Testing
         try process.run()
         process.waitUntilExit()
     }
+
+    @Test func theWordAtTheCaretIsAMentionOnlyWhenItStartsWithAt() {
+        #expect(FileMention.typing(in: "look at @Sources/Mo", caret: 19)?.query == "Sources/Mo")
+        #expect(FileMention.typing(in: "look at @", caret: 9)?.query == "")
+        #expect(FileMention.typing(in: "mail me@example.com", caret: 19) == nil, "an address isn't a mention")
+        #expect(FileMention.typing(in: "@a and more", caret: 11) == nil, "the caret is past the mention")
+        #expect(FileMention.typing(in: "see @ab and @cd", caret: 7)?.query == "ab", "a mention before the caret's end is edited in place")
+        #expect(FileMention.typing(in: "", caret: 0) == nil)
+    }
+
+    @Test func pickingAFileReplacesTheMentionAndMovesTheCaretPastIt() throws {
+        let text = "read @par and fix"
+        let mention = try #require(FileMention.typing(in: text, caret: 9))
+        let done = mention.inserting("parser/notes.txt", into: text)
+        #expect(done.text == "read @parser/notes.txt and fix", "the space after it is already there")
+        #expect(done.caret == 23)
+        #expect((done.text as NSString).substring(to: done.caret) == "read @parser/notes.txt ")
+    }
+
+    @Test func aPathWithSpacesIsQuoted() throws {
+        let mention = try #require(FileMention.typing(in: "@my", caret: 3))
+        #expect(mention.inserting("my notes.md", into: "@my").text == "@\"my notes.md\" ")
+    }
 }

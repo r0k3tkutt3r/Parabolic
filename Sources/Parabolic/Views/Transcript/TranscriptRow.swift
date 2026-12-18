@@ -50,7 +50,8 @@ struct RowContext: Equatable {
         case .assistant, .reasoning: .prose
         case .tool: .step
         case .approval(let card): card.state == .pending ? .other : .step
-        case .question, .plan: .other
+        case .question(let card): card.state == .pending ? .other : .step
+        case .plan: .other
         case .turnEnd: .end
         case .notice: .notice
         case .failure, .unknown: .other
@@ -110,18 +111,8 @@ struct TranscriptRow: View, Equatable {
 
     @ViewBuilder private func row(_ item: TranscriptItem) -> some View {
         switch item {
-        case .user(_, let text, _):
-            HStack(spacing: 0) {
-                Spacer(minLength: 80)
-                Text(text)
-                    .font(type.body)
-                    .lineSpacing(type.bodyLineSpacing)
-                    .foregroundStyle(theme[.userBubbleText])
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(theme[.userBubble], in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            }
+        case .user(let id, let text, let attachments):
+            UserMessageRow(id: id, text: text, attachments: attachments)
         case .assistant(_, let text, _):
             MarkdownView(text: text)
                 .textSelection(.enabled)
@@ -132,8 +123,11 @@ struct TranscriptRow: View, Equatable {
         case .approval(let card):
             ApprovalCardView(card: card, isKeyTarget: isKeyTarget)
                 .timelineRail(up: context.linkUp, down: context.linkDown)
-        case .question, .plan:
-            EmptyView()
+        case .question(let card):
+            QuestionCardView(card: card)
+                .timelineRail(up: context.linkUp, down: context.linkDown)
+        case .plan(let card):
+            PlanCardView(card: card)
         case .turnEnd(_, let summary):
             TurnEndRow(summary: summary)
         case .failure(_, let message):
@@ -266,7 +260,23 @@ private struct ToolStep: View {
     var body: some View {
         let title = OutputFilter.title(of: card, raw: raw)
         Group {
-            if let editedPath {
+            if !card.children.isEmpty {
+                DisclosureStep {
+                    StepHeader(symbol: card.symbol(raw: raw), name: title.name, detail: title.detail,
+                               count: card.children.count == 1 ? "1 step" : "\(card.children.count) steps",
+                               state: StepState(card), isExpanded: $0)
+                } content: {
+                    VStack(alignment: .leading, spacing: Timeline.reach) {
+                        ForEach(Array(card.children.enumerated()), id: \.element.call.id) { index, child in
+                            ToolStep(card: child, linkUp: index > 0, linkDown: index < card.children.count - 1)
+                        }
+                        if case .text(let text) = OutputFilter.output(of: card, raw: raw), !text.isEmpty {
+                            outputBox.padding(.top, Timeline.reach)
+                        }
+                    }
+                    .padding(.leading, Timeline.tile + 10)
+                }
+            } else if let editedPath {
                 Button { showChange(editedPath) } label: {
                     StepHeader(symbol: card.symbol(raw: raw), name: title.name, detail: title.detail, state: StepState(card),
                                accessory: "plus.forwardslash.minus")
@@ -282,16 +292,19 @@ private struct ToolStep: View {
                 DisclosureStep {
                     StepHeader(symbol: card.symbol(raw: raw), name: title.name, detail: title.detail, state: StepState(card), isExpanded: $0)
                 } content: {
-                    output
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme[.cardStroke]))
-                        .padding(.leading, Timeline.tile + 10)
+                    outputBox.padding(.leading, Timeline.tile + 10)
                 }
             }
         }
         .timelineRail(up: linkUp, down: linkDown)
+    }
+
+    private var outputBox: some View {
+        output
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme[.cardStroke]))
     }
 
     @ViewBuilder private var output: some View {

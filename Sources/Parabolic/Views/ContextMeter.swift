@@ -1,0 +1,74 @@
+import SwiftUI
+import ParabolicKit
+
+extension [TranscriptItem] {
+    /// What the newest finished turn cost, when the harness said.
+    var lastTurnCost: Double? {
+        for item in reversed() {
+            if case .turnEnd(_, let summary) = item { return summary.costUSD }
+        }
+        return nil
+    }
+}
+
+/// How full the agent's context window is: a ring and a percentage, with the tokens and the last
+/// turn's cost in its tooltip. Absent until the harness has reported usage.
+struct ContextMeter: View {
+    let session: AgentSession
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+    @Environment(\.motion) private var motion
+
+    var body: some View {
+        if let usage = session.transcript.contextUsage {
+            let fraction = usage.fraction
+            HStack(spacing: 5) {
+                if let fraction {
+                    Ring(fraction: fraction, tint: tint(fraction))
+                        .frame(width: 13, height: 13)
+                    Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+                } else {
+                    Text(usage.usedTokens.formatted(.number.notation(.compactName)))
+                }
+            }
+            .font(type.caption.weight(.medium).monospacedDigit())
+            .foregroundStyle(theme[fraction.map(tint) ?? .textSecondary])
+            .animation(motion.spring, value: fraction)
+            .fixedSize()
+            .help(tooltip(usage))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Context")
+            .accessibilityValue(tooltip(usage))
+        }
+    }
+
+    /// Quiet until the window is nearly full.
+    private func tint(_ fraction: Double) -> ColorToken {
+        fraction >= 0.95 ? .errorTint : fraction >= 0.8 ? .statusAwaiting : .textSecondary
+    }
+
+    private func tooltip(_ usage: ContextUsage) -> String {
+        var lines = [usage.windowTokens.map { "\(usage.usedTokens.formatted()) of \($0.formatted()) tokens used" }
+                     ?? "\(usage.usedTokens.formatted()) tokens used"]
+        if let cost = session.transcript.items.lastTurnCost {
+            lines.append("Last turn: " + cost.formatted(.currency(code: "USD").precision(.fractionLength(2...4))))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private struct Ring: View {
+        let fraction: Double
+        let tint: ColorToken
+        @Environment(\.theme) private var theme
+
+        var body: some View {
+            ZStack {
+                Circle().stroke(theme[.cardStroke], lineWidth: 2)
+                Circle()
+                    .trim(from: 0, to: max(fraction, 0.02))
+                    .stroke(theme[tint == .textSecondary ? .accent : tint], style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+        }
+    }
+}

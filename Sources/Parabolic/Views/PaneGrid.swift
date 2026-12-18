@@ -208,6 +208,7 @@ private struct PaneHeader: View {
     let session: AgentSession?
     let isFocused: Bool
     @Environment(AgentStore.self) private var store
+    @Environment(AppSettings.self) private var settings
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @State private var hovering = false
@@ -247,8 +248,10 @@ private struct PaneHeader: View {
             Spacer(minLength: 4)
             HStack(spacing: 4) {
                 if let session {
+                    ContextMeter(session: session)
                     ChainChips(agent: session.id, showsNames: showsChainNames)
                     headerIcon(SendOutputMenu(agent: session.id).menuStyle(.button), isOn: false)
+                    headerIcon(SessionMenu(session: session).menuStyle(.button), isOn: false)
                     headerToggle(ChangesToggle(agent: session.id), isOn: store.layout.shows(.diff(folder: session.folder)))
                     headerToggle(BrowserToggle(agent: session.id), isOn: store.layout.shows(.browser(session.id)))
                     headerToggle(RawOutputToggle(pane: pane), isOn: pane.showsRawOutput)
@@ -307,7 +310,9 @@ private struct PaneHeader: View {
 
     private func stateLabel(_ session: AgentSession) -> String {
         if !isFocused, let attention = Attention(session) { return attention.label }
-        if session.status == .working, let activity = session.transcript.activity { return activity.label + "…" }
+        if session.status == .working, let activity = session.transcript.activity {
+            return activity.label(verb: session.activityVerb(enabled: settings.showsClaudeVerbs)) + "…"
+        }
         return session.status.label
     }
 

@@ -37,10 +37,10 @@ struct ApprovalCardView: View {
         case .pending:
             PendingApprovalCard(approval: card.approval, isKeyTarget: isKeyTarget)
         case .decided(let decision):
-            ApprovalRecord(approval: card.approval, symbol: decision.symbol, label: decision.recordLabel,
-                           tint: decision == .deny ? .errorTint : .textTertiary)
+            CardRecordLine(symbol: decision.symbol, label: decision.recordLabel, detail: card.approval.recordDetail,
+                           tint: decision == .deny ? .errorTint : nil)
         case .expired:
-            ApprovalRecord(approval: card.approval, symbol: "clock.badge.xmark", label: "Not answered", tint: .textTertiary)
+            CardRecordLine(symbol: "clock.badge.xmark", label: "Not answered", detail: card.approval.recordDetail)
         }
     }
 }
@@ -110,21 +110,22 @@ private struct PendingApprovalCard: View {
 }
 
 /// What a card collapses to once it is decided or lapses: a step on the tool timeline.
-private struct ApprovalRecord: View {
-    let approval: Approval
+struct CardRecordLine: View {
     let symbol: String
     let label: String
-    let tint: ColorToken
+    var detail = ""
+    /// Only the error tint changes the tile; any other record stays quiet.
+    var tint: ColorToken?
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
     var body: some View {
         HStack(spacing: 10) {
-            IconTile(symbol: symbol, size: Timeline.tile, tint: tint == .errorTint ? tint : nil)
+            IconTile(symbol: symbol, size: Timeline.tile, tint: tint)
             Text(label)
                 .font(type.secondary)
                 .foregroundStyle(theme[.textSecondary])
-            Text("\(approval.tool)  \(approval.summary)")
+            Text(detail)
                 .font(type.codeSmall)
                 .foregroundStyle(theme[.textTertiary])
                 .lineLimit(1)
@@ -133,6 +134,10 @@ private struct ApprovalRecord: View {
         .padding(.vertical, Timeline.headerPadding)
         .accessibilityElement(children: .combine)
     }
+}
+
+private extension Approval {
+    var recordDetail: String { "\(tool)  \(summary)" }
 }
 
 private extension ApprovalDecision {

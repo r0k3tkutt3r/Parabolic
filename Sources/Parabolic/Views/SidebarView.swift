@@ -23,6 +23,8 @@ struct SidebarView: View {
                                  detail: detail(for: session))
                             .tag(session.id)
                             .contextMenu {
+                                SessionControlButtons(session: session)
+                                Divider()
                                 Button("Remove Agent", systemImage: "trash", role: .destructive) {
                                     pendingRemoval = session
                                 }
@@ -102,7 +104,8 @@ struct SidebarView: View {
     /// the user asked, so agents are told apart by their work rather than their names.
     private func detail(for session: AgentSession) -> AgentRow.Detail {
         switch session.status {
-        case .working: return .activity(session.transcript.activity ?? .thinking)
+        case .working:
+            return .activity(session.transcript.activity ?? .thinking, verb: session.activityVerb(enabled: settings.showsClaudeVerbs))
         case .awaitingApproval: return .status("Needs your approval")
         case .error: return .status("Stopped with an error")
         case .idle, .finished:
@@ -174,7 +177,7 @@ private struct WorkspaceHeader: View {
 struct AgentRow: View {
     enum Detail: Equatable {
         case status(String)
-        case activity(AgentActivity)
+        case activity(AgentActivity, verb: String? = nil)
         case prompt(String)
     }
 
@@ -200,8 +203,8 @@ struct AgentRow: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(theme[attention?.token ?? status.colorToken])
                         .lineLimit(1)
-                case .activity(let activity):
-                    ThinkingOrbLabel(activity.label + "…", design: activity.orb, size: .small, diameter: 12,
+                case .activity(let activity, let verb):
+                    ThinkingOrbLabel(activity.label(verb: verb) + "…", design: activity.orb, size: .small, diameter: 12,
                                      isPaused: motion.reduced)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(theme[status.colorToken])

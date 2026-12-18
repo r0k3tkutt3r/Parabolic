@@ -64,8 +64,15 @@ struct AgentAvatar: View {
 struct StatusPill: View {
     let status: AgentStatus
     var activity: AgentActivity? = nil
+    /// The turn's spinner verb, in place of "Working".
+    var verb: String? = nil
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
+
+    private var text: String {
+        guard status == .working, let activity, let verb, activity != .awaitingApproval else { return status.label }
+        return verb + "…"
+    }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -77,7 +84,7 @@ struct StatusPill: View {
                     .fill(theme[status.colorToken])
                     .frame(width: 7, height: 7)
             }
-            Text(status.label)
+            Text(text)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(theme[.textSecondary])
         }
