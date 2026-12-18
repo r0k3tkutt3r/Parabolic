@@ -123,7 +123,8 @@ struct ComposerView: View {
         let typed = query.typed.lowercased()
         let skillRows: [Suggestion] = skillOptions.options.compactMap { option in
             let name = option.name.lowercased()
-            guard !name.isEmpty, name.hasPrefix(typed), seen.insert(String(query.prefix) + name).inserted else { return nil }
+            guard !name.isEmpty, typed.isEmpty || name.contains(typed),
+                  seen.insert(String(query.prefix) + name).inserted else { return nil }
             return .skill(option, query)
         }
         return commandRows + skillRows
