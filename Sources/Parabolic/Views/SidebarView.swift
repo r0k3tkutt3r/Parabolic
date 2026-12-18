@@ -108,7 +108,7 @@ struct SidebarView: View {
         case .idle, .finished:
             if session.hasUnseenResult { return .status(Attention.finished.label) }
             for item in session.transcript.items.reversed() {
-                if case .user(_, let text) = item { return .prompt(text) }
+                if case .user(_, let text, _) = item { return .prompt(text) }
             }
             return .prompt("\(session.record.model) · no messages yet")
         }

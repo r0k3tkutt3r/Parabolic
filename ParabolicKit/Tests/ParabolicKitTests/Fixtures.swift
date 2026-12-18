@@ -22,12 +22,12 @@ enum Fixture {
 func label(_ event: AgentEvent) -> String {
     switch event {
     case .sessionStarted(let ref, let model): "session \(ref.id) \(model)"
-    case .userMessage(_, let text): "user \(text)"
+    case .userMessage(_, let text, let attachments): "user \(text)" + (attachments ?? []).map { " +\($0.url.lastPathComponent)" }.joined()
     case .assistantDelta(let id, _): "delta \(id)"
     case .assistantMessage(let id, let text): "message \(id) \(text)"
     case .reasoningDelta(let id, _): "reasoning \(id)"
     case .reasoningMessage(let id, let text): "reasoningMessage \(id) \(text)"
-    case .toolStarted(let call): "tool \(call.id) \(call.name) \(call.summary)"
+    case .toolStarted(let call): "tool \(call.id) \(call.name) \(call.summary)" + (call.parentID.map { " in \($0)" } ?? "")
     case .toolOutput(let id, _): "toolOutput \(id)"
     case .toolFinished(let id, let result): "toolFinished \(id) error=\(result.isError)"
     case .fileChange(_, let path, _): "fileChange \(path)"
@@ -41,12 +41,22 @@ func label(_ event: AgentEvent) -> String {
     case .notice(let text): "notice \(text)"
     case .cleared: "cleared"
     case .fastMode(let status): "fastMode on=\(status.isOn) \(status.unavailableReason ?? "")"
+    case .questionAsked(let q): "question \(q.id.raw) " + q.items.map { "\($0.prompt) [\($0.options.map(\.label).joined(separator: "|"))]" }.joined(separator: "; ")
+    case .questionResolved(let id, let answers): "questionResolved \(id.raw) \(answers.map { "\($0)" } ?? "declined")"
+    case .planProposed(let plan): "plan \(plan.id) \(plan.reply)"
+    case .planResolved(let id, let decision): "planResolved \(id) \(decision?.rawValue ?? "expired")"
+    case .todos(let items): "todos " + items.map { "\($0.id):\($0.title):\($0.status.rawValue)" }.joined(separator: ", ")
+    case .contextUsage(let usage): "context \(usage.usedTokens)/\(usage.windowTokens.map(String.init) ?? "?")"
+    case .rateLimits(let windows): "rateLimits " + windows.map { "\($0.name)=\($0.utilization)" }.joined(separator: " ")
+    case .rewound(let item): "rewound \(item)"
     }
 }
 
-func isDelta(_ event: AgentEvent) -> Bool {
+/// Streaming deltas, and the readings of meters (context, usage limits) that arrive between rows;
+/// assertions about a turn's sequence of rows skip them.
+func isIncidental(_ event: AgentEvent) -> Bool {
     switch event {
-    case .assistantDelta, .reasoningDelta: true
+    case .assistantDelta, .reasoningDelta, .contextUsage, .rateLimits: true
     default: false
     }
 }

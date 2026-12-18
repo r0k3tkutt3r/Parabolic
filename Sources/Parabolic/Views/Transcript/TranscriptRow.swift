@@ -50,6 +50,7 @@ struct RowContext: Equatable {
         case .assistant, .reasoning: .prose
         case .tool: .step
         case .approval(let card): card.state == .pending ? .other : .step
+        case .question, .plan: .other
         case .turnEnd: .end
         case .notice: .notice
         case .failure, .unknown: .other
@@ -109,7 +110,7 @@ struct TranscriptRow: View, Equatable {
 
     @ViewBuilder private func row(_ item: TranscriptItem) -> some View {
         switch item {
-        case .user(_, let text):
+        case .user(_, let text, _):
             HStack(spacing: 0) {
                 Spacer(minLength: 80)
                 Text(text)
@@ -131,6 +132,8 @@ struct TranscriptRow: View, Equatable {
         case .approval(let card):
             ApprovalCardView(card: card, isKeyTarget: isKeyTarget)
                 .timelineRail(up: context.linkUp, down: context.linkDown)
+        case .question, .plan:
+            EmptyView()
         case .turnEnd(_, let summary):
             TurnEndRow(summary: summary)
         case .failure(_, let message):

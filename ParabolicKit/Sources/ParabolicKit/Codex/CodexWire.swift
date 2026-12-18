@@ -110,7 +110,12 @@ struct ClientInfo: Encodable {
 }
 
 struct InitializeParams: Encodable {
+    struct Capabilities: Encodable {
+        /// Plan mode, questions, and forking up to a turn are experimental.
+        let experimentalApi = true
+    }
     let clientInfo: ClientInfo
+    let capabilities = Capabilities()
 }
 
 struct ThreadStartParams: Encodable {
@@ -136,17 +141,43 @@ struct ThreadResumeParams: Encodable {
     let excludeTurns = true
 }
 
-struct TextInput: Encodable {
-    let type = "text"
-    let text: String
+struct ThreadForkParams: Encodable {
+    let threadId: String
+    /// nil copies every turn.
+    let lastTurnId: String?
+    let cwd: String
+    let approvalPolicy: String
+    let approvalsReviewer: String
+    let sandbox: String
+    let config: JSONValue?
+    let developerInstructions: String?
+    let excludeTurns = true
+}
+
+struct ThreadNameParams: Encodable {
+    let threadId: String
+    let name: String
+}
+
+/// One part of a user message.
+struct InputItem: Encodable, Equatable {
+    let type: String
+    var text: String?
+    var path: String?
+
+    static func text(_ text: String) -> InputItem { InputItem(type: "text", text: text) }
+    static func localImage(_ url: URL) -> InputItem { InputItem(type: "localImage", path: url.path) }
 }
 
 struct TurnStartParams: Encodable {
     let threadId: String
-    let input: [TextInput]
+    let input: [InputItem]
+    var model: String?
     var effort: String?
     var approvalPolicy: String?
     var approvalsReviewer: String?
+    /// The mode sticks to the thread, so every turn says which one it runs in.
+    var collaborationMode: JSONValue?
 }
 
 struct ReviewStartParams: Encodable {
@@ -161,7 +192,7 @@ struct ReviewStartParams: Encodable {
 struct TurnSteerParams: Encodable {
     let threadId: String
     let expectedTurnId: String
-    let input: [TextInput]
+    let input: [InputItem]
 }
 
 struct TurnParams: Encodable {
@@ -179,6 +210,12 @@ struct ModelListParams: Encodable {
 
 struct ApprovalResponse: Encodable {
     let decision: String
+}
+
+/// Item id to what the user picked or typed; empty when they declined.
+struct UserInputResponse: Encodable {
+    struct Answer: Encodable { let answers: [String] }
+    let answers: [String: Answer]
 }
 
 /// Answers an MCP elicitation, the form an MCP tool's approval takes.
@@ -254,8 +291,12 @@ struct TokenUsageNotification: Decodable {
         struct Breakdown: Decodable {
             let inputTokens: Int
             let outputTokens: Int
+            let totalTokens: Int?
         }
         let total: Breakdown
+        /// The latest request alone, which is what fills the context.
+        let last: Breakdown?
+        let modelContextWindow: Int?
     }
     let tokenUsage: Usage
 }
@@ -396,6 +437,23 @@ struct GoalNotification: Decodable {
         let status: String
     }
     let goal: Goal
+}
+
+/// The agent's questions for the user.
+struct UserInputRequest: Decodable {
+    struct Question: Decodable {
+        struct Option: Decodable {
+            let label: String
+            let description: String?
+        }
+        let id: String
+        let header: String?
+        let question: String
+        let isOther: Bool?
+        let options: [Option]?
+    }
+    let turnId: String
+    let questions: [Question]
 }
 
 struct ServerRequestResolved: Decodable {

@@ -19,6 +19,16 @@ import Testing
         #expect(result?.body == "Finished: Renamed the helper.")
     }
 
+    @Test func aQuestionOrAPlanTheAgentWaitsOnAlertsLikeAnApproval() {
+        let question = Question(id: ApprovalID("q"), items: [Question.Item(id: "Which?", header: "", prompt: "Which file?", options: [])])
+        #expect(alert(.questionAsked(question))?.kind == .approval)
+        #expect(alert(.questionAsked(question))?.body == "Has a question: Which file?")
+        let plan = ProposedPlan(id: "p", text: "# Add plan.txt\n\n1. Write it", reply: .request)
+        #expect(alert(.planProposed(plan))?.body == "Plan ready: Add plan.txt")
+        let afterTurn = ProposedPlan(id: "p", text: "# Add plan.txt", reply: .message("Implement the plan."))
+        #expect(alert(.planProposed(afterTurn)) == nil, "the turn's end alerts instead")
+    }
+
     @Test func blankLinesBeforeTheFirstLineAreSkipped() {
         #expect(finished("\n  \n\t Done.  \nMore")?.body == "Finished: Done.")
     }

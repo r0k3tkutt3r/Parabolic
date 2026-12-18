@@ -235,7 +235,7 @@ private struct AgentSettings: View {
                 ForEach(HarnessKind.allCases, id: \.self) { kind in
                     Picker(kind.displayName, selection: Binding(get: { settings.defaultMode(for: kind) },
                                                                 set: { settings.defaultModes[kind] = $0 })) {
-                        ForEach(PermissionMode.allCases, id: \.self) { Text(kind.label(for: $0)).tag($0) }
+                        ForEach(kind.permissionModes, id: \.self) { Text(kind.label(for: $0)).tag($0) }
                     }
                     .pickerStyle(.segmented)
                 }

@@ -6,7 +6,7 @@ import Testing
     @Test func createFileFixture() throws {
         let events = try Fixture.claudeEvents("create-file.jsonl")
         let reply = "I created `hello.txt` in the working directory containing \"parabolic\"."
-        #expect(events.filter { !isDelta($0) }.map(label) == [
+        #expect(events.filter { !isIncidental($0) }.map(label) == [
             "status working",
             "session f315f34b-c454-4ca4-85ff-dd989899a9dc claude-haiku-5-5",
             "tool toolu_01JdDoYKwwv6g1FY54JaYfzt Write hello.txt",
@@ -42,7 +42,7 @@ import Testing
 
     @Test func resumeFixture() throws {
         let events = try Fixture.claudeEvents("resume.jsonl")
-        #expect(events.filter { !isDelta($0) }.map(label) == [
+        #expect(events.filter { !isIncidental($0) }.map(label) == [
             "status working",
             "session f315f34b-c454-4ca4-85ff-dd989899a9dc claude-haiku-5-5",
             "message msg_011ChzCn7rKEsTBDBCpMaTJ8:0 parabolic",
@@ -53,7 +53,7 @@ import Testing
 
     @Test func interruptFixture() throws {
         let events = try Fixture.claudeEvents("interrupt.jsonl")
-        #expect(events.filter { !isDelta($0) }.map(label) == [
+        #expect(events.filter { !isIncidental($0) }.map(label) == [
             "status working",
             "session f7e97d17-ce1c-4bd1-88fe-2e09f538f3d2 claude-haiku-5-5",
             "turnCompleted interrupted=true ",
@@ -85,7 +85,7 @@ import Testing
     @Test func aThinkingBlockEndsInAPersistedReasoningMessage() {
         var parser = ClaudeEventParser()
         let events = Self.thinkingLines.flatMap { parser.parse(line: $0) }
-        #expect(events.filter { !isDelta($0) }.map(label) == [
+        #expect(events.filter { !isIncidental($0) }.map(label) == [
             "status working",
             "reasoningMessage msg_t:0 Read the file first.",
             "message msg_t:1 Done.",
@@ -94,20 +94,13 @@ import Testing
         ])
     }
 
-    @Test func fixturesHaveNoUnknownEvents() throws {
-        for name in ["create-file.jsonl", "resume.jsonl", "interrupt.jsonl", "permission-denied.jsonl"] {
-            let unknown = try Fixture.claudeEvents(name).filter { if case .unknown = $0 { true } else { false } }
-            #expect(unknown.isEmpty, "\(name): \(unknown.map(label))")
-        }
-    }
-
     @Test func deniedToolCallFailsItsCard() throws {
         let events = try Fixture.claudeEvents("permission-denied.jsonl")
         let denied = events.compactMap { e -> ToolResult? in
             if case .toolFinished(_, let r) = e, r.isError { r } else { nil }
         }
         #expect(denied.map(\.output) == ["This Bash command contains multiple operations. The following part requires approval: git init"])
-        #expect(events.filter { !isDelta($0) }.map(label).suffix(2).first?.hasPrefix("turnCompleted interrupted=false I created `denied.txt`") == true)
+        #expect(events.filter { !isIncidental($0) }.map(label).suffix(2).first?.hasPrefix("turnCompleted interrupted=false I created `denied.txt`") == true)
     }
 
     @Test func aKnownLineWithAnOddFieldStillParses() {

@@ -57,7 +57,7 @@ private struct PermissionPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionTitle("Permissions")
-            ForEach(Array(PermissionMode.allCases.enumerated()), id: \.element) { index, mode in
+            ForEach(Array(choice.harness.permissionModes.enumerated()), id: \.element) { index, mode in
                 PickerRow(shortcut: index + 1, action: { choice.set(mode); dismiss() }) {
                     HStack(spacing: 10) {
                         Image(systemName: mode.symbol).frame(width: 18).foregroundStyle(theme[.textSecondary])
@@ -89,6 +89,8 @@ extension PermissionMode {
     var symbol: String {
         switch self {
         case .default: "hand.raised"
+        case .acceptEdits: "pencil"
+        case .plan: "list.bullet.clipboard"
         case .auto: "checkmark.shield"
         }
     }
@@ -96,6 +98,8 @@ extension PermissionMode {
     var explanation: String {
         switch self {
         case .default: "You approve commands and edits before they run"
+        case .acceptEdits: "Edits go ahead; you approve commands"
+        case .plan: "The agent plans first, then asks you to approve the plan"
         case .auto: "An automatic reviewer judges each action's risk"
         }
     }

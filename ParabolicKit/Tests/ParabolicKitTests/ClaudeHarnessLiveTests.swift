@@ -88,7 +88,7 @@ struct ClaudeHarnessLiveTests {
     /// Non-delta events up to and including the turn's closing idle status. Allows every prompt.
     private func collectTurn(_ harness: ClaudeHarness) async -> [AgentEvent] {
         var seen: [AgentEvent] = []
-        for await event in harness.events where !isDelta(event) {
+        for await event in harness.events where !isIncidental(event) {
             seen.append(event)
             if case .approvalRequested(let approval) = event { try? await harness.respond(to: approval.id, .allowOnce) }
             if case .turnCompleted = event { continue }

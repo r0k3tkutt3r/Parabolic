@@ -4,19 +4,33 @@ public enum HarnessKind: String, Codable, CodingKeyRepresentable, Sendable, Case
     case claude, codex
 }
 
-/// Who answers when the agent wants to do something that needs permission.
+/// Who answers when the agent wants to do something that needs permission. Raw values are the Claude CLI's.
 public enum PermissionMode: String, Codable, Sendable, CaseIterable {
     /// The user, through an approval card.
     case `default`
+    /// File edits go ahead; anything else asks.
+    case acceptEdits
+    /// The agent only reads and plans, then proposes the plan for approval.
+    case plan
     /// The harness itself, by judging the risk.
     case auto
 }
 
 extension HarnessKind {
+    /// The modes this harness offers, in picker order.
+    public var permissionModes: [PermissionMode] {
+        switch self {
+        case .claude: PermissionMode.allCases
+        case .codex: [.default, .plan, .auto]
+        }
+    }
+
     /// The mode by the name the harness's own app gives it.
     public func label(for mode: PermissionMode) -> String {
         switch (mode, self) {
         case (.default, _): "Ask first"
+        case (.acceptEdits, _): "Accept edits"
+        case (.plan, _): "Plan mode"
         case (.auto, .claude): "Auto mode"
         case (.auto, .codex): "Approve for me"
         }
@@ -57,6 +71,8 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     public var permissionMode: PermissionMode?
     /// The page the agent's browser was last on.
     public var browserURL: URL?
+    /// Where the next connection's conversation comes from, until the new session reports itself.
+    public var branch: SessionBranch?
     /// Other agents' messages that came mid-turn, kept here so quitting doesn't lose them. They start
     /// the next turn, and show once they do.
     var inbox: [AgentMessage]?
@@ -80,6 +96,14 @@ public struct SessionRef: Hashable, Codable, Sendable {
     public init(id: String) { self.id = id }
 }
 
+/// Where a new connection's conversation comes from: a copy of another session's history.
+public struct SessionBranch: Hashable, Codable, Sendable {
+    public let from: SessionRef
+    /// The checkpoint the copy ends at; nil copies the whole history.
+    public let upTo: String?
+    public init(from: SessionRef, upTo: String? = nil) { self.from = from; self.upTo = upTo }
+}
+
 public struct ToolCall: Hashable, Codable, Sendable {
     public let id: String
     public let name: String
@@ -87,8 +111,10 @@ public struct ToolCall: Hashable, Codable, Sendable {
     public let inputJSON: String
     /// One-line human summary (a path, a command), computed by the harness so views stay harness-agnostic.
     public let summary: String
-    public init(id: String, name: String, inputJSON: String, summary: String) {
-        self.id = id; self.name = name; self.inputJSON = inputJSON; self.summary = summary
+    /// The call of the subagent that made this one; nil for the agent's own calls.
+    public let parentID: String?
+    public init(id: String, name: String, inputJSON: String, summary: String, parentID: String? = nil) {
+        self.id = id; self.name = name; self.inputJSON = inputJSON; self.summary = summary; self.parentID = parentID
     }
 }
 
@@ -126,17 +152,123 @@ public struct TurnSummary: Hashable, Codable, Sendable {
     public let costUSD: Double?
     public let durationMs: Int?
     public let interrupted: Bool
+    /// Where the conversation stood when the turn ended, for a branch that keeps only up to here.
+    public let checkpoint: String?
     public init(finalText: String, inputTokens: Int? = nil, outputTokens: Int? = nil,
-                costUSD: Double? = nil, durationMs: Int? = nil, interrupted: Bool = false) {
+                costUSD: Double? = nil, durationMs: Int? = nil, interrupted: Bool = false, checkpoint: String? = nil) {
         self.finalText = finalText; self.inputTokens = inputTokens; self.outputTokens = outputTokens
-        self.costUSD = costUSD; self.durationMs = durationMs; self.interrupted = interrupted
+        self.costUSD = costUSD; self.durationMs = durationMs; self.interrupted = interrupted; self.checkpoint = checkpoint
+    }
+}
+
+/// A file the user attached to a message.
+public struct Attachment: Hashable, Codable, Sendable {
+    public let url: URL
+    /// Sent as an image the model sees; any other file is named by its path.
+    public var isImage: Bool
+    public init(url: URL, isImage: Bool? = nil) {
+        self.url = url
+        self.isImage = isImage ?? Self.imageTypes.keys.contains(url.pathExtension.lowercased())
+    }
+
+    /// The image types both harnesses take, by extension.
+    static let imageTypes = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"]
+}
+
+/// How full the model's context window is.
+public struct ContextUsage: Hashable, Codable, Sendable {
+    public let usedTokens: Int
+    /// nil when the harness doesn't say.
+    public let windowTokens: Int?
+    public init(usedTokens: Int, windowTokens: Int?) { self.usedTokens = usedTokens; self.windowTokens = windowTokens }
+
+    /// From 0 to 1; nil without a window size.
+    public var fraction: Double? {
+        windowTokens.flatMap { $0 > 0 ? min(Double(usedTokens) / Double($0), 1) : nil }
+    }
+}
+
+/// One entry of the agent's own checklist.
+public struct TodoItem: Hashable, Codable, Sendable, Identifiable {
+    public enum Status: String, Codable, Sendable { case pending, inProgress, completed }
+    public let id: String
+    public var title: String
+    public var status: Status
+    public init(id: String, title: String, status: Status = .pending) { self.id = id; self.title = title; self.status = status }
+}
+
+/// Questions the agent asks the user, each with options to pick from.
+public struct Question: Hashable, Codable, Sendable {
+    /// The request the answers go back to.
+    public let id: ApprovalID
+    public let items: [Item]
+
+    public struct Item: Hashable, Codable, Sendable {
+        public let id: String
+        /// A short label for the question.
+        public let header: String
+        public let prompt: String
+        public let options: [Option]
+        public let multiSelect: Bool
+        /// The user may type an answer of their own.
+        public let allowsOther: Bool
+        public init(id: String, header: String, prompt: String, options: [Option], multiSelect: Bool = false, allowsOther: Bool = true) {
+            self.id = id; self.header = header; self.prompt = prompt; self.options = options
+            self.multiSelect = multiSelect; self.allowsOther = allowsOther
+        }
+    }
+
+    public struct Option: Hashable, Codable, Sendable {
+        public let label: String
+        public let detail: String
+        public init(label: String, detail: String = "") { self.label = label; self.detail = detail }
+    }
+
+    public init(id: ApprovalID, items: [Item]) { self.id = id; self.items = items }
+}
+
+/// Item id to the labels picked, or the text the user typed.
+public typealias QuestionAnswers = [String: [String]]
+
+/// A plan the agent wants approved before it carries it out.
+public struct ProposedPlan: Hashable, Codable, Sendable {
+    public let id: String
+    /// Markdown.
+    public let text: String
+    public let reply: Reply
+
+    public enum Reply: Hashable, Codable, Sendable {
+        /// The harness is waiting on the decision.
+        case request
+        /// The turn is over; approving leaves plan mode and sends this message.
+        case message(String)
+    }
+
+    public init(id: String, text: String, reply: Reply) { self.id = id; self.text = text; self.reply = reply }
+}
+
+public enum PlanDecision: String, Codable, Sendable {
+    case approve, keepPlanning
+}
+
+/// One of the account's usage limits, as the harness last reported it.
+public struct RateLimitWindow: Hashable, Codable, Sendable {
+    /// The harness's name for the window, such as `five_hour`.
+    public let name: String
+    /// From 0 to 1.
+    public let utilization: Double
+    public let resetsAt: Date?
+    public let isLimited: Bool
+    public init(name: String, utilization: Double, resetsAt: Date?, isLimited: Bool) {
+        self.name = name; self.utilization = utilization; self.resetsAt = resetsAt; self.isLimited = isLimited
     }
 }
 
 /// The normalized event model. Nothing above the harness boundary sees CLI JSON.
 public enum AgentEvent: Hashable, Codable, Sendable {
     case sessionStarted(SessionRef, model: String)
-    case userMessage(id: String, text: String)
+    /// `attachments` is optional so logs written before attachments existed still decode.
+    case userMessage(id: String, text: String, attachments: [Attachment]? = nil)
     case assistantDelta(id: String, text: String)
     case assistantMessage(id: String, text: String)
     case reasoningDelta(id: String, text: String)
@@ -148,6 +280,18 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     case approvalRequested(Approval)
     /// The user's answer, or nil when the request lapsed unanswered (the turn ended, the harness withdrew it).
     case approvalResolved(id: ApprovalID, decision: ApprovalDecision?)
+    case questionAsked(Question)
+    /// nil when the user declined, or the question lapsed unanswered.
+    case questionResolved(id: ApprovalID, answers: QuestionAnswers?)
+    case planProposed(ProposedPlan)
+    /// nil when the plan lapsed undecided.
+    case planResolved(id: String, decision: PlanDecision?)
+    /// The agent's whole checklist, each time it changes.
+    case todos([TodoItem])
+    case contextUsage(ContextUsage)
+    case rateLimits([RateLimitWindow])
+    /// The conversation went back to before this user message: it and every row after it are gone.
+    case rewound(toItem: String)
     case turnCompleted(TurnSummary)
     case turnFailed(String)
     case status(AgentStatus)
@@ -165,7 +309,7 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     /// Streaming deltas are rebuilt from the final message; they are not persisted.
     public var isPersisted: Bool {
         switch self {
-        case .assistantDelta, .reasoningDelta, .toolOutput, .fastMode, .permissionMode: false
+        case .assistantDelta, .reasoningDelta, .toolOutput, .fastMode, .permissionMode, .rateLimits: false
         default: true
         }
     }
@@ -177,15 +321,17 @@ public struct AgentConfig: Sendable {
     public let model: String
     /// Non-nil resumes this harness session instead of starting a new one.
     public let resume: SessionRef?
+    /// Non-nil starts a new session from a copy of this history, instead of resuming or starting empty.
+    public let branch: SessionBranch?
     public let effort: String?
     public let fastMode: Bool
     public let permissionMode: PermissionMode
     /// nil when the bridge isn't running.
     public let bridge: BridgeAccess?
-    public init(agentID: AgentID, folder: URL, model: String, resume: SessionRef?,
+    public init(agentID: AgentID, folder: URL, model: String, resume: SessionRef?, branch: SessionBranch? = nil,
                 effort: String? = nil, fastMode: Bool = false, permissionMode: PermissionMode = .default,
                 bridge: BridgeAccess? = nil) {
-        self.agentID = agentID; self.folder = folder; self.model = model; self.resume = resume
+        self.agentID = agentID; self.folder = folder; self.model = model; self.resume = resume; self.branch = branch
         self.effort = effort; self.fastMode = fastMode; self.permissionMode = permissionMode
         self.bridge = bridge
     }
@@ -236,7 +382,8 @@ public struct FastModeStatus: Hashable, Codable, Sendable {
 
 public struct UserInput: Sendable {
     public let text: String
-    public init(text: String) { self.text = text }
+    public let attachments: [Attachment]
+    public init(text: String, attachments: [Attachment] = []) { self.text = text; self.attachments = attachments }
 }
 
 public enum HarnessAction: Hashable, Sendable {
@@ -244,6 +391,11 @@ public enum HarnessAction: Hashable, Sendable {
     /// Reviews the uncommitted changes, or whatever the instructions name.
     case review(instructions: String?)
     case setPermissionMode(PermissionMode)
+    /// Takes effect from the next turn, in the same conversation.
+    case setModel(String)
+    /// nil returns to the model's own default.
+    case setEffort(String?)
+    case rename(String)
 }
 
 public protocol Harness: Sendable {
@@ -252,6 +404,10 @@ public protocol Harness: Sendable {
     func send(_ input: UserInput) async throws
     func interrupt() async throws
     func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws
+    /// nil declines to answer.
+    func answer(_ question: ApprovalID, _ answers: QuestionAnswers?) async throws
+    /// For a plan the harness is waiting on; a no-op for one it isn't.
+    func respond(toPlan id: String, _ decision: PlanDecision) async throws
     func perform(_ action: HarnessAction) async throws
     /// Terminates the underlying process. Idempotent.
     func stop() async

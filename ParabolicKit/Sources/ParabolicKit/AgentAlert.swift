@@ -31,6 +31,12 @@ public struct AgentAlert: Hashable, Sendable {
         case .approvalRequested(let approval):
             kind = .approval
             body = Self.status("Needs approval", Self.firstLine(of: approval.summary) ?? approval.tool)
+        case .questionAsked(let question):
+            kind = .approval
+            body = Self.status("Has a question", question.items.first.flatMap { Self.firstLine(of: $0.prompt) })
+        case .planProposed(let plan) where plan.reply == .request:
+            kind = .approval
+            body = Self.status("Plan ready", Self.firstLine(of: plan.text))
         default:
             return nil
         }

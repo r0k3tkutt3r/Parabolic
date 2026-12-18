@@ -31,7 +31,7 @@ import Testing
         let codex = agent(.codex)
         type("/compact", to: codex)
         await eventually({ fakes.all.first?.calls.withLock { $0.actions } == [.compact] }, "Codex compacts")
-        guard case .user(_, "/compact")? = codex.transcript.items.first else { Issue.record("the command isn't shown"); return }
+        guard case .user(_, "/compact", _)? = codex.transcript.items.first else { Issue.record("the command isn't shown"); return }
 
         let claude = agent(.claude)
         type("/compact keep the plan", to: claude, set: .codex)
@@ -50,7 +50,7 @@ import Testing
         type("/init", to: codex)
         await eventually({ codex.status == .idle && !fakes.all.isEmpty }, "the turn ends")
         #expect(fakes.all.first?.calls.withLock { $0.sends.first?.contains("AGENTS.md") } == true)
-        guard case .user(_, "/init")? = codex.transcript.items.first else { Issue.record("the command isn't shown"); return }
+        guard case .user(_, "/init", _)? = codex.transcript.items.first else { Issue.record("the command isn't shown"); return }
     }
 
     @Test func anUnknownCommandReachesTheHarnessAsTyped() async throws {
@@ -235,7 +235,7 @@ import Testing
 
     @Test func claudeRunsUnaskedOnceInAutoMode() throws {
         let events = try Fixture.claudeEvents("auto-mode.jsonl")
-        let labels = events.filter { !isDelta($0) }.map(label)
+        let labels = events.filter { !isIncidental($0) }.map(label)
         let switched = try #require(labels.firstIndex(of: "permissionMode auto "))
         #expect(labels[..<switched].contains { $0.hasPrefix("approval ") && $0.hasSuffix("touch asked.txt") })
         #expect(labels[switched...].contains { $0.hasPrefix("tool ") && $0.hasSuffix("touch unasked.txt") })
@@ -270,5 +270,7 @@ private final class GatedHarness: Harness {
     func perform(_ action: HarnessAction) async throws { calls.withLock { $0.append("\(action)") } }
     func interrupt() async throws {}
     func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {}
+    func answer(_ question: ApprovalID, _ answers: QuestionAnswers?) async throws {}
+    func respond(toPlan id: String, _ decision: PlanDecision) async throws {}
     func stop() async {}
 }

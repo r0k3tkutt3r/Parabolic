@@ -56,14 +56,14 @@ import Testing
     }
 
     @Test func codexTurnsCarryTheEffortOnlyWhenOneIsChosen() throws {
-        let input = [TextInput(text: "hi")]
+        let input = [InputItem.text("hi")]
         let chosen = String(decoding: try JSONEncoder().encode(TurnStartParams(threadId: "t", input: input, effort: "high")), as: UTF8.self)
         let unset = String(decoding: try JSONEncoder().encode(TurnStartParams(threadId: "t", input: input)), as: UTF8.self)
         #expect(chosen.contains(#""effort":"high""#))
         #expect(!unset.contains("effort"), "the model's own default applies")
     }
 
-    @MainActor @Test func effortAndFastModeResumeTheSameConversation() async throws {
+    @MainActor @Test func effortSwitchesInPlaceButFastModeResumesTheConversationAnew() async throws {
         let root = try temporaryRoot()
         let fakes = FakeHarnesses()
         let store = AgentStore(root: root, makeHarness: fakes.make)
@@ -72,6 +72,7 @@ import Testing
         await eventually({ agent.record.sessionID == "sess-1" && agent.status == .idle }, "first turn finishes")
 
         agent.setEffort("high")
+        await eventually({ fakes.all.first?.calls.withLock { $0.actions } == [.setEffort("high")] }, "effort changes in place")
         agent.setFastMode(true)
         agent.send("again")
         await eventually({ fakes.all.count == 2 && agent.status == .idle }, "second turn runs on a new harness")

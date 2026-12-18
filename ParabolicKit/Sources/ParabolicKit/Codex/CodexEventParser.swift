@@ -12,6 +12,9 @@ struct CodexEventParser: Sendable {
         "warning",
         // The reviewer's verdict arrives on item/autoApprovalReview/completed; this repeats it in prose.
         "item/autoApprovalReview/started", "guardianWarning",
+        // The plan shows once whole; the mode and the name are what Parabolic asked for.
+        "item/plan/delta", "thread/settings/updated", "thread/name/updated",
+        "turn/moderationMetadata", "thread/readState/changed",
     ]
 
     /// A request Codex is waiting on, and how its answer is worded.
@@ -20,6 +23,8 @@ struct CodexEventParser: Sendable {
             case decision
             /// The tool's qualified name.
             case elicitation(tool: String)
+            /// Questions for the user rather than a decision.
+            case question
         }
         let request: RPCID
         let form: Form
@@ -82,7 +87,8 @@ struct CodexEventParser: Sendable {
         case "thread/tokenUsage/updated":
             guard let p = line.params(TokenUsageNotification.self) else { return nil }
             usage = p.tokenUsage.total
-            return []
+            guard let used = p.tokenUsage.last?.totalTokens else { return [] }
+            return [.contextUsage(ContextUsage(usedTokens: used, windowTokens: p.tokenUsage.modelContextWindow))]
         case "error":
             guard let p = line.params(ErrorNotification.self) else { return nil }
             if p.willRetry { return [] }
@@ -112,9 +118,11 @@ struct CodexEventParser: Sendable {
             return Self.refusal(p).map { [.notice($0)] } ?? []
         case "serverRequest/resolved":
             guard let p = line.params(ServerRequestResolved.self) else { return nil }
-            guard let approval = approvals.first(where: { $0.value.request == p.requestId })?.key else { return [] }
+            guard let (approval, pending) = approvals.first(where: { $0.value.request == p.requestId }).map({ ($0.key, $0.value) })
+            else { return [] }
             approvals[approval] = nil
-            return answered.remove(p.requestId) == nil ? [.approvalResolved(id: approval, decision: nil)] : []
+            guard answered.remove(p.requestId) == nil else { return [] }
+            return [pending.form == .question ? .questionResolved(id: approval, answers: nil) : .approvalResolved(id: approval, decision: nil)]
         default:
             return nil
         }
@@ -134,7 +142,8 @@ struct CodexEventParser: Sendable {
         let input = usage.map { $0.inputTokens - (open?.usageBefore?.inputTokens ?? 0) }
         let output = usage.map { $0.outputTokens - (open?.usageBefore?.outputTokens ?? 0) }
         let summary = TurnSummary(finalText: open?.finalText ?? "", inputTokens: input, outputTokens: output,
-                                  durationMs: ended.durationMs, interrupted: ended.status == "interrupted")
+                                  durationMs: ended.durationMs, interrupted: ended.status == "interrupted",
+                                  checkpoint: ended.id)
         return [.turnCompleted(summary), .status(.idle)]
     }
 
@@ -196,6 +205,9 @@ struct CodexEventParser: Sendable {
             return [.toolFinished(id: id, result: ToolResult(output: item.review ?? "", isError: false))]
         case "contextCompaction":
             return [.toolFinished(id: item.id, result: ToolResult(output: "", isError: false))]
+        case "plan":
+            // Codex proposes the plan as its turn ends; carrying it out is a turn out of plan mode.
+            return [.planProposed(ProposedPlan(id: item.id, text: item.text ?? "", reply: .message(Self.implementPlan)))]
         default:
             return [.unknown(type: "item/\(item.type)", raw: raw)]
         }
@@ -248,7 +260,20 @@ struct CodexEventParser: Sendable {
         return ["Codex's reviewer \(verdict): \(what)", p.review.rationale].compactMap(\.self).joined(separator: "\n")
     }
 
+    static let implementPlan = "Implement the plan."
+
     private mutating func request(_ id: RPCID, method: String, _ line: CodexLine) -> [AgentEvent]? {
+        if method == "item/tool/requestUserInput" {
+            guard let p = line.params(UserInputRequest.self) else { return nil }
+            // Request ids start over with each server, so the turn keeps this one unique in the log.
+            let question = Question(id: ApprovalID("\(p.turnId)-input-\(id)"), items: p.questions.map { q in
+                let options = (q.options ?? []).map { Question.Option(label: $0.label, detail: $0.description ?? "") }
+                return Question.Item(id: q.id, header: q.header ?? "", prompt: q.question, options: options,
+                                     allowsOther: q.isOther == true || options.isEmpty)
+            })
+            approvals[question.id] = PendingApproval(request: id, form: .question)
+            return [.questionAsked(question)]
+        }
         let approval: Approval
         var form = PendingApproval.Form.decision
         switch method {

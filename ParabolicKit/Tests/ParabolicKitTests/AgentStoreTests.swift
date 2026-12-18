@@ -23,7 +23,7 @@ struct FakeBehavior: Sendable {
             .sessionStarted(SessionRef(id: sessionID), model: "claude-haiku"),
             .assistantDelta(id: message, text: "echo "),
             .assistantMessage(id: message, text: "echo \(text)"),
-            .turnCompleted(TurnSummary(finalText: "echo \(text)")),
+            .turnCompleted(TurnSummary(finalText: "echo \(text)", checkpoint: "after \(text)")),
             .status(.idle),
         ]
     }
@@ -34,6 +34,9 @@ final class FakeHarness: Harness {
     struct Calls: Sendable {
         var starts: [AgentConfig] = []
         var sends: [String] = []
+        var attachments: [[ParabolicKit.Attachment]] = []
+        var answers: [ApprovalID: QuestionAnswers?] = [:]
+        var plans: [String: PlanDecision] = [:]
         var interrupts = 0
         var responses: [ApprovalID: ApprovalDecision] = [:]
         var stopped = false
@@ -60,7 +63,8 @@ final class FakeHarness: Harness {
     func send(_ input: UserInput) async throws {
         let resuming = calls.withLock { calls in
             calls.sends.append(input.text)
-            return calls.starts.last?.resume != nil
+            calls.attachments.append(input.attachments)
+            return calls.starts.last.map { $0.resume != nil || $0.branch != nil } ?? false
         }
         if behavior.startError != nil { throw ClaudeHarness.Failure.notRunning }
         if behavior.rejectsResume && resuming {
@@ -77,11 +81,20 @@ final class FakeHarness: Harness {
         calls.withLock { $0.responses[approval] = decision }
         continuation.yield(.status(.working))
     }
+    func answer(_ question: ApprovalID, _ answers: QuestionAnswers?) async throws {
+        calls.withLock { $0.answers[question] = answers }
+        continuation.yield(.status(.working))
+    }
+    func respond(toPlan id: String, _ decision: PlanDecision) async throws {
+        calls.withLock { $0.plans[id] = decision }
+    }
     func perform(_ action: HarnessAction) async throws {
         calls.withLock { $0.actions.append(action) }
         for e in behavior.performed(action) { continuation.yield(e) }
     }
     func finishTurn() { continuation.yield(.status(.idle)) }
+    /// Says something unprompted, as a harness does when its mode changes.
+    func report(_ event: AgentEvent) { continuation.yield(event) }
     /// Ends as a CLI that died does: it says so, and only then does its stream close.
     func crash() {
         continuation.yield(.turnFailed("died"))
@@ -144,7 +157,7 @@ func temporaryRoot() throws -> URL {
         #expect(fakes.all.isEmpty, "the harness starts lazily")
 
         agent.send("hello")
-        guard case .user(_, "hello")? = agent.transcript.items.first else {
+        guard case .user(_, "hello", _)? = agent.transcript.items.first else {
             Issue.record("the user row appears before the harness answers")
             return
         }
@@ -345,7 +358,7 @@ func temporaryRoot() throws -> URL {
         #expect(agent.status == .working)
     }
 
-    @Test func switchingModelsResumesTheSameConversationOnTheNewModel() async throws {
+    @Test func switchingModelsKeepsTheAgentRunning() async throws {
         let root = try temporaryRoot()
         let fakes = FakeHarnesses()
         let store = AgentStore(root: root, makeHarness: fakes.make)
@@ -355,12 +368,26 @@ func temporaryRoot() throws -> URL {
 
         agent.setModel("opus")
         agent.send("again")
-        await eventually({ fakes.all.count == 2 && agent.status == .idle }, "second turn runs on a new harness")
-        let second = try #require(fakes.all.last).calls.withLock { $0.starts }
-        #expect(second.map(\.model) == ["opus"])
-        #expect(second.map(\.resume) == [SessionRef(id: "sess-1")])
+        await eventually({ agent.transcript.items.count == 6 && agent.status == .idle }, "second turn finishes")
+        let harness = try #require(fakes.all.first)
+        #expect(fakes.all.count == 1, "the same process carries on")
+        #expect(harness.calls.withLock { $0.actions } == [.setModel("opus")])
+        #expect(harness.calls.withLock { $0.sends } == ["hello", "again"], "the switch reaches the harness before the next turn")
         #expect(AgentStore(root: root, makeHarness: fakes.make).session(agent.id)?.record.model == "opus",
                 "the choice persists")
+    }
+
+    @Test func aModelChosenBeforeTheAgentStartsIsTheOneItStartsOn() async throws {
+        let root = try temporaryRoot()
+        let fakes = FakeHarnesses()
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.setModel("opus")
+        agent.send("hello")
+        await eventually({ agent.status == .idle && agent.record.sessionID != nil }, "turn finishes")
+        let calls = try #require(fakes.all.first).calls.withLock { $0 }
+        #expect(calls.starts.map(\.model) == ["opus"])
+        #expect(calls.actions.isEmpty)
     }
 
     @Test func anAgentCreatedFromEventsShowsAndPersistsThem() throws {

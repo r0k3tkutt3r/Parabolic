@@ -41,13 +41,20 @@ public struct ClaudeEventParser: Sendable {
     private static let editTools: [String: String] = ["Write": "file_path", "Edit": "file_path",
                                                       "MultiEdit": "file_path", "NotebookEdit": "notebook_path"]
 
-    private static let ignoredTypes: Set<String> = ["rate_limit_event"]
+    /// AskUserQuestion and ExitPlanMode calls get no tool card: their question or plan card is the record.
+    private var cardTools: Set<String> = []
+    private static let cardToolNames: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
+    private var todos = ClaudeTodos()
+    /// The last line of the conversation's chain, which a branch can be cut after.
+    private var lastEntry: String?
+
     /// `permission_denied` repeats what the failed tool_result already says, `compact_boundary` the
     /// compaction's status lines, and `task_*` the progress of a subagent or forked command whose
-    /// result arrives as its own message.
+    /// result arrives as its own message. Renames are the app's own.
     private static let ignoredSystemSubtypes: Set<String> = [
         "commands_changed", "thinking_tokens", "permission_denied", "compact_boundary",
-        "task_started", "task_progress", "task_updated", "task_notification",
+        "task_started", "task_progress", "task_updated", "task_notification", "background_tasks_changed",
+        "session_title_changed",
     ]
     private static let ignoredStreamEvents: Set<String> = ["content_block_stop", "message_delta", "message_stop"]
     private static let ignoredDeltas: Set<String> = ["input_json_delta", "signature_delta"]
@@ -63,8 +70,10 @@ public struct ClaudeEventParser: Sendable {
     mutating func parse(_ decoded: ClaudeLine?, raw: String) -> [AgentEvent] {
         guard !raw.allSatisfy(\.isWhitespace) else { return [] }
         guard let decoded else { return [.unknown(type: "invalid-json", raw: raw)] }
-        // Subagent (Task tool) internals stream with a parent id; the parent's tool card covers them.
-        if decoded.parentToolUseID != nil { return [] }
+        if let parent = decoded.parentToolUseID { return subagent(decoded, parent: parent) }
+        if decoded.type == "assistant" || decoded.type == "user", decoded.isReplay != true, let uuid = decoded.uuid {
+            lastEntry = uuid
+        }
         return route(decoded, raw: raw)
     }
 
@@ -73,13 +82,13 @@ public struct ClaudeEventParser: Sendable {
         case "system": system(line, raw: raw)
         case "stream_event": line.event.map { stream($0, message: line.apiMessageID, raw: raw) } ?? []
         case "assistant": line.message.map { opening() + assistant($0, raw: raw) } ?? [.unknown(type: line.type, raw: raw)]
-        case "user": line.message.map { opening() + user($0) } ?? [.unknown(type: line.type, raw: raw)]
+        case "user": line.message.map { (line.isReplay == true ? [] : opening()) + user($0) } ?? [.unknown(type: line.type, raw: raw)]
         case "result": result(line)
         case "control_request": controlRequest(line, raw: raw)
         case "control_response": controlResponse(line)
         case "control_cancel_request":
             line.requestID.map { [.approvalResolved(id: ApprovalID($0), decision: nil)] } ?? [.unknown(type: line.type, raw: raw)]
-        case let type where Self.ignoredTypes.contains(type): []
+        case "rate_limit_event": rateLimits(line)
         default: [.unknown(type: line.type, raw: raw)]
         }
     }
@@ -90,12 +99,36 @@ public struct ClaudeEventParser: Sendable {
         return [.status(.working)]
     }
 
+    /// A subagent's own words stay inside it; its tool calls nest under the call that started it.
+    private mutating func subagent(_ line: ClaudeLine, parent: String) -> [AgentEvent] {
+        let blocks = line.message?.content.blocks ?? []
+        switch line.type {
+        case "assistant": return blocks.compactMap { $0.type == "tool_use" ? toolStarted($0, id: $0.id, parent: parent) : nil }
+        case "user": return blocks.flatMap { $0.type == "tool_result" ? toolFinished($0) : [] }
+        default: return []
+        }
+    }
+
+    private func rateLimits(_ line: ClaudeLine) -> [AgentEvent] {
+        let windows = (line.rateLimitInfo?.unifiedWindows ?? [:]).sorted { $0.key < $1.key }.map { name, window in
+            RateLimitWindow(name: name, utilization: window.utilization ?? 0,
+                            resetsAt: window.resetsAt.map(Date.init(timeIntervalSince1970:)),
+                            isLimited: window.status == "rejected")
+        }
+        return windows.isEmpty ? [] : [.rateLimits(windows)]
+    }
+
     private func controlRequest(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
         guard let id = line.requestID, let request = line.request else { return [.unknown(type: line.type, raw: raw)] }
         guard request.subtype == "can_use_tool", let tool = request.toolName else {
             return [.unknown(type: "control_request/\(request.subtype)", raw: raw)]
         }
         let input = request.input ?? .object([:])
+        switch tool {
+        case "AskUserQuestion": return [.questionAsked(Self.question(id: id, input))]
+        case "ExitPlanMode": return [.planProposed(ProposedPlan(id: id, text: input["plan"]?.string ?? "", reply: .request))]
+        default: break
+        }
         let detail = [request.description, ToolSummary.overflow(tool: tool, input: input)]
             .compactMap { $0?.isEmpty == false ? $0 : nil }
             .joined(separator: "\n\n")
@@ -104,15 +137,34 @@ public struct ClaudeEventParser: Sendable {
                                             detail: detail.isEmpty ? nil : detail))]
     }
 
-    /// Only a refused mode switch is news; a granted one is what the app already shows.
+    /// Each question is keyed by its text, which is how the CLI takes the answers back.
+    private static func question(id: String, _ input: JSONValue) -> Question {
+        guard case .array(let questions)? = input["questions"] else { return Question(id: ApprovalID(id), items: []) }
+        return Question(id: ApprovalID(id), items: questions.compactMap { question in
+            guard let prompt = question["question"]?.string else { return nil }
+            let options: [JSONValue] = if case .array(let list)? = question["options"] { list } else { [] }
+            return Question.Item(id: prompt, header: question["header"]?.string ?? "", prompt: prompt,
+                                 options: options.compactMap { option in
+                                     option["label"]?.string.map { Question.Option(label: $0, detail: option["description"]?.string ?? "") }
+                                 },
+                                 multiSelect: question["multiSelect"] == .bool(true), allowsOther: true)
+        })
+    }
+
+    /// Of our own requests' answers, a context reading and a refused mode switch are news; a granted
+    /// switch is what the app already shows.
     private func controlResponse(_ line: ClaudeLine) -> [AgentEvent] {
-        guard let response = line.response, response.subtype == "error",
-              response.requestID.hasPrefix(ClaudeControl.modeRequestPrefix) else { return [] }
+        guard let response = line.response else { return [] }
+        if response.requestID.hasPrefix(ClaudeControl.contextRequestPrefix) {
+            guard let used = response.body?.totalTokens else { return [] }
+            return [.contextUsage(ContextUsage(usedTokens: used, windowTokens: response.body?.maxTokens))]
+        }
+        guard response.subtype == "error", response.requestID.hasPrefix(ClaudeControl.modeRequestPrefix) else { return [] }
         return [.permissionMode(.default, reason: response.error)]
     }
 
     private mutating func status(_ line: ClaudeLine) -> [AgentEvent] {
-        // Other modes exist (plan, acceptEdits) that the app can't show yet.
+        // Modes the app doesn't offer (bypassPermissions, dontAsk) aren't shown.
         if let mode = line.permissionMode.flatMap(PermissionMode.init(rawValue:)) {
             return [.permissionMode(mode, reason: nil)]
         }
@@ -202,11 +254,13 @@ public struct ClaudeEventParser: Sendable {
                 guard let text = block.thinking, !text.isEmpty else { return [] }
                 return [.reasoningMessage(id: key.id, text: text)]
             case .toolUse:
-                let input = block.input ?? .object([:])
-                let name = block.name ?? "tool"
-                if let field = Self.editTools[name], let path = input[field]?.string { edits[block.id ?? key.id] = path }
-                return [.toolStarted(ToolCall(id: block.id ?? key.id, name: name, inputJSON: input.compactText,
-                                              summary: ToolSummary.line(tool: name, input: input, cwd: cwd)))]
+                let id = block.id ?? key.id
+                if let name = block.name, Self.cardToolNames.contains(name) {
+                    cardTools.insert(id)
+                    return []
+                }
+                todos.started(id, name: block.name ?? "", input: block.input ?? .object([:]))
+                return toolStarted(block, id: id, parent: nil).map { [$0] } ?? []
             case .other:
                 return [.unknown(type: "assistant/\(block.type)", raw: raw)]
             }
@@ -224,15 +278,31 @@ public struct ClaudeEventParser: Sendable {
         return key
     }
 
+    private mutating func toolStarted(_ block: ClaudeLine.Block, id: String?, parent: String?) -> AgentEvent? {
+        guard let id else { return nil }
+        let input = block.input ?? .object([:])
+        let name = block.name ?? "tool"
+        if let field = Self.editTools[name], let path = input[field]?.string { edits[id] = path }
+        return .toolStarted(ToolCall(id: id, name: name, inputJSON: input.compactText,
+                                     summary: ToolSummary.line(tool: name, input: input, cwd: cwd), parentID: parent))
+    }
+
+    private mutating func toolFinished(_ block: ClaudeLine.Block) -> [AgentEvent] {
+        guard let id = block.toolUseID else { return [] }
+        let failed = block.isError ?? false
+        let output = Self.text(of: block.content)
+        let edited = edits.removeValue(forKey: id).flatMap { failed ? nil : $0 }
+        return (edited.map { [.fileChange(id: id, path: $0, diff: nil)] } ?? [])
+            + [.toolFinished(id: id, result: ToolResult(output: output, isError: failed))]
+            + (todos.finished(id, output: output, failed: failed).map { [.todos($0)] } ?? [])
+    }
+
     private mutating func user(_ message: ClaudeLine.Message) -> [AgentEvent] {
         message.content.blocks.flatMap { block -> [AgentEvent] in
             switch block.type {
             case "tool_result":
-                guard let id = block.toolUseID else { return [] }
-                let failed = block.isError ?? false
-                let edited = edits.removeValue(forKey: id).flatMap { failed ? nil : $0 }
-                return (edited.map { [.fileChange(id: id, path: $0, diff: nil)] } ?? [])
-                    + [.toolFinished(id: id, result: ToolResult(output: Self.text(of: block.content), isError: failed))]
+                if let id = block.toolUseID, cardTools.remove(id) != nil { return [] }
+                return toolFinished(block)
             case "text" where block.text?.hasPrefix(Self.interruptMarker) == true:
                 turn = .open(interrupted: true)
                 return []
@@ -267,7 +337,8 @@ public struct ClaudeEventParser: Sendable {
                 outputTokens: line.usage?.outputTokens,
                 costUSD: turnCost ?? line.totalCostUSD,
                 durationMs: line.durationMs,
-                interrupted: interrupted)),
+                interrupted: interrupted,
+                checkpoint: lastEntry)),
             .status(.idle),
         ]
     }

@@ -1,5 +1,5 @@
 """A scripted stand-in for `codex app-server`, for CodexHarnessTests. The first word of a turn's
-text picks what the turn does: hello, approve, policy, config, mcp, long, ghost, die."""
+text picks what the turn does: hello, approve, policy, config, mcp, ask, params, init, opened, name, ghost, die."""
 import json, sys, time
 
 threads = 0
@@ -8,6 +8,8 @@ waiting = {}  # server request id -> (thread, turn, item)
 active = {}   # thread -> turn
 reviewing = set()
 opened = {}   # thread -> the params it was started with
+names = {}    # thread -> the name it was given
+initialized = {}  # the initialize params
 
 
 def out(obj):
@@ -31,6 +33,9 @@ for raw in sys.stdin:
     if method is None:
         thread, turn, item = waiting.pop(rid)
         note("serverRequest/resolved", threadId=thread, requestId=rid)
+        if "answers" in msg.get("result", {}):
+            finish(thread, turn, json.dumps(msg["result"], sort_keys=True, separators=(",", ":")))
+            continue
         if "error" in msg or "action" in msg["result"]:
             finish(thread, turn, "rejected" if "error" in msg else f"action:{msg['result']['action']}")
             continue
@@ -41,6 +46,7 @@ for raw in sys.stdin:
                    "exitCode": 0 if status == "completed" else None, "aggregatedOutput": ""})
         finish(thread, turn, f"done:{decision}")
     elif method == "initialize":
+        initialized.update(params)
         out({"id": rid, "result": {"userAgent": "fake"}})
     elif method == "initialized":
         pass
@@ -53,13 +59,23 @@ for raw in sys.stdin:
         opened[thread] = params
         out({"id": rid, "result": {"thread": {"id": thread}, "model": params.get("model") or "fake-default"}})
         note("thread/started", threadId=thread)
+    elif method == "thread/fork":
+        threads += 1
+        thread = f"thread-{threads}"
+        opened[thread] = dict(params, method=method)
+        out({"id": rid, "result": {"thread": {"id": thread}, "model": "fake-default"}})
+    elif method == "thread/name/set":
+        names[params["threadId"]] = params["name"]
+        out({"id": rid, "result": {}})
+        note("thread/name/updated", threadId=params["threadId"], threadName=params["name"])
     elif method == "thread/resume":
         if params["threadId"] == "missing":
             out({"id": rid, "error": {"code": -32600, "message": "no rollout found"}})
         else:
             out({"id": rid, "result": {"thread": {"id": params["threadId"]}, "model": "fake-default"}})
     elif method == "turn/start":
-        thread, text = params["threadId"], params["input"][0]["text"]
+        thread = params["threadId"]
+        text = next(item["text"] for item in params["input"] if item["type"] == "text")
         turns += 1
         turn = f"turn-{turns}"
         out({"id": rid, "result": {"turn": {"id": turn}}})
@@ -78,6 +94,23 @@ for raw in sys.stdin:
             out({"id": ask, "method": "mcpServer/elicitation/request",
                  "params": {"threadId": thread, "turnId": turn, "serverName": "parabolic", "mode": "form", "message": "Allow?",
                             "requestedSchema": {"type": "object", "properties": {}}, "_meta": meta if word == "mcp" else None}})
+        elif word == "params":
+            keys = ("model", "effort", "collaborationMode", "input", "approvalPolicy")
+            finish(thread, turn, json.dumps({k: params.get(k) for k in keys}, sort_keys=True))
+        elif word == "init":
+            finish(thread, turn, json.dumps(initialized, sort_keys=True))
+        elif word == "opened":
+            finish(thread, turn, json.dumps(opened.get(thread), sort_keys=True))
+        elif word == "name":
+            finish(thread, turn, names.get(thread, ""))
+        elif word == "ask":
+            ask = 100 + turns
+            waiting[ask] = (thread, turn, None)
+            out({"id": ask, "method": "item/tool/requestUserInput",
+                 "params": {"threadId": thread, "turnId": turn, "itemId": f"ask-{turn}", "isBlocking": True,
+                            "questions": [{"id": "file", "header": "File", "question": "Which file?", "isOther": True,
+                                           "isSecret": False, "options": [{"label": "a.txt", "description": "The first"},
+                                                                          {"label": "b.txt", "description": "The second"}]}]}})
         elif word == "hello":
             finish(thread, turn, f"hi from {thread}")
         elif word == "approve":

@@ -15,6 +15,8 @@ public final class AgentSession: Identifiable {
     public private(set) var fastModeStatus: FastModeStatus?
     /// A turn ended while this agent wasn't in the focused pane, and it hasn't been focused since.
     public internal(set) var hasUnseenResult = false
+    /// The account's usage limits as this agent's harness last reported them; not kept across launches.
+    public private(set) var latestRateLimits: [RateLimitWindow]?
 
     /// A running harness plus a token, so a late exit or queued call from a replaced harness
     /// can't act on its successor.
@@ -40,7 +42,7 @@ public final class AgentSession: Identifiable {
     /// A sent turn hasn't ended yet, so its end is still news.
     @ObservationIgnored private var awaitingTurnEnd = false
     /// Messages sent during a turn that can't be steered, which start the next one; nil while turns can.
-    @ObservationIgnored private var held: [String]?
+    @ObservationIgnored private var held: [UserInput]?
     /// How many chains in a row led to the current turn, or to the last one between turns.
     @ObservationIgnored private(set) var hops = 0
     /// Mode switches the harness hasn't confirmed yet, oldest first.
@@ -70,12 +72,13 @@ public final class AgentSession: Identifiable {
 
     /// Starts (or resumes) the harness if needed, then sends the text as a user message. Mid-turn,
     /// the harness folds the message into the running turn (steering).
-    public func send(_ text: String) {
-        ingest(.userMessage(id: UUID().uuidString, text: text))
+    public func send(_ text: String, attachments: [Attachment] = []) {
+        ingest(.userMessage(id: UUID().uuidString, text: text, attachments: attachments.isEmpty ? nil : attachments))
+        let input = UserInput(text: text, attachments: attachments)
         if held != nil, status.isMidTurn {
-            held?.append(text)
+            held?.append(input)
         } else {
-            runTurn { try await $0.send(UserInput(text: text)) }
+            runTurn { try await $0.send(input) }
         }
     }
 
@@ -108,7 +111,7 @@ public final class AgentSession: Identifiable {
     func releaseWaiting() {
         guard !status.isMidTurn else { return }
         let inbox = record.inbox ?? [], typed = held ?? []
-        let messages = typed + inbox.map(\.text)
+        let messages = typed + inbox.map { UserInput(text: $0.text) }
         held = nil
         if !inbox.isEmpty {
             inbox.forEach { ingest(.userMessage(id: UUID().uuidString, text: $0.text)) }
@@ -117,9 +120,8 @@ public final class AgentSession: Identifiable {
         }
         guard !messages.isEmpty else { return }
         // A turn the user had a part in starts the count again.
-        runTurn(hops: typed.isEmpty ? inbox.map(\.hops).max() ?? 0 : 0) {
-            try await $0.send(UserInput(text: messages.joined(separator: "\n\n")))
-        }
+        let input = UserInput(text: messages.map(\.text).joined(separator: "\n\n"), attachments: messages.flatMap(\.attachments))
+        runTurn(hops: typed.isEmpty ? inbox.map(\.hops).max() ?? 0 : 0) { try await $0.send(input) }
     }
 
     func note(_ text: String) { ingest(.notice(text)) }
@@ -149,7 +151,7 @@ public final class AgentSession: Identifiable {
 
     /// Takes effect without restarting the agent.
     public func setPermissionMode(_ mode: PermissionMode) {
-        guard mode != permissionMode, canSetPermissionMode else { return }
+        guard mode != permissionMode, canSetPermissionMode, record.harness.permissionModes.contains(mode) else { return }
         remember(mode)
         guard let connection else { return }
         unconfirmedModes.append(mode)
@@ -174,8 +176,39 @@ public final class AgentSession: Identifiable {
         enqueue(on: connection) { try await connection.harness.respond(to: approval, decision) }
     }
 
-    /// Model, effort and fast mode take effect on the next send, which resumes the same
-    /// conversation with them. Between turns only: a running turn keeps what it started with.
+    public func answer(question id: ApprovalID, _ answers: QuestionAnswers?) {
+        ingest(.questionResolved(id: id, answers: answers))
+        guard let connection else { return }
+        enqueue(on: connection) { try await connection.harness.answer(id, answers) }
+    }
+
+    /// A plan the harness waits on gets the decision. One proposed as its turn ended is carried out
+    /// by a message, out of plan mode; keeping on planning leaves the next message to the user.
+    public func respond(toPlan id: String, _ decision: PlanDecision) {
+        let plan = transcript.items.lazy.compactMap { item -> PlanCard? in
+            if case .plan(let card) = item, card.plan.id == id { card } else { nil }
+        }.first
+        guard let plan, plan.state == .pending else { return }
+        ingest(.planResolved(id: id, decision: decision))
+        switch plan.plan.reply {
+        case .request:
+            guard let connection else { return }
+            if decision == .approve {
+                // The harness leaves plan mode itself and says so, which is no news to the user.
+                remember(.default)
+                unconfirmedModes.append(.default)
+            }
+            enqueue(on: connection) { try await connection.harness.respond(toPlan: id, decision) }
+        case .message(let text):
+            guard decision == .approve else { return }
+            setPermissionMode(.default)
+            send(text)
+        }
+    }
+
+    /// Model and effort take effect from the next turn, in the same conversation. Fast mode is a
+    /// launch setting, so it takes a new process that resumes the conversation. Between turns only:
+    /// a running turn keeps what it started with.
     public func setModel(_ model: String) { reconfigure { $0.model = model } }
     public func setEffort(_ effort: String?) { reconfigure { $0.effort = effort } }
     public func setFastMode(_ on: Bool) { reconfigure { $0.fastMode = on ? true : nil } }
@@ -184,9 +217,51 @@ public final class AgentSession: Identifiable {
         var updated = record
         change(&updated)
         guard updated != record, !status.isMidTurn else { return }
+        let before = record
         record = updated
         recordChanged()
+        guard let connection else { return }
+        if updated.fastMode != before.fastMode { return dropConnection() }
+        if updated.model != before.model {
+            let model = updated.model
+            enqueue(on: connection) { try await connection.harness.perform(.setModel(model)) }
+        }
+        if updated.effort != before.effort {
+            let effort = updated.effort
+            enqueue(on: connection) { try await connection.harness.perform(.setEffort(effort)) }
+        }
+    }
+
+    public func rename(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != record.name else { return }
+        record.name = name
+        recordChanged()
+        guard let connection else { return }
+        enqueue(on: connection) { try await connection.harness.perform(.rename(name)) }
+    }
+
+    /// Takes the conversation back to before a message of the user's, and returns the message's text.
+    /// The next send continues from the end of the turn before it, or starts over when there was none.
+    /// nil mid-turn, or for a row that isn't the user's.
+    public func rewind(to userItemID: String) -> String? {
+        guard !status.isMidTurn, let index = transcript.items.firstIndex(where: { $0.id == userItemID }),
+              case .user(_, let text, _) = transcript.items[index] else { return nil }
+        let lastTurn = transcript.items[..<index].lazy.reversed().compactMap { item -> TurnSummary? in
+            if case .turnEnd(_, let summary) = item { summary } else { nil }
+        }.first
+        let source = record.sessionID.map(SessionRef.init(id:)) ?? record.branch?.from
+        if let checkpoint = lastTurn?.checkpoint, let source {
+            record.branch = SessionBranch(from: source, upTo: checkpoint)
+        } else {
+            record.branch = nil
+            record.sessionID = nil
+        }
+        recordChanged()
         dropConnection()
+        held = nil
+        ingest(.rewound(toItem: userItemID))
+        return text
     }
 
     /// Stops the harness; the next turn starts a new one.
@@ -215,11 +290,12 @@ public final class AgentSession: Identifiable {
 
     private func connect() -> Connection {
         if let connection { return connection }
-        let resume = record.sessionID.map(SessionRef.init(id:))
-        let connection = Connection(harness: makeHarness(record.harness), resuming: resume != nil)
+        let branch = record.branch
+        let resume = branch == nil ? record.sessionID.map(SessionRef.init(id:)) : nil
+        let connection = Connection(harness: makeHarness(record.harness), resuming: resume != nil || branch != nil)
         self.connection = connection
         sessionConfirmed = false
-        let config = AgentConfig(agentID: id, folder: folder, model: record.model, resume: resume,
+        let config = AgentConfig(agentID: id, folder: folder, model: record.model, resume: resume, branch: branch,
                                  effort: record.effort, fastMode: record.fastMode == true,
                                  permissionMode: permissionMode, bridge: bridge(record))
         fastModeStatus = nil
@@ -238,6 +314,7 @@ public final class AgentSession: Identifiable {
         if case .sessionStarted = event { sessionConfirmed = true }
         if case .fastMode(let status) = event { fastModeStatus = status }
         if case .permissionMode(let mode, let reason) = event { harnessReports(mode, reason) }
+        if case .rateLimits(let windows) = event { latestRateLimits = windows }
         ingest(event)
         if case .turnCompleted(let turn) = event { turnFinished(self, turn) }
         // A harness that reports an error is on its way out; `ended` releases to its successor.
@@ -271,10 +348,11 @@ public final class AgentSession: Identifiable {
         releaseWaiting()
     }
 
-    /// The harness quit before confirming the session it was asked to resume, so that session is
-    /// gone; resuming it again would fail every send.
+    /// The harness quit before confirming the session it was asked to resume or branch from, so that
+    /// session is gone; asking for it again would fail every send.
     private func forgetSession() {
         record.sessionID = nil
+        record.branch = nil
         recordChanged()
         ingest(.turnFailed("Couldn't resume the earlier \(record.harness.displayName) conversation. "
                            + "Your next message starts a new one without that history."))
@@ -315,8 +393,9 @@ public final class AgentSession: Identifiable {
         transcript.apply(event)
         if case .fileChange = event { fileChanges += 1 }
         if event.isPersisted { log.append(event) }
-        if case .sessionStarted(let ref, _) = event, record.sessionID != ref.id {
+        if case .sessionStarted(let ref, _) = event, record.sessionID != ref.id || record.branch != nil {
             record.sessionID = ref.id
+            record.branch = nil
             recordChanged()
         }
         guard notify, let news = AgentAlert(event: event, agentID: id, agentName: record.name,
@@ -477,13 +556,29 @@ public final class AgentStore {
         let workspace = addWorkspace(folder: folder)
         var record = AgentRecord(name: name ?? nextName(for: harness), harness: harness, model: model,
                                  workspaceID: workspace.id)
-        if permissionMode != .default { record.permissionMode = permissionMode }
+        // Another agent's mode can be one this harness doesn't have.
+        if permissionMode != .default, harness.permissionModes.contains(permissionMode) { record.permissionMode = permissionMode }
         let log = EventLog(url: sessionsDir.appending(path: "\(record.id).jsonl"))
         log.append(contentsOf: events)
         let session = makeSession(record, folder: workspace.folder)
         sessions.append(session)
         save()
         return session
+    }
+
+    /// A new agent in the same folder, harness, model and modes, whose conversation goes on from a
+    /// copy of this one's. nil mid-turn, when there is no settled history to copy.
+    public func fork(_ id: AgentID) -> AgentSession? {
+        guard let source = session(id), !source.status.isMidTurn else { return nil }
+        let forked = createAgent(harness: source.record.harness, model: source.record.model, folder: source.folder,
+                                 name: "\(source.record.name) (fork)", permissionMode: source.permissionMode,
+                                 replaying: source.log.read())
+        forked.record.effort = source.record.effort
+        forked.record.fastMode = source.record.fastMode
+        // A source that hasn't yet started its own branch would have gone on from that branch.
+        forked.record.branch = source.record.branch ?? source.record.sessionID.map { SessionBranch(from: SessionRef(id: $0)) }
+        save()
+        return forked
     }
 
     public func removeAgent(_ id: AgentID) {

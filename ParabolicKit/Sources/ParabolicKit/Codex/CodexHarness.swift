@@ -10,9 +10,10 @@ actor CodexHarness: Harness {
     private var thread: String?
     /// The running turn, known from the turn/start answer before its turn/started arrives.
     private var turn: String?
-    /// Codex takes effort per turn, so each turn/start carries the one the agent was started with.
+    /// Codex takes model, effort and mode per turn, so each turn/start carries the agent's current
+    /// ones and a switch needs no restart.
+    private var model = ""
     private var effort: String?
-    /// Sent with each turn/start, so a switch needs no restart.
     private var approvals: Approvals { Approvals(mode) }
     private var mode = PermissionMode.default
     /// A review or compaction was asked for and its turn hasn't started. Only turn/started names the
@@ -32,10 +33,18 @@ actor CodexHarness: Harness {
 
         init(_ mode: PermissionMode) {
             switch mode {
-            case .default: (policy, reviewer) = ("untrusted", "user")
+            case .default, .acceptEdits, .plan: (policy, reviewer) = ("untrusted", "user")
             case .auto: (policy, reviewer) = ("on-request", "auto_review")
             }
         }
+    }
+
+    /// Plan mode is Codex's collaboration mode, not an approval policy. Its settings name the model,
+    /// so the thread's own stands in when the agent has none.
+    private var collaborationMode: JSONValue {
+        ["mode": mode == .plan ? "plan" : "default",
+         "settings": ["model": .string(model), "reasoning_effort": effort.map(JSONValue.string) ?? .null,
+                      "developer_instructions": .null]]
     }
 
     static let sandbox = "workspace-write"
@@ -55,6 +64,7 @@ actor CodexHarness: Harness {
         if let thread { return SessionRef(id: thread) }
         guard !stopped else { return config.resume }
         parser = CodexEventParser(folder: config.folder.path)
+        model = config.model
         effort = config.effort
         mode = config.permissionMode
         let (inbox, sink) = AsyncStream<CodexAppServer.Signal>.makeStream()
@@ -65,7 +75,14 @@ actor CodexHarness: Harness {
         let instructions = config.bridge?.instructions
         let opened: ThreadResult
         do {
-            if let resume = config.resume {
+            if let branch = config.branch {
+                opened = try await server.request(
+                    "thread/fork",
+                    ThreadForkParams(threadId: branch.from.id, lastTurnId: branch.upTo, cwd: cwd,
+                                     approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer,
+                                     sandbox: Self.sandbox, config: overrides, developerInstructions: instructions),
+                    as: ThreadResult.self, attaching: sink)
+            } else if let resume = config.resume {
                 opened = try await server.request(
                     "thread/resume",
                     ThreadResumeParams(threadId: resume.id, cwd: cwd, model: model,
@@ -85,6 +102,7 @@ actor CodexHarness: Harness {
             throw error
         }
         thread = opened.thread.id
+        if self.model.isEmpty { self.model = opened.model ?? "" }
         // The store treats a resume as confirmed only on this event.
         continuation.yield(.sessionStarted(SessionRef(id: opened.thread.id), model: opened.model ?? config.model))
         return SessionRef(id: opened.thread.id)
@@ -102,20 +120,29 @@ actor CodexHarness: Harness {
 
     func send(_ input: UserInput) async throws {
         guard let thread else { throw Failure.notStarted }
-        let text = [TextInput(text: input.text)]
+        let items = Self.items(input)
         if let turn {
             do {
-                _ = try await server.request("turn/steer", TurnSteerParams(threadId: thread, expectedTurnId: turn, input: text),
+                _ = try await server.request("turn/steer", TurnSteerParams(threadId: thread, expectedTurnId: turn, input: items),
                                              as: TurnSteerResult.self)
                 return
             } catch CodexAppServer.Failure.rejected {
                 // The turn ended before the steer landed; the message starts the next one.
             }
         }
-        let params = TurnStartParams(threadId: thread, input: text, effort: effort, approvalPolicy: approvals.policy,
-                                     approvalsReviewer: approvals.reviewer)
+        let params = TurnStartParams(threadId: thread, input: items, model: model.isEmpty ? nil : model, effort: effort,
+                                     approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer,
+                                     collaborationMode: model.isEmpty ? nil : collaborationMode)
         let started = try await server.request("turn/start", params, as: TurnStartResult.self)
         turn = started.turn.id
+    }
+
+    /// Images go before the text, as Codex's own app sends them; other files are named after it.
+    static func items(_ input: UserInput) -> [InputItem] {
+        let images = input.attachments.filter(\.isImage)
+        let files = input.attachments.filter { !$0.isImage }.map(\.url.path)
+        let text = ([input.text] + files).filter { !$0.isEmpty }.joined(separator: "\n")
+        return images.map { InputItem.localImage($0.url) } + [.text(text)]
     }
 
     func interrupt() async throws {
@@ -130,6 +157,8 @@ actor CodexHarness: Harness {
     func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {
         guard let pending = parser.answer(approval) else { return }
         switch pending.form {
+        case .question:
+            try await server.respond(to: pending.request, UserInputResponse(answers: [:]))
         case .decision:
             let answer = switch decision {
             case .allowOnce: "accept"
@@ -145,6 +174,15 @@ actor CodexHarness: Harness {
     }
 
     private static let accepted = ElicitationResponse(action: "accept", content: .object([:]))
+
+    func answer(_ question: ApprovalID, _ answers: QuestionAnswers?) async throws {
+        guard let pending = parser.answer(question) else { return }
+        let reply = (answers ?? [:]).mapValues(UserInputResponse.Answer.init(answers:))
+        try await server.respond(to: pending.request, UserInputResponse(answers: reply))
+    }
+
+    /// Codex proposes its plan as the turn ends, so nothing is waiting on the decision.
+    func respond(toPlan id: String, _ decision: PlanDecision) async throws {}
 
     func perform(_ action: HarnessAction) async throws {
         guard let thread else { throw Failure.notStarted }
@@ -164,6 +202,12 @@ actor CodexHarness: Harness {
             }
         case .setPermissionMode(let mode):
             self.mode = mode
+        case .setModel(let model):
+            self.model = model
+        case .setEffort(let effort):
+            self.effort = effort
+        case .rename(let name):
+            _ = try await server.request("thread/name/set", ThreadNameParams(threadId: thread, name: name), as: Empty.self)
         }
     }
 

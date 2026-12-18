@@ -129,7 +129,7 @@ import Testing
         }
         let turnEnds = t.items.filter { if case .turnEnd = $0 { true } else { false } }
         #expect(turnEnds.count == 1)
-        #expect(t.items.contains(.user(id: "u2", text: "c.txt must say STEERED")))
+        #expect(t.items.contains(.user(id: "u2", text: "c.txt must say STEERED", attachments: [])))
         #expect(t.status == .idle)
     }
 

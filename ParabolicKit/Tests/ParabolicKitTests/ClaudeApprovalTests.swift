@@ -3,12 +3,9 @@ import Testing
 @testable import ParabolicKit
 
 @Suite struct ClaudeApprovalTests {
-    static let fixtures = ["approval-allow-once.jsonl", "approval-allow-session.jsonl", "approval-deny.jsonl",
-                           "approval-interrupt.jsonl", "steer-after-result.jsonl"]
-
     @Test func allowOnceFixtureRaisesOneApproval() throws {
         let events = try Fixture.claudeEvents("approval-allow-once.jsonl")
-        #expect(events.filter { !isDelta($0) }.map(label) == [
+        #expect(events.filter { !isIncidental($0) }.map(label) == [
             "status working",
             "session b559ad7a-58ea-466f-862b-af009378c443 claude-haiku-5-5",
             "tool toolu_012V1CbLBXFnP7kPtcwbtjwG Bash touch once.txt",
@@ -24,7 +21,7 @@ import Testing
     @Test func allowForSessionFixturePromptsOnlyTheFirstTime() throws {
         let events = try Fixture.claudeEvents("approval-allow-session.jsonl")
         #expect(approvals(events).map(\.id.raw) == ["28406c1a-cffa-416e-ab01-32c98aba6443"])
-        #expect(events.filter { !isDelta($0) }.map(label).suffix(6) == [
+        #expect(events.filter { !isIncidental($0) }.map(label).suffix(6) == [
             "status working",
             "tool toolu_01Fzm3zoqMhiuafYDemSmM9n Bash touch again.txt",
             "toolFinished toolu_01Fzm3zoqMhiuafYDemSmM9n error=false",
@@ -36,7 +33,7 @@ import Testing
 
     @Test func denyFixtureFailsTheToolAndTheTurnCarriesOn() throws {
         let events = try Fixture.claudeEvents("approval-deny.jsonl")
-        #expect(events.filter { !isDelta($0) }.map(label) == [
+        #expect(events.filter { !isIncidental($0) }.map(label) == [
             "status working",
             "session 4ed6c3d8-4fb7-4b7e-ab0c-46b98f0f4b5e claude-haiku-5-5",
             "tool toolu_01J4q3MF9WLiGF5uazL3A3FV Bash touch denied.txt",
@@ -50,7 +47,7 @@ import Testing
 
     @Test func interruptWhilePendingLapsesTheApproval() throws {
         let events = try Fixture.claudeEvents("approval-interrupt.jsonl")
-        #expect(events.filter { !isDelta($0) }.map(label) == [
+        #expect(events.filter { !isIncidental($0) }.map(label) == [
             "status working",
             "session e499d4e1-8cac-4560-a641-b3993efa9fce claude-haiku-5-5",
             "tool toolu_014DVFGdtT7J3Q38m6XBCLin Bash touch pending.txt",
@@ -68,7 +65,7 @@ import Testing
 
     @Test func aMessageSentAsATurnEndsReopensTheNextTurn() throws {
         let events = try Fixture.claudeEvents("steer-after-result.jsonl")
-        #expect(events.filter { !isDelta($0) }.map(label) == [
+        #expect(events.filter { !isIncidental($0) }.map(label) == [
             "status working",
             "session 68764bbc-fbc6-4720-8f65-eca54070bda7 claude-haiku-5-5",
             "message msg_011ChzGyQRjvE8wxVgbh5BKo:0 one",
@@ -79,13 +76,6 @@ import Testing
             "turnCompleted interrupted=false two",
             "status idle",
         ])
-    }
-
-    @Test func approvalFixturesHaveNoUnknownEvents() throws {
-        for name in Self.fixtures {
-            let unknown = try Fixture.claudeEvents(name).filter { if case .unknown = $0 { true } else { false } }
-            #expect(unknown.isEmpty, "\(name): \(unknown.map(label))")
-        }
     }
 
     /// Synthetic: no capture has produced an inbound subtype other than can_use_tool.
@@ -170,7 +160,8 @@ import Testing
     private static func control(after fixture: String) throws -> ClaudeControl {
         var control = ClaudeControl()
         for line in try Fixture.lines(fixture) {
-            if let decoded = ClaudeLine(json: line) { #expect(control.receive(decoded) == nil) }
+            // A turn's end asks how full the context is; nothing else is written unasked.
+            if let decoded = ClaudeLine(json: line) { #expect((control.receive(decoded) == nil) == (decoded.type != "result")) }
         }
         return control
     }

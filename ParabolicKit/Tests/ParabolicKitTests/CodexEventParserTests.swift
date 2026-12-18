@@ -21,8 +21,12 @@ enum CodexFixture {
         for line in try lines(name) where line.threadID != nil {
             let produced = parser.parse(line)
             events += produced
-            for case .approvalRequested(let approval) in produced where answering {
-                _ = parser.answer(approval.id)
+            for event in produced where answering {
+                switch event {
+                case .approvalRequested(let approval): _ = parser.answer(approval.id)
+                case .questionAsked(let question): _ = parser.answer(question.id)
+                default: break
+                }
             }
         }
         return events
@@ -37,7 +41,7 @@ enum CodexFixture {
     @Test func plainReply() throws {
         let events = try CodexFixture.events("plain.jsonl")
         let id = "msg_0ed351c6e358246f016b1ef1ee475087d0b8990ca43ddd6bfc"
-        #expect(events.filter { !isDelta($0) }.map(label) == [
+        #expect(events.filter { !isIncidental($0) }.map(label) == [
             "status working",
             "message \(id) hello from codex",
             "turnCompleted interrupted=false hello from codex",
@@ -56,7 +60,7 @@ enum CodexFixture {
     @Test func approvedShellCommand() throws {
         let events = try CodexFixture.events("approve.jsonl", folder: CodexFixture.folder("approve"))
         let exec = "exec-b57dd221-2a55-4cab-8e1b-3e92ec1e8c2b"
-        let labels = events.filter { !isDelta($0) }.map(label)
+        let labels = events.filter { !isIncidental($0) }.map(label)
         #expect(labels.drop(while: { !$0.hasPrefix("tool ") }).prefix(3) == [
             "tool \(exec) Shell touch made.txt && test -f made.txt",
             "approval \(exec) Shell touch made.txt && test -f made.txt",
@@ -157,7 +161,7 @@ enum CodexFixture {
 
     @Test func steeringFoldsIntoTheRunningTurn() throws {
         let events = try CodexFixture.events("steer.jsonl")
-        let labels = events.filter { !isDelta($0) }.map(label)
+        let labels = events.filter { !isIncidental($0) }.map(label)
         #expect(labels.filter { $0.hasPrefix("status") || $0.hasPrefix("turn") } ==
                 ["status working", "turnCompleted interrupted=false STEERED", "status idle"],
                 "one turn, ended by the steered answer")
@@ -167,7 +171,7 @@ enum CodexFixture {
 
     @Test func interruptedTurn() throws {
         let events = try CodexFixture.events("interrupt.jsonl")
-        #expect(events.filter { !isDelta($0) }.map(label) == [
+        #expect(events.filter { !isIncidental($0) }.map(label) == [
             "status working", "turnCompleted interrupted=true ", "status idle",
         ])
     }
@@ -175,7 +179,7 @@ enum CodexFixture {
     @Test func compactionShowsAsACard() throws {
         let events = try CodexFixture.events("compact.jsonl")
         let item = "01a270e3-439a-7523-bc0d-0b7cf882b80d"
-        #expect(events.filter { !isDelta($0) }.map(label).suffix(5) == [
+        #expect(events.filter { !isIncidental($0) }.map(label).suffix(5) == [
             "status working",
             "tool \(item) Compact Compacting the conversation",
             "toolFinished \(item) error=false",
@@ -191,7 +195,7 @@ enum CodexFixture {
 
     @Test func everyCaptureParsesWithoutUnknownEvents() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: CodexFixture.dir.path).filter { $0.hasSuffix(".jsonl") }
-        #expect(names.count == 13)
+        #expect(names.count == 19)
         for name in names {
             let unknown = try CodexFixture.events(name).compactMap { e -> String? in
                 if case .unknown(let type, _) = e { type } else { nil }
@@ -206,8 +210,8 @@ enum CodexFixture {
         #expect(parser.parse(notice).map(label) == ["unknown thread/brandNew"])
         let item = try #require(CodexLine(#"{"method":"item/completed","params":{"threadId":"t","item":{"type":"webSearch","id":"w1","query":"swift"}}}"#))
         #expect(parser.parse(item).map(label) == ["unknown item/webSearch"])
-        let ask = try #require(CodexLine(#"{"method":"item/tool/requestUserInput","id":3,"params":{"threadId":"t"}}"#))
-        #expect(parser.parse(ask).map(label) == ["unknown item/tool/requestUserInput"])
+        let ask = try #require(CodexLine(#"{"method":"item/tool/brandNew","id":3,"params":{"threadId":"t"}}"#))
+        #expect(parser.parse(ask).map(label) == ["unknown item/tool/brandNew"])
     }
 
     @Test func aFailedTurnReportsCodexsReason() throws {

@@ -81,11 +81,13 @@ struct CodexHarnessLiveTests {
 
     private func describe(_ item: TranscriptItem) -> String {
         switch item {
-        case .user(_, let text): "user \(text)"
+        case .user(_, let text, _): "user \(text)"
         case .assistant(_, let text, _): "assistant \(text)"
         case .reasoning: "reasoning"
         case .tool(let card): "tool \(card.call.name) \(card.call.summary) error=\(card.result?.isError ?? false)"
         case .approval(let card): "approval \(card.approval.summary) \(card.state)"
+        case .question(let card): "question \(card.question.items.map(\.prompt)) \(card.state)"
+        case .plan(let card): "plan \(card.state)"
         case .turnEnd(_, let s): "turnEnd interrupted=\(s.interrupted) \(s.finalText)"
         case .failure(_, let message): "failure \(message)"
         case .notice(_, let text): "notice \(text)"

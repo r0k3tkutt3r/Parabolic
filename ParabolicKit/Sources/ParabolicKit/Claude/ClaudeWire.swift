@@ -90,6 +90,9 @@ struct ClaudeLine: Decodable {
     let status: String?
     let compactResult: String?
     let uuid: String?
+    /// The CLI's echo of something it did itself, such as a local command's output; not a turn.
+    let isReplay: Bool?
+    let rateLimitInfo: RateLimitInfo?
 
     init?(json: String) {
         guard let line = try? JSONDecoder().decode(ClaudeLine.self, from: Data(json.utf8)) else { return nil }
@@ -97,8 +100,9 @@ struct ClaudeLine: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case type, subtype, model, cwd, event, message, result, errors, usage, request, response, permissionMode, status, uuid
+        case type, subtype, model, cwd, event, message, result, errors, usage, request, response, permissionMode, status, uuid, isReplay
         case compactResult = "compact_result"
+        case rateLimitInfo = "rate_limit_info"
         case requestID = "request_id"
         case sessionID = "session_id"
         case parentToolUseID = "parent_tool_use_id"
@@ -140,17 +144,45 @@ struct ClaudeLine: Decodable {
         status = c.lenient(.status)
         compactResult = c.lenient(.compactResult)
         uuid = c.lenient(.uuid)
+        isReplay = c.lenient(.isReplay)
+        rateLimitInfo = c.lenient(.rateLimitInfo)
     }
 
     struct ControlResponse: Decodable {
         let subtype: String
         let requestID: String
         let error: String?
+        /// The answer's fields Parabolic reads; `get_context_usage` answers with many more.
+        let body: Body?
+
+        struct Body: Decodable {
+            let totalTokens: Int?
+            let maxTokens: Int?
+        }
 
         enum CodingKeys: String, CodingKey {
             case subtype, error
             case requestID = "request_id"
+            case body = "response"
         }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            subtype = try c.decode(String.self, forKey: .subtype)
+            requestID = try c.decode(String.self, forKey: .requestID)
+            error = c.lenient(.error)
+            body = c.lenient(.body)
+        }
+    }
+
+    /// The account's usage windows, by the CLI's name for each.
+    struct RateLimitInfo: Decodable {
+        struct Window: Decodable {
+            let utilization: Double?
+            let resetsAt: Double?
+            let status: String?
+        }
+        let unifiedWindows: [String: Window]?
     }
 
     /// What the CLI asks of us. `can_use_tool` is the only subtype seen so far.

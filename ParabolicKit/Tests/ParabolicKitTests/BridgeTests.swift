@@ -83,7 +83,7 @@ private final class BundleToken {}
 }
 
 private func userTexts(_ session: AgentSession) async -> [String] {
-    await session.transcript.items.compactMap { if case .user(_, let text) = $0 { text } else { nil } }
+    await session.transcript.items.compactMap { if case .user(_, let text, _) = $0 { text } else { nil } }
 }
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct BridgeTests {
@@ -279,7 +279,8 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         let spawned = try #require(app.store.sessions.last)
         #expect(spawned.record.harness == .codex)
         #expect(spawned.record.model == "big", "the harness's default")
-        #expect(spawned.permissionMode == mode)
+        #expect(spawned.permissionMode == (HarnessKind.codex.permissionModes.contains(mode) ? mode : .default),
+                "Codex has no accept-edits mode, so it asks first")
         #expect(spawned.folder.path == caller.folder.path)
         #expect(await userTexts(spawned) == ["[from Claude 1]: write tests"])
         #expect(app.store.layout.panes.map(\.agent) == [caller.id, spawned.id])

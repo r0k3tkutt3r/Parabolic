@@ -40,7 +40,7 @@ final class FakeCodex: Sendable {
 /// Non-delta events until `stop` matches one, or the stream ends.
 func collect(_ events: AsyncStream<AgentEvent>, until stop: (AgentEvent) -> Bool) async -> [AgentEvent] {
     var seen: [AgentEvent] = []
-    for await event in events where !isDelta(event) {
+    for await event in events where !isIncidental(event) {
         seen.append(event)
         if stop(event) { break }
     }

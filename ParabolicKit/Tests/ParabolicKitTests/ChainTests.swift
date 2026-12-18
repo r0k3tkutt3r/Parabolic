@@ -9,7 +9,7 @@ import Testing
     }
 
     private func texts(_ session: AgentSession) -> [String] {
-        session.transcript.items.compactMap { if case .user(_, let text) = $0 { text } else { nil } }
+        session.transcript.items.compactMap { if case .user(_, let text, _) = $0 { text } else { nil } }
     }
 
     private func notices(_ session: AgentSession) -> [String] {

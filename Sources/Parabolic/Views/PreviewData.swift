@@ -35,7 +35,7 @@ enum PreviewData {
     """
 
     static let approvalItems: [TranscriptItem] = [
-        .user(id: "u1", text: "Run the tests and clean the build folder."),
+        .user(id: "u1", text: "Run the tests and clean the build folder.", attachments: []),
         .approval(ApprovalCard(
             approval: Approval(id: ApprovalID("a"), tool: "Bash", summary: "swift test"),
             state: .decided(.allowOnce))),
@@ -59,7 +59,7 @@ enum PreviewData {
     ]
 
     static let items: [TranscriptItem] = [
-        .user(id: "u1", text: "Rename the parser and update the call sites."),
+        .user(id: "u1", text: "Rename the parser and update the call sites.", attachments: []),
         .reasoning(id: "r1", text: "The parser lives in two files. I should grep first.", isStreaming: false),
         .assistant(id: "a1", text: "I'll start by finding every call site.", isStreaming: false),
         .tool(ToolCard(
