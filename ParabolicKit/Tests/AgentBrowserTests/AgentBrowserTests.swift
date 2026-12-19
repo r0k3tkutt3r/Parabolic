@@ -272,3 +272,43 @@ private let site = Task {
         #expect(WebAddress.url(typed)?.absoluteString == url)
     }
 }
+
+@Suite struct AddressEntryTests {
+    private let page = "https://example.com/"
+
+    @Test func aRefusedAddressStaysForCorrectingAndExplainsItself() {
+        var entry = AddressEntry(page: page)
+        entry.type("two words")
+        #expect(entry.submit() == nil)
+        #expect(entry.text == "two words")
+        #expect(entry.message?.contains("localhost:3000") == true)
+
+        entry.follow(page: page)
+        #expect(entry.text == "two words", "losing focus keeps it")
+        entry.follow(page: "https://other.test/")
+        #expect(entry.text == "two words", "so does a page that navigates meanwhile")
+        entry.type("two words more")
+        #expect(entry.message != nil, "still wrong, still explained")
+    }
+
+    @Test func aCorrectedAddressClearsTheMessageAndOpens() {
+        var entry = AddressEntry(page: page)
+        entry.type("nope nope")
+        _ = entry.submit()
+        entry.type("localhost:3000")
+        #expect(entry.message == nil)
+        #expect(entry.submit()?.absoluteString == "http://localhost:3000")
+        #expect(entry.message == nil)
+    }
+
+    @Test func escapeBringsBackThePageAndDropsTheMessage() {
+        var entry = AddressEntry(page: page)
+        entry.type("file:///etc/passwd")
+        _ = entry.submit()
+        entry.cancel(page: page)
+        #expect(entry.text == page)
+        #expect(entry.message == nil)
+        entry.follow(page: "https://next.test/")
+        #expect(entry.text == "https://next.test/", "an accepted field follows the page again")
+    }
+}

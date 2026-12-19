@@ -44,13 +44,38 @@ private struct BrowserBar: View {
     let browser: AgentBrowser
     @Environment(\.openURL) private var openURL
     @Environment(\.theme) private var theme
-    @State private var typed = ""
-    @State private var isRefused = false
+    @Environment(\.chrome) private var chrome
+    @Environment(\.motion) private var motion
+    @State private var entry = AddressEntry()
     @FocusState private var isEditing: Bool
 
     private var address: String { browser.address?.absoluteString ?? "" }
 
     var body: some View {
+        VStack(spacing: 0) {
+            bar
+            if let message = entry.message {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundStyle(theme[.statusError])
+                        .accessibilityHidden(true)
+                    Text(message)
+                        .foregroundStyle(theme[.textPrimary])
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(chrome.caption)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme[.errorTint])
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
+            }
+        }
+        .animation(motion.spring, value: entry.isRefused)
+    }
+
+    private var bar: some View {
         PaneBar(spacing: 4) {
             button("Back", "chevron.left") { browser.goBack() }
                 .disabled(!browser.canGoBack)
@@ -58,42 +83,45 @@ private struct BrowserBar: View {
                 .disabled(!browser.canGoForward)
             button("Reload", "arrow.clockwise") { browser.reload() }
                 .disabled(browser.address == nil)
-            TextField("Address", text: $typed, prompt: Text("Enter an address"))
+            TextField("Address", text: Binding(get: { entry.text }, set: { entry.type($0) }),
+                      prompt: Text("Enter an address"))
                 .textFieldStyle(.plain)
                 .accessibilityLabel("Address")
+                .accessibilityHint(entry.message ?? "")
                 .focused($isEditing)
-                .foregroundStyle(theme[isRefused ? .statusError : .textPrimary])
+                .foregroundStyle(theme[.textPrimary])
                 .onSubmit(open)
-                .onExitCommand { typed = address; isEditing = false }
-                .onChange(of: typed) { isRefused = false }
+                .onExitCommand { entry.cancel(page: address); isEditing = false }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(theme[.cardFill], in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    if entry.isRefused {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(theme[.statusError], lineWidth: 1)
+                    }
+                }
             if browser.load == .loading { ProgressView().controlSize(.small) }
             button("Open in Your Browser", "arrow.up.forward.square") {
                 if let url = browser.address { openURL(url) }
             }
             .disabled(browser.address == nil)
         }
-        .onChange(of: address, initial: true) { if !isEditing { typed = address } }
-        .onChange(of: isEditing) { if !isEditing { typed = address } }
+        .onChange(of: address, initial: true) { if !isEditing { entry.follow(page: address) } }
+        .onChange(of: isEditing) { if !isEditing { entry.follow(page: address) } }
     }
 
-    /// The whole square takes the click, not only the thin symbol.
+    /// The glyph stays small; the whole 24 pt square takes the click.
     private func button(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: symbol)
-                .frame(width: 20, height: 22)
+                .frame(width: 24, height: 24)
                 .contentShape(.rect)
         }
         .help(title)
     }
 
     private func open() {
-        guard let url = WebAddress.url(typed) else {
-            isRefused = true
-            return
-        }
+        guard let url = entry.submit() else { return }
         browser.open(url)
         isEditing = false
     }
