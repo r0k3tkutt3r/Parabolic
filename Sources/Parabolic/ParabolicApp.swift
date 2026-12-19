@@ -155,9 +155,9 @@ private struct PaneCommands: View {
     var body: some View {
         Divider()
         Button("Rename Agent…") { if let agent = store?.layout.focusedAgent { renameAgent?.perform(agent) } }
-            .disabled(renameAgent == nil || store?.layout.focusedAgent == nil)
+            .disabled(renameAgent == nil || store?.availability(of: .rename).isAvailable != true)
         Button("Fork Agent") { if let agent = store?.layout.focusedAgent { store?.forkAndOpen(agent) } }
-            .disabled(store?.layout.focusedAgent.flatMap { store?.session($0) }?.status.isMidTurn ?? true)
+            .disabled(store?.availability(of: .fork).isAvailable != true)
         Divider()
         Button("Split Right") { store?.split(.row) }
             .keyboardShortcut("d")
@@ -172,7 +172,7 @@ private struct PaneCommands: View {
             store?.arrange { $0.toggleRawOutput(in: $0.focusedID) }
         }
         .keyboardShortcut(.rawOutput)
-        .disabled(store?.layout.focusedAgent == nil)
+        .disabled(store?.availability(of: .rawOutput).isAvailable != true)
         Button(store?.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel") {
             store?.show(store?.shownPanel == nil ? .tools : nil)
         }
@@ -190,7 +190,7 @@ private struct PaneCommands: View {
         Menu("Send Output To") {
             if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
         }
-        .disabled(store?.layout.focusedAgent == nil || (store?.sessions.count ?? 0) < 2)
+        .disabled(store?.availability(of: .sendOutput).isAvailable != true)
     }
 
     /// The last pane closes the window, as ⌘W does everywhere else.
