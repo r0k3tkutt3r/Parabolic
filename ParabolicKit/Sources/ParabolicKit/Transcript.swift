@@ -220,16 +220,7 @@ public struct Transcript: Sendable {
     }
 
     /// Something the turn can't go on without until the user answers.
-    public var hasPendingApproval: Bool {
-        items.contains { item in
-            switch item {
-            case .approval(let card): card.state == .pending
-            case .question(let card): card.state == .pending
-            case .plan(let card): card.holdsTurn
-            default: false
-            }
-        }
-    }
+    public var hasPendingApproval: Bool { !pendingRequests.isEmpty }
 
     /// Applies a change to a tool card, top-level or nested; false when no card has the id.
     @discardableResult

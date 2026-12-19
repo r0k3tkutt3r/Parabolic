@@ -12,6 +12,7 @@ private struct StyledEnvironment: ViewModifier {
         content
             .environment(\.theme, theme)
             .environment(\.typography, settings.typography)
+            .environment(\.chrome, ChromeFonts(size: settings.interfaceSize))
             .environment(\.motion, Motion(reduced: reducesMotion))
             .environment(\.glass, settings.glass)
             .environment(\.sendKey, settings.sendKey)

@@ -15,6 +15,8 @@ public final class AgentSession: Identifiable {
     public private(set) var fastModeStatus: FastModeStatus?
     /// A turn ended while this agent wasn't in the focused pane, and it hasn't been focused since.
     public internal(set) var hasUnseenResult = false
+    /// The last row anyone asked to see.
+    public internal(set) var rowReveal: RowReveal?
 
     /// A running harness plus a token, so a late exit or queued call from a replaced harness
     /// can't act on its successor.

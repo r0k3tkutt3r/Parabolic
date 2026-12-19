@@ -24,7 +24,7 @@ struct AgentView: View {
             } else {
                 TranscriptView(items: items, showsRawOutput: showsRawOutput, status: session.status, activity: session.transcript.activity,
                                verb: session.activityVerb(enabled: settings.showsClaudeVerbs),
-                               keyTargetID: pending?.id)
+                               keyTargetID: pending?.id, reveal: session.rowReveal)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {

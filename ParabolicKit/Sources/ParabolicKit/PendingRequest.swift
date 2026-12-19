@@ -1,0 +1,35 @@
+import Foundation
+
+/// Something an agent can't go on without: what it waits for the user to decide.
+public struct PendingRequest: Identifiable, Hashable, Sendable {
+    public enum Kind: Hashable, Sendable { case permission, question, plan }
+
+    /// The transcript row that shows it.
+    public let id: String
+    public let kind: Kind
+}
+
+extension Transcript {
+    /// Every request still holding the turn, oldest first.
+    public var pendingRequests: [PendingRequest] {
+        items.compactMap { item in
+            switch item {
+            case .approval(let card) where card.state == .pending: PendingRequest(id: item.id, kind: .permission)
+            case .question(let card) where card.state == .pending: PendingRequest(id: item.id, kind: .question)
+            case .plan(let card) where card.holdsTurn: PendingRequest(id: item.id, kind: .plan)
+            default: nil
+            }
+        }
+    }
+}
+
+/// Asks an agent's pane to scroll one row into view. Asking for the same row twice is two requests.
+public struct RowReveal: Hashable, Sendable {
+    public let row: String
+    private let id = UUID()
+}
+
+extension AgentSession {
+    /// Shows the row without deciding anything or moving the keyboard.
+    public func reveal(row: String) { rowReveal = RowReveal(row: row) }
+}

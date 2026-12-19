@@ -4,7 +4,7 @@ import AppKit
 /// Every color a view draws with. Views take colors only from here, so a theme is just these
 /// tokens: a JSON file users can copy and edit.
 enum ColorToken: String, CaseIterable, Codable, CodingKeyRepresentable, Identifiable {
-    case accent
+    case accent, onAccent, selection
     case surface, sidebar, composer
     case textPrimary, textSecondary, textTertiary
     case userBubble, userBubbleText
@@ -21,6 +21,8 @@ enum ColorToken: String, CaseIterable, Codable, CodingKeyRepresentable, Identifi
     var label: String {
         switch self {
         case .accent: "Accent"
+        case .onAccent: "Text on accent"
+        case .selection: "Selection"
         case .surface: "Transcript background"
         case .sidebar: "Sidebar (solid)"
         case .composer: "Message box (solid)"
@@ -62,7 +64,7 @@ enum ColorToken: String, CaseIterable, Codable, CodingKeyRepresentable, Identifi
 
     var group: Group {
         switch self {
-        case .accent, .surface, .sidebar, .composer, .divider: .surfaces
+        case .accent, .onAccent, .selection, .surface, .sidebar, .composer, .divider: .surfaces
         case .textPrimary, .textSecondary, .textTertiary: .text
         case .userBubble, .userBubbleText, .cardFill, .cardStroke, .codeBackground, .inlineCode, .quoteBar,
              .approvalTint, .errorTint: .content
@@ -160,6 +162,8 @@ extension ThemeFile {
 
     static let parabolic = file("Parabolic", [
         .accent: ("#0B7A70", "#2DD4BF"),
+        .onAccent: ("#FFFFFF", "#0C0E12"),
+        .selection: ("#DDEBEA", "#17302F"),
         .surface: ("#FBFBFC", "#111318"),
         .sidebar: ("#F2F3F5", "#0C0E12"),
         .composer: ("#FFFFFF", "#1A1D24"),
@@ -195,6 +199,8 @@ extension ThemeFile {
 
     static let paper = file("Paper", [
         .accent: ("#B9583A", "#E08A69"),
+        .onAccent: ("#FFFFFF", "#1E1D1B"),
+        .selection: ("#F0DDD3", "#43332B"),
         .surface: ("#FAF8F3", "#262523"),
         .sidebar: ("#F0EDE4", "#1E1D1B"),
         .composer: ("#FFFEFB", "#302F2C"),

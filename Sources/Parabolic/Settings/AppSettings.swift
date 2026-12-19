@@ -101,6 +101,25 @@ struct Typography: Equatable {
     }
 }
 
+/// The fonts of the app's own labels: sidebar, headers, cards' buttons and captions. They follow the
+/// interface size, never the transcript font, so a decorative reading font leaves them alone.
+struct ChromeFonts: Equatable {
+    var size = InterfaceSize.medium
+
+    private var step: CGFloat {
+        switch size {
+        case .small: -1
+        case .medium: 0
+        case .large: 2
+        }
+    }
+
+    var name: Font { .system(size: 13 + step, weight: .medium) }
+    var groupTitle: Font { .system(size: 13 + step, weight: .semibold) }
+    var status: Font { .system(size: 12 + step) }
+    var caption: Font { .system(size: 11 + step) }
+}
+
 /// The house spring, or nothing when motion is reduced.
 struct Motion: Equatable {
     var reduced = false
@@ -109,6 +128,7 @@ struct Motion: Equatable {
 
 extension EnvironmentValues {
     @Entry var typography = Typography()
+    @Entry var chrome = ChromeFonts()
     @Entry var motion = Motion()
     @Entry var glass = GlassStyle.regular
     @Entry var sendKey = SendKey.commandReturn

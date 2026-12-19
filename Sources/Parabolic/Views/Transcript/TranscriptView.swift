@@ -11,6 +11,7 @@ struct TranscriptView: View {
     var verb: String?
     /// The pending approval Return and Escape answer, if any.
     var keyTargetID: String?
+    var reveal: RowReveal?
 
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isNearBottom = true
@@ -81,6 +82,11 @@ struct TranscriptView: View {
         .onChange(of: items.last) { follow() }
         .onChange(of: items.count) { follow() }
         .onChange(of: status) { follow() }
+        .onChange(of: reveal) {
+            guard let reveal else { return }
+            isNearBottom = reveal.row == items.last?.id
+            withAnimation(motion.spring) { position.scrollTo(id: reveal.row, anchor: .center) }
+        }
         .onChange(of: items.last?.id) {
             if case .user = items.last {
                 isNearBottom = true
