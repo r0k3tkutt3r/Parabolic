@@ -67,7 +67,7 @@ private struct BrowserBar: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme[.errorTint])
+                .background(theme[.errorTint].opacity(0.12))
                 .accessibilityElement(children: .combine)
                 .transition(.opacity)
             }

@@ -351,61 +351,6 @@ private struct ToolRowStyle: ButtonStyle {
     }
 }
 
-private struct PreviewPanel: View {
-    let subject: PanelSubject
-    let workspace: [PanelAction.Availability]
-    let agent: [PanelAction.Availability]
-    var shares: (workspace: String?, agent: String?) = (nil, nil)
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SubjectHeader(subject: subject)
-            ToolGroup(title: "Workspace", reason: shares.workspace) {
-                ActionRow(availability: workspace[0], sharesReason: shares.workspace != nil) {
-                    Button {} label: { ToolRow(title: "Changes", symbol: "plus.forwardslash.minus", shortcut: .changes) }
-                }
-                ActionRow(availability: workspace[1], sharesReason: shares.workspace != nil) {
-                    Button {} label: { ToolRow(title: "Browser", symbol: "globe", shortcut: .browser) }
-                }
-            }
-            ToolGroup(title: "Agent", reason: shares.agent) {
-                ActionRow(availability: agent[0], sharesReason: shares.agent != nil) {
-                    Button {} label: { ToolRow(title: "Show Raw Tool Output", symbol: "curlybraces", shortcut: .rawOutput) }
-                }
-                ActionRow(availability: agent[1], sharesReason: shares.agent != nil) {
-                    Button {} label: { ToolRow(title: "Send Output To", symbol: "arrowshape.turn.up.right", opensMenu: true) }
-                }
-                ActionRow(availability: agent[2], sharesReason: shares.agent != nil) {
-                    Button {} label: { ToolRow(title: "Fork Agent", symbol: "arrow.triangle.branch") }
-                }
-            }
-            .padding(.top, 16)
-        }
-        .buttonStyle(ToolRowStyle())
-        .padding(16)
-    }
-}
-
-#Preview("Working agent, one agent") {
-    PreviewPanel(
-        subject: .agent(name: "Refactor parser", harness: .claude, status: .working, folder: URL(filePath: "/Users/me/Parabolic")),
-        workspace: [.available, .available],
-        agent: [.available, .unavailable("Add another agent to send this one's output to."),
-                .unavailable("Wait for the agent to finish its turn.")])
-        .frame(width: 280)
-        .background(.background)
-}
-
-#Preview("Project, no agent") {
-    PreviewPanel(
-        subject: .project(URL(filePath: "/Users/me/Coding/Parabolic")),
-        workspace: [.available, .unavailable("Start the chat to open its browser.")],
-        agent: Array(repeating: .unavailable("Open an agent first."), count: 3),
-        shares: (nil, "Open an agent first."))
-        .frame(width: 320)
-        .background(.background)
-}
-
 #Preview("No project") {
     NoProject {}
         .frame(width: 280, height: 360)
