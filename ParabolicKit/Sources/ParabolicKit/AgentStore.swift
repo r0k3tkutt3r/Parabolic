@@ -526,6 +526,9 @@ public final class AgentStore {
         sessions.filter { $0.record.workspaceID == workspace.id }
     }
 
+    /// An agent waiting for the user's approval or answer isn't working.
+    public var hasWorkingAgent: Bool { sessions.contains { $0.status == .working } }
+
     public func session(_ id: AgentID) -> AgentSession? { sessions.first { $0.id == id } }
 
     /// Changes the panes. Focusing an agent's pane marks its result seen.

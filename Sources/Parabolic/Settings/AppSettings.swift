@@ -140,6 +140,8 @@ final class AppSettings {
     var commandSet: HarnessKind { didSet { save(commandSet, "commandSet") } }
     /// Claude agents' spinners say the verbs Claude's own does ("Marinating") instead of what the agent is doing.
     var showsClaudeVerbs: Bool { didSet { save(showsClaudeVerbs, "showsClaudeVerbs") } }
+    /// Holds off idle sleep while an agent works.
+    var keepsAwake: Bool { didSet { save(keepsAwake, "keepsAwake") } }
     var notifyOn: Set<AgentAlert.Kind> { didSet { save(notifyOn, "notifyOn") } }
     var notificationSound: Bool { didSet { save(notificationSound, "notificationSound") } }
 
@@ -165,6 +167,7 @@ final class AppSettings {
         sendKey = load("sendKey", .commandReturn)
         commandSet = load("commandSet", HarnessKind.allCases[0])
         showsClaudeVerbs = load("showsClaudeVerbs", false)
+        keepsAwake = load("keepsAwake", true)
         notifyOn = load("notifyOn", Set(AgentAlert.Kind.allCases))
         notificationSound = load("notificationSound", true)
         NSApplication.shared.appearance = appearance.nsAppearance

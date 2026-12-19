@@ -10,7 +10,9 @@ struct SidebarView: View {
     @State private var pendingRemoval: AgentSession?
     @Environment(\.theme) private var theme
     @Environment(\.glass) private var glass
+    @Environment(\.motion) private var motion
     @Environment(AppSettings.self) private var settings
+    @Environment(KeepAwake.self) private var keepAwake
 
     var body: some View {
         List(selection: $selection) {
@@ -87,6 +89,14 @@ struct SidebarView: View {
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(theme[.textPrimary])
             Spacer(minLength: 0)
+            if keepAwake.isHeld {
+                Label("Awake", systemImage: "cup.and.saucer.fill")
+                    .font(.caption)
+                    .foregroundStyle(theme[.textSecondary])
+                    .help("Your Mac won't idle to sleep while agents work. Turn this off in Settings > Agents.")
+                    .accessibilityLabel("Keeping your Mac awake")
+                    .transition(.opacity)
+            }
             SettingsLink {
                 Image(systemName: "gearshape")
                     .font(.system(size: 14))
@@ -100,6 +110,7 @@ struct SidebarView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+        .animation(motion.spring, value: keepAwake.isHeld)
         .overlay(alignment: .top) { Rectangle().fill(theme[.divider]).frame(height: 1) }
     }
 

@@ -233,6 +233,13 @@ private struct AgentSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("Keep the Mac awake while agents work", isOn: $settings.keepsAwake)
+            } footer: {
+                Text("The display can still sleep, and closing the lid still puts the Mac to sleep.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Default models") {
                 ForEach(HarnessKind.allCases, id: \.self) { kind in
                     DefaultModelRow(kind: kind)
@@ -255,7 +262,7 @@ private struct AgentSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 540)
+        .frame(height: 600)
     }
 
     private var folderLabel: String {

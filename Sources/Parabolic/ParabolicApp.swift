@@ -20,6 +20,7 @@ struct ParabolicApp: App {
                 .environment(themes)
                 .environment(commands)
                 .environment(delegate.browsers)
+                .environment(delegate.keepAwake)
                 .modifier(LendsOpenWindow(notifier: delegate.notifier))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     commands.reload()
@@ -57,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let settings = AppSettings()
     let browsers = AgentBrowsers()
     let updates = Updates()
+    let keepAwake: KeepAwake
     /// Built with the delegate, ahead of applicationDidFinishLaunching: UNUserNotificationCenter needs
     /// its delegate by then, or a click that launched the app is never delivered. A View's onAppear
     /// would come too late.
@@ -64,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     override init() {
         notifier = Notifier(store: store, settings: settings)
+        keepAwake = KeepAwake { [store, settings] in settings.keepsAwake && store.hasWorkingAgent }
         super.init()
         store.preferredModel = { [settings] in settings.defaultModel(for: $0) }
         store.browse = { [weak store, browsers] agent, action async throws(BridgeError) in
