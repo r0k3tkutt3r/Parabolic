@@ -1,5 +1,15 @@
 # Notes
 
+## M15: auto-caffeinate (branch `m15-auto-caffeinate`, 2026-12-18)
+
+`KeepAwake` holds one `ProcessInfo` idle-sleep activity for as long as a closure says so, and asks again whenever something observable that closure read changes. The app's closure is the Settings switch and `AgentStore.hasWorkingAgent`. The sidebar's brand bar says "Awake" while it's held, and the switch is in Settings > Agents, on by default.
+
+Verified on the real app with `pmset -g assertions` sampled every 0.3 seconds. With a Claude and a Codex agent overlapping, one `PreventUserIdleSystemSleep` named "Agents are working" was held from the first send, through Claude finishing, until Codex finished. Switching the setting off mid-turn released it and switching it on took it again. Left off, the setting survived a relaunch and a working agent held nothing. Quitting mid-turn released it. The tests read the same assertions through IOKit. No test let the Mac actually reach idle sleep.
+
+### Decisions
+
+- **An agent waiting for an approval or an answer doesn't count as working.** Otherwise one unanswered card would keep the Mac awake all night. Answering it takes the assertion again.
+
 ## M14: usage limits at a glance (branch `m14-usage-limits`, 2026-12-18)
 
 `UsageStore` keeps one reading per harness, the limit windows and when they were read, in `usage.json`. Claude agents report theirs as `.rateLimits` events. Codex's arrive on the shared app-server's own stream, because they belong to no thread: `CodexRateLimits` takes the full read made at every server start and merges the sparse updates into it. `UsageMeter` draws both at the bottom of the sidebar.
