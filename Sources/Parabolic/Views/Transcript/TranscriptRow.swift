@@ -34,6 +34,8 @@ struct RowContext: Equatable {
     var startsReply = false
     var linkUp = false
     var linkDown = false
+    /// Who wrote the reply, when the agent has moved to another harness since; nil for the current one.
+    var speaker: AgentIdentity?
 
     struct Line: Identifiable {
         let entry: TranscriptEntry
@@ -41,7 +43,7 @@ struct RowContext: Equatable {
         var id: String { entry.id }
     }
 
-    private enum Kind { case user, prose, step, end, notice, other }
+    private enum Kind { case user, prose, step, end, notice, handoff, other }
 
     private static func kind(_ entry: TranscriptEntry) -> Kind {
         guard case .item(let item) = entry else { return .step }
@@ -54,12 +56,14 @@ struct RowContext: Equatable {
         case .plan: .other
         case .turnEnd: .end
         case .notice: .notice
+        case .handoff: .handoff
         case .failure, .unknown: .other
         }
     }
 
     static func lines(for entries: [TranscriptEntry]) -> [Line] {
         let kinds = entries.map(kind)
+        let speakers = speakers(of: entries)
         return entries.indices.map { i in
             let kind = kinds[i]
             let previous = i > 0 ? kinds[i - 1] : nil
@@ -73,11 +77,25 @@ struct RowContext: Equatable {
             case (_, .end): 10
             default: 14
             }
-            context.startsReply = previous == .user && kind != .user && kind != .end && kind != .notice
+            context.startsReply = (previous == .user || previous == .handoff) && kind != .user && kind != .end && kind != .notice
             context.linkUp = kind == .step && previous == .step
             context.linkDown = kind == .step && next == .step
+            if context.startsReply { context.speaker = speakers[i] }
             return Line(entry: entries[i], context: context)
         }
+    }
+
+    /// Each handoff says who wrote the rows above it, up to the one before.
+    private static func speakers(of entries: [TranscriptEntry]) -> [AgentIdentity?] {
+        var speakers = [AgentIdentity?](repeating: nil, count: entries.count)
+        var speaker: AgentIdentity?
+        for i in entries.indices.reversed() {
+            if case .item(.handoff(_, let handoff)) = entries[i] {
+                speaker = AgentIdentity(harness: handoff.from.displayName, symbol: handoff.from.symbol, model: handoff.fromModel)
+            }
+            speakers[i] = speaker
+        }
+        return speakers
     }
 }
 
@@ -95,7 +113,7 @@ struct TranscriptRow: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if context.startsReply { ReplyHeader() }
+            if context.startsReply { ReplyHeader(speaker: context.speaker) }
             content
         }
         .padding(.top, context.spacingAbove)
@@ -140,6 +158,8 @@ struct TranscriptRow: View, Equatable {
             } content: {
                 MonospacedText(text: message)
             }
+        case .handoff(_, let handoff):
+            HandoffRow(handoff: handoff)
         case .notice(_, let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "info.circle")
@@ -164,11 +184,13 @@ struct TranscriptRow: View, Equatable {
 
 /// Opens each reply: which agent is answering, on which model.
 private struct ReplyHeader: View {
-    @Environment(\.agentIdentity) private var identity
+    let speaker: AgentIdentity?
+    @Environment(\.agentIdentity) private var current
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
     var body: some View {
+        let identity = speaker ?? current
         HStack(spacing: 8) {
             IconTile(symbol: identity.symbol, size: 22, tint: .accent)
             Text(identity.harness)
@@ -181,6 +203,49 @@ private struct ReplyHeader: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The line between two harnesses' parts of one conversation. It opens to what the new one was told.
+private struct HandoffRow: View {
+    let handoff: Handoff
+    @State private var isExpanded = false
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+    @Environment(\.motion) private var motion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(motion.spring) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 12) {
+                    Rectangle().fill(theme[.divider]).frame(height: 1)
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.left.arrow.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .accessibilityHidden(true)
+                        Text("\(handoff.from.displayName) hit its usage limit. \(handoff.to.displayName) took over.")
+                            .multilineTextAlignment(.center)
+                        DisclosureChevron(isExpanded: isExpanded)
+                    }
+                    .font(type.caption)
+                    .foregroundStyle(theme[.textSecondary])
+                    .layoutPriority(1)
+                    Rectangle().fill(theme[.divider]).frame(height: 1)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(isExpanded ? "Hide what \(handoff.to.displayName) was told" : "Show what \(handoff.to.displayName) was told")
+            if isExpanded {
+                MonospacedText(text: handoff.message, maxHeight: 320)
+                    .padding(11)
+                    .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous))
+                    .transition(.opacity)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

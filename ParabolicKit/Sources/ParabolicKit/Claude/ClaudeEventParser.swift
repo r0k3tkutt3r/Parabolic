@@ -115,7 +115,8 @@ public struct ClaudeEventParser: Sendable {
         limits.keys.filter { $0.hasPrefix("five_hour") || $0.hasPrefix("seven_day") }.sorted().compactMap { name in
             guard let percent = limits[name]?["utilization"]?.number else { return nil }
             return RateLimitWindow(name: name, title: title(ofWindow: name), utilization: percent / 100,
-                                   resetsAt: limits[name]?["resets_at"]?.string.flatMap(date), isLimited: percent >= 100)
+                                   resetsAt: limits[name]?["resets_at"]?.string.flatMap(date), isLimited: percent >= 100,
+                                   coversOneModel: ["five_hour", "seven_day"].contains(name) ? nil : true)
         }
     }
 

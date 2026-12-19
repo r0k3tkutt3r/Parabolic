@@ -240,6 +240,16 @@ private struct AgentSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Picker("When a usage limit is reached", selection: $settings.failover) {
+                    ForEach(FailoverPolicy.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text(settings.failover.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Default models") {
                 ForEach(HarnessKind.allCases, id: \.self) { kind in
                     DefaultModelRow(kind: kind)
@@ -262,7 +272,7 @@ private struct AgentSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 600)
+        .frame(height: 694)
     }
 
     private var folderLabel: String {

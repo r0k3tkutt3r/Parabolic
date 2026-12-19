@@ -215,6 +215,7 @@ extension AgentStatus {
         case .awaitingApproval: "Awaiting approval"
         case .finished: "Finished"
         case .error: "Error"
+        case .waitingForReset: "Waiting for reset"
         }
     }
 
@@ -225,6 +226,7 @@ extension AgentStatus {
         case .awaitingApproval: .statusAwaiting
         case .finished: .statusFinished
         case .error: .statusError
+        case .waitingForReset: .statusWorking
         }
     }
 }
@@ -305,5 +307,23 @@ extension HarnessKind {
     var next: HarnessKind {
         let all = HarnessKind.allCases
         return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+}
+
+extension FailoverPolicy {
+    var label: String {
+        switch self {
+        case .off: "Off"
+        case .once: "Switch"
+        case .pingPong: "Ping-pong"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .off: "An agent that hits its usage limit stops there."
+        case .once: "The task moves to the other harness once, on that harness's default model. After that it waits for its own limit to reset."
+        case .pingPong: "The task moves to the other harness each time one runs out, on that harness's default model. With both out, it waits for the earlier reset."
+        }
     }
 }

@@ -90,6 +90,7 @@ struct CodexHarnessLiveTests {
         case .plan(let card): "plan \(card.state)"
         case .turnEnd(_, let s): "turnEnd interrupted=\(s.interrupted) \(s.finalText)"
         case .failure(_, let message): "failure \(message)"
+        case .handoff(_, let handoff): "handoff \(handoff.to.rawValue)"
         case .notice(_, let text): "notice \(text)"
         case .unknown(_, let type, _): "unknown \(type)"
         }

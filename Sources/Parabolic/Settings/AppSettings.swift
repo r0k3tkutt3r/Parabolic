@@ -142,6 +142,8 @@ final class AppSettings {
     var showsClaudeVerbs: Bool { didSet { save(showsClaudeVerbs, "showsClaudeVerbs") } }
     /// Holds off idle sleep while an agent works.
     var keepsAwake: Bool { didSet { save(keepsAwake, "keepsAwake") } }
+    /// What agents do when a usage limit stops them.
+    var failover: FailoverPolicy { didSet { save(failover, "failover") } }
     var notifyOn: Set<AgentAlert.Kind> { didSet { save(notifyOn, "notifyOn") } }
     var notificationSound: Bool { didSet { save(notificationSound, "notificationSound") } }
 
@@ -168,6 +170,7 @@ final class AppSettings {
         commandSet = load("commandSet", HarnessKind.allCases[0])
         showsClaudeVerbs = load("showsClaudeVerbs", false)
         keepsAwake = load("keepsAwake", true)
+        failover = load("failover", .off)
         notifyOn = load("notifyOn", Set(AgentAlert.Kind.allCases))
         notificationSound = load("notificationSound", true)
         NSApplication.shared.appearance = appearance.nsAppearance

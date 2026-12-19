@@ -1,0 +1,163 @@
+import Foundation
+
+/// What a session needs to know, from outside its own conversation, to go on past a usage limit.
+struct FailoverContext {
+    /// Notes that the harness is out of usage.
+    let exhausted: @MainActor (HarnessKind) -> Void
+    /// Keeps a harness that can't start out of the running for a while.
+    let unavailable: @MainActor (HarnessKind) -> Void
+    let step: @MainActor (AgentRecord) -> Failover.Step
+    /// nil when the harness lists no models, so it isn't there to run.
+    let defaultModel: @MainActor (HarnessKind) async -> String?
+}
+
+extension AgentSession {
+    /// The task is between harnesses, or waiting for one to have room: no harness is running it.
+    var isBetweenHarnesses: Bool { failover != nil || status == .waitingForReset }
+
+    /// A usage limit stopped the turn. Returns whether the task goes on by itself.
+    @discardableResult
+    func stoppedOnLimit(_ message: String) -> Bool {
+        context.exhausted(record.harness)
+        guard context.step(record) != .stop else {
+            ingest(.limitReached(message))
+            return false
+        }
+        // The task isn't over, so there's nothing to alert the user of.
+        ingest(.limitReached(message), notify: false)
+        dropConnection()
+        // From here on the user's messages wait for whoever goes on.
+        if held == nil { held = [] }
+        goOn()
+        return true
+    }
+
+    /// Goes on with a wait that quitting cut short.
+    func continueWaiting() {
+        guard status == .waitingForReset, failover == nil else { return }
+        goOn()
+    }
+
+    private func goOn() {
+        switch context.step(record) {
+        case .stop:
+            giveUp("Continuing past usage limits is off, so this task stopped.")
+        case .run(record.harness):
+            resume()
+        case .run(let other):
+            move(to: other)
+        case .wait(let until):
+            wait(until: until)
+        }
+    }
+
+    private func wait(until reset: Date) {
+        if record.wait?.until != reset {
+            record.wait = LimitWait(until: reset, unsent: held ?? [])
+            recordChanged()
+        }
+        if status != .waitingForReset {
+            ingest(.notice("Waiting for a usage limit to reset at \(reset.formatted(date: .abbreviated, time: .shortened)), then going on."))
+            ingest(.status(.waitingForReset))
+        }
+        failover = Task { [weak self] in
+            // In short naps: a limit can clear early, and the setting can change.
+            try? await Task.sleep(for: .seconds(min(max(reset.timeIntervalSinceNow, 0), 15)))
+            guard !Task.isCancelled, let self else { return }
+            failover = nil
+            goOn()
+        }
+    }
+
+    /// The harness still has the conversation, so it only needs telling to go on.
+    private func resume() {
+        let hasSession = record.sessionID != nil || record.branch != nil
+        let typed = held ?? []
+        endWait()
+        ingest(.notice("The usage limit has reset, so \(record.harness.displayName) is going on."))
+        let start = hasSession ? UserInput(text: "The usage limit that stopped you has reset. Go on with the task from where you were.")
+            : Handoff.brief(of: log.read(), from: record.harness)
+        // The brief already has what the user typed.
+        let inputs = hasSession ? [start] + typed : [start]
+        runTurn(continuing: true, UserInput(joining: inputs))
+    }
+
+    private func move(to harness: HarnessKind) {
+        if status != .working { ingest(.status(.working)) }
+        failover = Task { [weak self, context] in
+            let model = await context.defaultModel(harness)
+            guard !Task.isCancelled, let self else { return }
+            failover = nil
+            guard let model else {
+                context.unavailable(harness)
+                ingest(.notice("\(harness.displayName) couldn't take over, because its models didn't load."))
+                goOn()
+                return
+            }
+            handOver(to: harness, model: model)
+        }
+    }
+
+    /// A harness can't resume another's session, so the new one starts from a brief.
+    private func handOver(to harness: HarnessKind, model: String) {
+        let brief = Handoff.brief(of: log.read(), from: record.harness)
+        let handoff = Handoff(from: record.harness, fromModel: record.model, to: harness, toModel: model, message: brief.text)
+        let mode = permissionMode.closest(in: harness)
+        record.harness = harness
+        record.model = model
+        record.permissionMode = mode == .default ? nil : mode
+        record.effort = nil
+        record.fastMode = nil
+        record.sessionID = nil
+        record.branch = nil
+        record.hasSwitched = true
+        endWait()
+        ingest(.handedOff(handoff))
+        runTurn(continuing: true, brief)
+    }
+
+    /// Stops trying, at the user's word.
+    func giveUp(_ reason: String) {
+        let unsent = held?.isEmpty == false ? " What you typed since wasn't sent." : ""
+        endWait()
+        ingest(.notice(reason + unsent))
+        ingest(.status(.idle))
+    }
+
+    func endWait() {
+        failover?.cancel()
+        failover = nil
+        held = nil
+        record.wait = nil
+        recordChanged()
+    }
+
+    private func runTurn(continuing: Bool, _ input: UserInput) {
+        runTurn(hops: hops, continuing: continuing) { try await $0.send(input) }
+    }
+}
+
+#if DEBUG
+extension AgentStore {
+    /// Pretends the harness has run out until `reset`, stopping the turns its agents are in. Real
+    /// limits can't be had on demand.
+    public func injectLimit(on harness: HarnessKind, until reset: Date) {
+        usage.block(harness, until: reset)
+        for session in sessions where session.record.harness == harness && session.status.isMidTurn && !session.isBetweenHarnesses {
+            session.injectLimit()
+        }
+    }
+
+    public func clearInjectedLimits() { HarnessKind.allCases.forEach(usage.unblock) }
+}
+
+extension AgentSession {
+    fileprivate func injectLimit() {
+        guard !stoppedOnLimit("\(record.harness.displayName) hit its usage limit (injected from the Debug menu).") else { return }
+        // A real limit ends the turn by itself.
+        dropConnection()
+        ingest(.status(.idle))
+        releaseWaiting()
+    }
+}
+#endif

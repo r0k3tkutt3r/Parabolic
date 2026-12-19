@@ -27,12 +27,15 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored public let folder: URL
     @ObservationIgnored let log: EventLog
     @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
-    @ObservationIgnored private let recordChanged: @MainActor () -> Void
+    @ObservationIgnored let recordChanged: @MainActor () -> Void
     @ObservationIgnored private let isFocused: @MainActor (AgentID) -> Bool
     @ObservationIgnored private let alert: @MainActor (AgentAlert) -> Void
     @ObservationIgnored private let bridge: @MainActor (AgentRecord) -> BridgeAccess?
     @ObservationIgnored private let turnFinished: @MainActor (AgentSession, TurnSummary) -> Void
     @ObservationIgnored private let limitsReported: @MainActor (HarnessKind, [RateLimitWindow]) -> Void
+    @ObservationIgnored let context: FailoverContext
+    /// What takes a task past a usage limit, while no harness runs it.
+    @ObservationIgnored var failover: Task<Void, Never>?
     @ObservationIgnored private var connection: Connection?
     /// Tail of the serial queue of harness calls; start must land before the first send.
     @ObservationIgnored private var queueTail: Task<Void, Never>?
@@ -41,7 +44,7 @@ public final class AgentSession: Identifiable {
     /// A sent turn hasn't ended yet, so its end is still news.
     @ObservationIgnored private var awaitingTurnEnd = false
     /// Messages sent during a turn that can't be steered, which start the next one; nil while turns can.
-    @ObservationIgnored private var held: [UserInput]?
+    @ObservationIgnored var held: [UserInput]?
     /// How many chains in a row led to the current turn, or to the last one between turns.
     @ObservationIgnored private(set) var hops = 0
     /// Mode switches the harness hasn't confirmed yet, oldest first.
@@ -54,7 +57,8 @@ public final class AgentSession: Identifiable {
          alert: @escaping @MainActor (AgentAlert) -> Void,
          bridge: @escaping @MainActor (AgentRecord) -> BridgeAccess?,
          turnFinished: @escaping @MainActor (AgentSession, TurnSummary) -> Void,
-         limitsReported: @escaping @MainActor (HarnessKind, [RateLimitWindow]) -> Void) {
+         limitsReported: @escaping @MainActor (HarnessKind, [RateLimitWindow]) -> Void,
+         failover context: FailoverContext) {
         self.id = record.id
         self.record = record
         self.folder = folder
@@ -66,9 +70,16 @@ public final class AgentSession: Identifiable {
         self.bridge = bridge
         self.turnFinished = turnFinished
         self.limitsReported = limitsReported
+        self.context = context
         transcript = Transcript(replaying: log.read())
         // Replaying a turn that quitting cut short is not news.
         abandonTurn("Interrupted: Parabolic quit during this turn.", notify: false)
+        if let wait = record.wait {
+            held = wait.unsent
+            if status != .waitingForReset { ingest(.status(.waitingForReset)) }
+        } else if status == .waitingForReset {
+            ingest(.status(.idle))
+        }
     }
 
     /// Starts (or resumes) the harness if needed, then sends the text as a user message. Mid-turn,
@@ -78,6 +89,10 @@ public final class AgentSession: Identifiable {
         let input = UserInput(text: text, attachments: attachments)
         if held != nil, status.isMidTurn {
             held?.append(input)
+            if record.wait != nil {
+                record.wait?.unsent.append(input)
+                recordChanged()
+            }
         } else {
             runTurn { try await $0.send(input) }
         }
@@ -99,9 +114,14 @@ public final class AgentSession: Identifiable {
         runTurn(canSteer: canSteer, call)
     }
 
-    private func runTurn(canSteer: Bool = true, hops: Int = 0, _ call: @escaping @Sendable (any Harness) async throws -> Void) {
+    /// `continuing` goes on with the task a usage limit stopped, rather than starting another.
+    func runTurn(canSteer: Bool = true, hops: Int = 0, continuing: Bool = false, _ call: @escaping @Sendable (any Harness) async throws -> Void) {
         awaitingTurnEnd = true
         self.hops = hops
+        if !continuing, record.hasSwitched != nil {
+            record.hasSwitched = nil
+            recordChanged()
+        }
         held = canSteer ? nil : []
         ingest(.status(.working))
         let connection = connect()
@@ -121,7 +141,7 @@ public final class AgentSession: Identifiable {
         }
         guard !messages.isEmpty else { return }
         // A turn the user had a part in starts the count again.
-        let input = UserInput(text: messages.map(\.text).joined(separator: "\n\n"), attachments: messages.flatMap(\.attachments))
+        let input = UserInput(joining: messages)
         runTurn(hops: typed.isEmpty ? inbox.map(\.hops).max() ?? 0 : 0) { try await $0.send(input) }
     }
 
@@ -137,10 +157,10 @@ public final class AgentSession: Identifiable {
     /// ending any running turn. The old events stay in the log.
     public func clear() {
         dropConnection()
+        endWait()
         record.sessionID = nil
         recordChanged()
         awaitingTurnEnd = false
-        held = nil
         hasUnseenResult = false
         fastModeStatus = nil
         ingest(.cleared)
@@ -252,6 +272,12 @@ public final class AgentSession: Identifiable {
             if case .turnEnd(_, let summary) = item { summary } else { nil }
         }.first
         let source = record.sessionID.map(SessionRef.init(id:)) ?? record.branch?.from
+        // Checkpoints from before a handoff belong to the other harness's session.
+        if let handoff = transcript.items.lastIndex(where: { if case .handoff = $0 { true } else { false } }),
+           !transcript.items[..<index].dropFirst(handoff).contains(where: { if case .turnEnd = $0 { true } else { false } }) {
+            note("This conversation can't go back past the switch to \(record.harness.displayName), which doesn't have the part before it.")
+            return nil
+        }
         if let checkpoint = lastTurn?.checkpoint, let source {
             record.branch = SessionBranch(from: source, upTo: checkpoint)
         } else {
@@ -266,7 +292,7 @@ public final class AgentSession: Identifiable {
     }
 
     /// Stops the harness; the next turn starts a new one.
-    private func dropConnection() {
+    func dropConnection() {
         // On the call queue, so the next send's start waits for this stop: both name the same
         // session, and a late stop would detach the new harness from it.
         let harness = connection?.harness
@@ -279,6 +305,7 @@ public final class AgentSession: Identifiable {
     }
 
     public func interrupt() {
+        guard !isBetweenHarnesses else { return giveUp("Stopped waiting for a usage limit to reset.") }
         guard let connection else { return }
         enqueue(on: connection) { try await connection.harness.interrupt() }
     }
@@ -286,6 +313,8 @@ public final class AgentSession: Identifiable {
     func refreshLimits() async { await connection?.harness.refreshLimits() }
 
     func disconnect() async {
+        failover?.cancel()
+        failover = nil
         let harness = connection?.harness
         connection = nil
         await harness?.stop()
@@ -318,6 +347,11 @@ public final class AgentSession: Identifiable {
         if case .fastMode(let status) = event { fastModeStatus = status }
         if case .permissionMode(let mode, let reason) = event { harnessReports(mode, reason) }
         if case .rateLimits(let windows) = event { limitsReported(record.harness, windows) }
+        // Between turns there is no task to carry on.
+        if case .limitReached(let message) = event, status.isMidTurn {
+            stoppedOnLimit(message)
+            return
+        }
         ingest(event)
         if case .turnCompleted(let turn) = event { turnFinished(self, turn) }
         // A harness that reports an error is on its way out; `ended` releases to its successor.
@@ -386,11 +420,14 @@ public final class AgentSession: Identifiable {
         releaseWaiting()
     }
 
-    private func ingest(_ event: AgentEvent, notify: Bool = true) {
+    func ingest(_ event: AgentEvent, notify: Bool = true) {
         switch event {
         case .turnCompleted, .turnFailed:
             transcript.unfinishedMessages.forEach { ingest($0) }
             if !isFocused(id) { hasUnseenResult = true }
+        case .limitReached:
+            transcript.unfinishedMessages.forEach { ingest($0) }
+            if notify, !isFocused(id) { hasUnseenResult = true }
         default: break
         }
         transcript.apply(event)
@@ -447,6 +484,8 @@ public final class AgentStore {
     @ObservationIgnored public var onRemove: (@MainActor (AgentID) -> Void)?
     /// The model the user wants new agents of a harness to start on, for agents that other agents create.
     @ObservationIgnored public var preferredModel: (@MainActor (HarnessKind) -> String?)?
+    /// What agents do when a usage limit stops them.
+    @ObservationIgnored public var failoverPolicy: (@MainActor () -> FailoverPolicy)?
     @ObservationIgnored var modelOptions: @MainActor (HarnessKind) async -> [ModelOption] = {
         await ModelCatalog.shared.loadedOptions(for: $0)
     }
@@ -502,7 +541,7 @@ public final class AgentStore {
                 try? await Task.sleep(for: interval)
                 guard let self else { return }
                 for kind in HarnessKind.allCases {
-                    let working = sessions.first { $0.record.harness == kind && $0.status.isMidTurn }
+                    let working = sessions.first { $0.record.harness == kind && $0.status.isMidTurn && !$0.isBetweenHarnesses }
                     // Not awaited: a harness that never answers must not hold up the other's.
                     Task { await working?.refreshLimits() }
                 }
@@ -526,8 +565,9 @@ public final class AgentStore {
         sessions.filter { $0.record.workspaceID == workspace.id }
     }
 
-    /// An agent waiting for the user's approval or answer isn't working.
-    public var hasWorkingAgent: Bool { sessions.contains { $0.status == .working } }
+    /// An agent waiting for a usage limit to reset still has work to do. One waiting for the user's
+    /// approval or answer doesn't until they reply.
+    public var hasWorkingAgent: Bool { sessions.contains { $0.status == .working || $0.status == .waitingForReset } }
 
     public func session(_ id: AgentID) -> AgentSession? { sessions.first { $0.id == id } }
 
@@ -553,12 +593,14 @@ public final class AgentStore {
         save()
     }
 
-    /// Starts the turns of agents whose messages were still waiting when Parabolic last quit.
+    /// Starts the turns of agents whose messages, or limits, were still waiting when Parabolic last quit.
     public func releaseInboxes() {
+        sessions.forEach { $0.continueWaiting() }
         for session in sessions where session.record.inbox != nil { session.releaseWaiting() }
     }
 
     private func sendOn(_ turn: TurnSummary, of source: AgentSession) {
+        if !turn.interrupted { usage.unblock(source.record.harness) }
         for route in router.routes(for: turn, of: source.id, named: source.record.name, hops: source.hops) {
             switch route {
             case .forward(let message, let target):
@@ -650,7 +692,22 @@ public final class AgentStore {
                      alert: { [weak self] in self?.onAlert?($0) },
                      bridge: { [weak self] in self?.bridgeAccess(for: $0) },
                      turnFinished: { [weak self] in self?.sendOn($1, of: $0) },
-                     limitsReported: { [usage] in usage.record($1, from: $0) })
+                     limitsReported: { [usage] in usage.record($1, from: $0) },
+                     failover: FailoverContext(
+                        exhausted: { [usage] in usage.limitReached($0) },
+                        unavailable: { [usage] in usage.block($0, until: .now + Failover.retryInterval) },
+                        step: { [weak self] in self?.failoverStep(for: $0) ?? .stop },
+                        defaultModel: { [weak self] in await self?.modelToTakeOver(on: $0) }))
+    }
+
+    private func failoverStep(for agent: AgentRecord) -> Failover.Step {
+        Failover.step(failoverPolicy?() ?? .off, on: agent.harness, hasMoved: agent.hasSwitched == true) { usage.blockedUntil($0) }
+    }
+
+    private func modelToTakeOver(on harness: HarnessKind) async -> String? {
+        let options = await modelOptions(harness)
+        guard let fallback = options.first(where: \.isDefault) ?? options.first else { return nil }
+        return preferredModel?(harness) ?? fallback.id
     }
 
     /// "Claude 3" when Claude 1 and 2 exist; never reuses a number still on screen.

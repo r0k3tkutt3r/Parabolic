@@ -274,6 +274,10 @@ struct TurnNotification: Decodable {
 struct TurnError: Decodable {
     let message: String
     let additionalDetails: String?
+    /// A name, or an object for the kinds that carry more.
+    let codexErrorInfo: JSONValue?
+
+    var isUsageLimit: Bool { codexErrorInfo == .string("usageLimitExceeded") }
 }
 
 struct ErrorNotification: Decodable {

@@ -38,6 +38,17 @@ struct ParabolicApp: App {
                 Button("Sweep Transcript End to End") {
                     NotificationCenter.default.post(name: SyntheticTranscript.scrollSweep, object: nil)
                 }
+                Divider()
+                ForEach(HarnessKind.allCases, id: \.self) { kind in
+                    Menu("Hit \(kind.displayName)'s Usage Limit") {
+                        ForEach([1, 2, 5, 10], id: \.self) { minutes in
+                            Button("Resets in \(minutes) Minute\(minutes == 1 ? "" : "s")") {
+                                store.injectLimit(on: kind, until: .now + Double(minutes) * 60)
+                            }
+                        }
+                    }
+                }
+                Button("Clear Injected Usage Limits") { store.clearInjectedLimits() }
             }
             #endif
         }
@@ -69,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         keepAwake = KeepAwake { [store, settings] in settings.keepsAwake && store.hasWorkingAgent }
         super.init()
         store.preferredModel = { [settings] in settings.defaultModel(for: $0) }
+        store.failoverPolicy = { [settings] in settings.failover }
         store.browse = { [weak store, browsers] agent, action async throws(BridgeError) in
             guard let session = store?.session(agent) else { throw BridgeError("This agent is no longer in Parabolic.") }
             return try await browsers.browser(of: session).perform(action)

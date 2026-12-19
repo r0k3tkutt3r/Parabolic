@@ -12,6 +12,7 @@ public enum TranscriptItem: Identifiable, Hashable, Sendable {
     case plan(PlanCard)
     case turnEnd(id: String, summary: TurnSummary)
     case failure(id: String, message: String)
+    case handoff(id: String, Handoff)
     case notice(id: String, text: String)
     case unknown(id: String, type: String, raw: String)
 
@@ -19,7 +20,7 @@ public enum TranscriptItem: Identifiable, Hashable, Sendable {
         switch self {
         case .user(let id, _, _), .assistant(let id, _, _), .reasoning(let id, _, _),
              .turnEnd(let id, _), .failure(let id, _), .notice(let id, _),
-             .unknown(let id, _, _): id
+             .handoff(let id, _), .unknown(let id, _, _): id
         case .tool(let card): card.call.id
         case .approval(let card): card.id
         case .question(let card): card.id
@@ -146,7 +147,7 @@ public struct Transcript: Sendable {
         case .turnCompleted(let summary):
             settleOpenRows()
             upsert(.turnEnd(id: nextID("turn"), summary: summary))
-        case .turnFailed(let message):
+        case .turnFailed(let message), .limitReached(let message):
             settleOpenRows()
             upsert(.failure(id: nextID("failure"), message: message))
         case .questionAsked(let question):
@@ -182,6 +183,9 @@ public struct Transcript: Sendable {
             nested = nested.filter { positions[$0.value] != nil }
         case .notice(let text):
             upsert(.notice(id: nextID("notice"), text: text))
+        case .handedOff(let handoff):
+            contextUsage = nil
+            upsert(.handoff(id: nextID("handoff"), handoff))
         case .cleared:
             self = Transcript()
         case .unknown(let type, let raw):

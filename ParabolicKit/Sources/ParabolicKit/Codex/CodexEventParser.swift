@@ -34,7 +34,7 @@ struct CodexEventParser: Sendable {
         let id: String
         let usageBefore: TokenUsageNotification.Usage.Breakdown?
         var finalText = ""
-        var failure: String?
+        var failure: TurnError?
     }
 
     private let folder: String?
@@ -92,8 +92,8 @@ struct CodexEventParser: Sendable {
         case "error":
             guard let p = line.params(ErrorNotification.self) else { return nil }
             if p.willRetry { return [] }
-            guard turn != nil else { return [.turnFailed(Self.describe(p.error))] }
-            turn?.failure = Self.describe(p.error)
+            guard turn != nil else { return [Self.failed(p.error)] }
+            turn?.failure = p.error
             return []
         case "thread/goal/updated":
             guard let p = line.params(GoalNotification.self) else { return nil }
@@ -136,8 +136,7 @@ struct CodexEventParser: Sendable {
         review = nil
         items.removeAll()
         if ended.status == "failed" {
-            let reason = ended.error.map(Self.describe) ?? open?.failure ?? "Codex couldn't finish this turn."
-            return [.turnFailed(reason), .status(.idle)]
+            return [Self.failed(ended.error ?? open?.failure), .status(.idle)]
         }
         let input = usage.map { $0.inputTokens - (open?.usageBefore?.inputTokens ?? 0) }
         let output = usage.map { $0.outputTokens - (open?.usageBefore?.outputTokens ?? 0) }
@@ -330,7 +329,9 @@ struct CodexEventParser: Sendable {
         return first.count <= maxSummary ? first : first.prefix(maxSummary - 1) + "…"
     }
 
-    private static func describe(_ error: TurnError) -> String {
-        [error.message, error.additionalDetails].compactMap(\.self).joined(separator: "\n")
+    private static func failed(_ error: TurnError?) -> AgentEvent {
+        guard let error else { return .turnFailed("Codex couldn't finish this turn.") }
+        let reason = [error.message, error.additionalDetails].compactMap(\.self).joined(separator: "\n")
+        return error.isUsageLimit ? .limitReached(reason) : .turnFailed(reason)
     }
 }

@@ -76,6 +76,10 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     /// Other agents' messages that came mid-turn, kept here so quitting doesn't lose them. They start
     /// the next turn, and show once they do.
     var inbox: [AgentMessage]?
+    /// Set while the task waits for a usage limit to reset.
+    public internal(set) var wait: LimitWait?
+    /// The current task has already moved to another harness.
+    var hasSwitched: Bool?
 
     public init(id: AgentID = AgentID(), name: String, harness: HarnessKind, model: String,
                 workspaceID: UUID, sessionID: String? = nil, createdAt: Date = .now) {
@@ -86,9 +90,11 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
 
 public enum AgentStatus: String, Codable, Sendable {
     case idle, working, awaitingApproval, finished, error
+    /// Stopped by a usage limit, and going on once one resets.
+    case waitingForReset
 
     /// A turn is in flight, so a message steers it and the composer offers Stop.
-    public var isMidTurn: Bool { self == .working || self == .awaitingApproval }
+    public var isMidTurn: Bool { self == .working || self == .awaitingApproval || self == .waitingForReset }
 }
 
 public struct SessionRef: Hashable, Codable, Sendable {
@@ -261,8 +267,11 @@ public struct RateLimitWindow: Hashable, Codable, Sendable {
     public let utilization: Double
     public let resetsAt: Date?
     public let isLimited: Bool
-    public init(name: String, title: String, utilization: Double, resetsAt: Date?, isLimited: Bool) {
+    /// The limit is one model's, so the rest go on without it; nil means no.
+    public let coversOneModel: Bool?
+    public init(name: String, title: String, utilization: Double, resetsAt: Date?, isLimited: Bool, coversOneModel: Bool? = nil) {
         self.name = name; self.title = title; self.utilization = utilization; self.resetsAt = resetsAt; self.isLimited = isLimited
+        self.coversOneModel = coversOneModel
     }
 
     /// The window has started over since the reading, so its utilization no longer holds.
@@ -300,6 +309,10 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     case rewound(toItem: String)
     case turnCompleted(TurnSummary)
     case turnFailed(String)
+    /// The turn failed because the account is out of usage.
+    case limitReached(String)
+    /// The rows after this are another harness's.
+    case handedOff(Handoff)
     case status(AgentStatus)
     /// Reported at session start when fast mode is on, or was asked for and refused.
     case fastMode(FastModeStatus)
@@ -386,10 +399,15 @@ public struct FastModeStatus: Hashable, Codable, Sendable {
     }
 }
 
-public struct UserInput: Sendable {
+public struct UserInput: Hashable, Codable, Sendable {
     public let text: String
     public let attachments: [Attachment]
     public init(text: String, attachments: [Attachment] = []) { self.text = text; self.attachments = attachments }
+
+    /// Several messages sent as one.
+    init(joining inputs: [UserInput]) {
+        self.init(text: inputs.map(\.text).joined(separator: "\n\n"), attachments: inputs.flatMap(\.attachments))
+    }
 }
 
 public enum HarnessAction: Hashable, Sendable {

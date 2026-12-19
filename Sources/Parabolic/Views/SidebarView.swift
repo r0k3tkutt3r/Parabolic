@@ -122,6 +122,9 @@ struct SidebarView: View {
             return .activity(session.transcript.activity ?? .thinking, verb: session.activityVerb(enabled: settings.showsClaudeVerbs))
         case .awaitingApproval: return .status("Needs your approval")
         case .error: return .status("Stopped with an error")
+        case .waitingForReset:
+            let reset = session.record.wait?.until.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+            return .status(reset.map { "Waiting for reset, \($0)" } ?? session.status.label)
         case .idle, .finished:
             if session.hasUnseenResult { return .status(Attention.finished.label) }
             for item in session.transcript.items.reversed() {

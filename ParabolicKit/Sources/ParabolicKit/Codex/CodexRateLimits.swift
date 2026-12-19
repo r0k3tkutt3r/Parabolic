@@ -53,7 +53,8 @@ struct CodexRateLimits {
                                            title: id == Self.mainLimit ? span : "\(span) \(bucket.limitName ?? id)",
                                            utilization: $0.usedPercent / 100,
                                            resetsAt: $0.resetsAt.map(Date.init(timeIntervalSince1970:)),
-                                           isLimited: $0.usedPercent >= 100)
+                                           isLimited: $0.usedPercent >= 100,
+                                           coversOneModel: id == Self.mainLimit ? nil : true)
                 }
             }
         }

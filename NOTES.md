@@ -1,5 +1,30 @@
 # Notes
 
+## M16: limit failover and ping-pong (branch `m16-limit-failover`, 2026-12-18)
+
+A limit arrives as its own event, `.limitReached`, so any other `turnFailed` stays failed. `Failover.step` then picks one of three things from the policy and from when each harness has room again: stop, run on a harness, or wait until a date. `AgentSession+Failover` carries it out. Staying on the same harness resumes its session. Moving starts a new session from `Handoff.brief`, built from the agent's log, and leaves a `.handedOff` divider in the transcript that opens to show what the new harness was told. The policy is in Settings > Agents, off by default.
+
+`UsageStore` also keeps a block per harness: when a limit that stopped a turn resets. A reading can be 30 seconds behind the limit, so the reading alone would call a spent harness free. The next turn that harness finishes clears its block.
+
+Verified on the real app with Haiku and GPT-6 Luna, in Ping-pong, with limits injected from the Debug menu. A Claude agent limited during a shell command finished its task on Codex in the same pane, and an agent on Codex went back to Claude and finished there. With both limited it said "Waiting for reset", kept the sleep assertion, and went on by itself within seconds of the earlier reset. It did the same when quit and relaunched mid-wait. Switch has only run against fakes.
+
+That run found one bug the fakes couldn't: the brief led with the conversation's first request, so Claude redid a finished task and skipped the interrupted one. The brief now leads with what was asked since the last finished turn, and marks everything before it as background.
+
+**Claude's limit isn't detected yet**: no real one has been captured, so only Codex limits and injected ones trigger failover. Codex's `usageLimitExceeded` is parsed from the generated schema of codex-cli 0.179.0, also without a real capture. Debug > Hit Claude Code's (or Codex's) Usage Limit injects one with a reset time: it stops that harness's running turns and blocks it until then.
+
+### Decisions
+
+- **In Switch, a task that has moved never moves back.** If the second harness runs out too, it waits for that harness's own reset, even when the first has room. The count starts again with the next turn that isn't a continuation.
+- **The permission mode can only tighten.** Claude's accept edits becomes Codex's ask first, and stays that on the way back.
+- **A message typed during a wait goes along when the task goes on**, also after a relaunch. Stop, `/clear` or turning the setting off ends the wait, and the message isn't sent.
+- **A limit nobody can date is retried after 30 minutes.** That covers a limit with no window at 90% or more in the last reading, and a harness whose models don't load.
+- **A conversation can't be rewound past a handoff**, because the new harness's session doesn't have that part.
+- **The agent keeps its name**, so "Claude 1" can be running on Codex. The badge and the reply headers show the harness.
+
+### Open items
+
+- **Claude detection.** Capture a real limit into `Fixtures/claude/`, then have `ClaudeEventParser` emit `.limitReached` for it. Nothing else needs to change.
+
 ## M15: auto-caffeinate (branch `m15-auto-caffeinate`, 2026-12-18)
 
 `KeepAwake` holds one `ProcessInfo` idle-sleep activity for as long as a closure says so, and asks again whenever something observable that closure read changes. The app's closure is the Settings switch and `AgentStore.hasWorkingAgent`. The sidebar's brand bar says "Awake" while it's held, and the switch is in Settings > Agents, on by default.

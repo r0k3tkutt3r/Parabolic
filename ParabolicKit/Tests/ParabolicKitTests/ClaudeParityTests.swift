@@ -123,7 +123,7 @@ import Testing
             "seven_day_breakdown":{"rows":[]},"extra_usage":{"utilization":3}}}}}
             """#)
         #expect(events == [.rateLimits([RateLimitWindow(name: "seven_day_opus", title: "Weekly Opus", utilization: 1,
-                                                        resetsAt: Date(timeIntervalSince1970: 1_797_840_000.5), isLimited: true)])])
+                                                        resetsAt: Date(timeIntervalSince1970: 1_797_840_000.5), isLimited: true, coversOneModel: true)])])
     }
 
     /// The captured answer to a context request, under the id Parabolic gives its own.
