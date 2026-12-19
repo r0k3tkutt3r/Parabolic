@@ -19,8 +19,12 @@ struct RootView: View {
                 PaneGrid(node: store.layout.root)
                     .padding(isSplit ? PaneGrid.gap : 0)
             }
+            .inspector(isPresented: Binding(get: { store.shownPanel != nil }, set: { if !$0 { store.show(nil) } })) {
+                SidePanelView()
+                    .inspectorColumnWidth(min: 280, ideal: 320, max: 1000)
+            }
             .navigationTitle(store.title(of: store.layout.focused.content))
-            .navigationSubtitle(folder?.lastPathComponent ?? "")
+            .navigationSubtitle(store.panelFolder?.lastPathComponent ?? "")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if let focused {
@@ -29,24 +33,16 @@ struct RootView: View {
                                    verb: focused.activityVerb(enabled: settings.showsClaudeVerbs))
                     }
                     // Split panes each carry their own.
-                    if let focused, !isSplit {
-                        ChainChips(agent: focused.id)
-                        SendOutputMenu(agent: focused.id)
-                        SessionMenu(session: focused)
-                        ChangesToggle(agent: focused.id)
-                        BrowserToggle(agent: focused.id)
-                        RawOutputToggle(pane: store.layout.focused)
+                    if let focused, !isSplit { ChainChips(agent: focused.id) }
+                    Button(store.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel", systemImage: "sidebar.trailing") {
+                        store.show(store.shownPanel == nil ? .tools : nil)
                     }
-                    if let folder {
-                        Button("Show in Finder", systemImage: "folder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([folder])
-                        }
-                        .help("Show \(folder.lastPathComponent) in Finder")
-                    }
+                    .help("\(store.shownPanel == nil ? "Show" : "Hide") Side Panel (\(KeyboardShortcut.sidePanel.symbols))")
                 }
             }
         }
-        .frame(minWidth: 820, minHeight: 520)
+        // With the side panel open, still room for a conversation beside it.
+        .frame(minWidth: store.shownPanel == nil ? 820 : 960, minHeight: 520)
         .environment(\.requestRename, RenameRequest { startRename($0) })
         .renameAlert($rename)
         .focusedSceneValue(\.renameAgent, RenameAgentAction { id in if let session = store.session(id) { startRename(session) } })
@@ -55,13 +51,6 @@ struct RootView: View {
     }
 
     private var focused: AgentSession? { store.layout.focusedAgent.flatMap(store.session) }
-
-    /// nil for a new chat, whose folder is still being picked.
-    private var folder: URL? {
-        let content = store.layout.focused.content
-        if case .newChat = content { return nil }
-        return store.folder(of: content)
-    }
 
     /// The sidebar selects the focused pane's agent; picking one already on screen focuses its pane.
     private var selection: Binding<AgentID?> {

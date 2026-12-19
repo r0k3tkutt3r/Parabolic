@@ -149,45 +149,23 @@ private struct PaneCommands: View {
         Button(store?.layout.focused.showsRawOutput == true ? "Filter Tool Output" : "Show Raw Tool Output") {
             store?.arrange { $0.toggleRawOutput(in: $0.focusedID) }
         }
-        .keyboardShortcut("r", modifiers: [.command, .shift])
+        .keyboardShortcut(.rawOutput)
         .disabled(store?.layout.focusedAgent == nil)
-        Button(browserAgent.map { store?.layout.shows(.browser($0)) == true } == true ? "Hide Browser" : "Show Browser") {
-            if let browserAgent { store?.arrange { $0.toggle(.browser(browserAgent), beside: browserAgent) } }
+        Button(store?.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel") {
+            store?.show(store?.shownPanel == nil ? .tools : nil)
         }
-        .keyboardShortcut("b", modifiers: [.command, .shift])
-        .disabled(browserAgent.map { store?.layout.shows(.browser($0)) == true || store?.layout.canSplit == true } != true)
-        Button(showsChanges ? "Hide Changes" : "Show Changes") {
-            if let changesAgent { store?.toggleChanges(of: changesAgent) }
-        }
-        .keyboardShortcut("g", modifiers: [.command, .shift])
-        .disabled(changesAgent == nil || !(showsChanges || store?.layout.canSplit == true))
+        .keyboardShortcut(.sidePanel)
+        .disabled(store == nil)
+        Button(store?.shownPanel == .browser ? "Hide Browser" : "Show Browser") { store?.togglePanel(.browser) }
+            .keyboardShortcut(.browser)
+            .disabled(store?.offers(.browser) != true)
+        Button(store?.shownPanel == .changes ? "Hide Changes" : "Show Changes") { store?.togglePanel(.changes) }
+            .keyboardShortcut(.changes)
+            .disabled(store?.offers(.changes) != true)
         Menu("Send Output To") {
             if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
         }
         .disabled(store?.layout.focusedAgent == nil || (store?.sessions.count ?? 0) < 2)
-    }
-
-    /// The agent whose folder's changes the menu shows: the focused one, or else the first agent in
-    /// the folder of a focused diff pane.
-    private var changesAgent: AgentID? {
-        guard let store else { return nil }
-        if case .diff(let folder) = store.layout.focused.content {
-            return store.sessions.first { $0.folder == folder }?.id
-        }
-        return browserAgent
-    }
-
-    private var showsChanges: Bool {
-        guard let store, let folder = changesAgent.flatMap({ store.session($0)?.folder }) else { return false }
-        return store.layout.shows(.diff(folder: folder))
-    }
-
-    /// The focused agent, or the one whose browser is focused.
-    private var browserAgent: AgentID? {
-        switch store?.layout.focused.content {
-        case .agent(let id), .browser(let id): id
-        default: nil
-        }
     }
 
     /// The last pane closes the window, as ⌘W does everywhere else.

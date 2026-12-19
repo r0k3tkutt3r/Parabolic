@@ -158,7 +158,7 @@ Seed entries: `clear`, `compact`, `model`, `review`, `init`, `status`/`cost`, `r
 - Hide pure bookkeeping tools (todo updates, plan updates) into a single "updated plan" chip.
 - Fold consecutive same-tool calls (e.g., 8 Reads) into one group card.
 
-A per-pane toggle shows raw output. Rules live in one file with one test each, fed from fixture events.
+A per-pane toggle (⇧⌘R, or the side panel) shows raw output. Rules live in one file with one test each, fed from fixture events.
 
 **Done when** a captured session with heavy tool use renders with every rule visibly applied, the raw toggle restores everything, and each rule has a passing test.
 
@@ -182,23 +182,23 @@ Inject a short **developer instruction** into every agent (`--append-system-prom
 
 ### M9: Chaining
 
-A chain is an edge `source → target` with a template (default: `Output from {source}:\n\n{final_text}`). On `turnCompleted` from the source, `ChainRouter` sends the rendered template to the target. UI: pane header menu → "Send output to…" picks a target agent; a chain chip shows in both pane headers; edges persist. Guard: a hop counter in the forwarded message's metadata stops cycles after 5 hops.
+A chain is an edge `source → target` with a template (default: `Output from {source}:\n\n{final_text}`). On `turnCompleted` from the source, `ChainRouter` sends the rendered template to the target. UI: side panel → "Send Output To" picks a target agent; a chain chip shows in both pane headers; edges persist. Guard: a hop counter in the forwarded message's metadata stops cycles after 5 hops.
 
 **Done when** a chain Opus agent → Codex agent forwards every finished turn automatically, a cycle A → B → A halts at the hop limit with a visible notice, and the chain survives relaunch.
 
 ### M10: Agent browser
 
-Each agent gets its own `WKWebView` instance with a persistent `WKWebsiteDataStore(forIdentifier: agentUUID)`, so cookies and storage are isolated per agent. Hidden by default: a toggle on each agent (pane header or toolbar, ⇧⌘B) shows it in a new pane (address bar, back/forward, reload). Bridge tools:
+Each agent gets its own `WKWebView` instance with a persistent `WKWebsiteDataStore(forIdentifier: agentUUID)`, so cookies and storage are isolated per agent. Hidden by default: ⇧⌘B or the side panel's list shows it in the side panel (address bar, back/forward, reload). Bridge tools:
 
 `browser_navigate(url)`, `browser_read()` (visible text + title + URL), `browser_snapshot()` (interactive elements as `[ref] role "label"` lines), `browser_click(ref)`, `browser_type(ref, text)`, `browser_eval(js)`, `browser_screenshot()` (PNG path the agent can read).
 
 All calls act on the caller's own browser, shown or hidden; using it never opens a pane.
 
-**Done when** an agent told to "start a dev server and check the page title in your browser" does it through the bridge with its browser hidden, toggling the browser shows that page in a pane, and two agents logged into the same site hold separate sessions.
+**Done when** an agent told to "start a dev server and check the page title in your browser" does it through the bridge with its browser hidden, toggling the browser shows that page in the side panel, and two agents logged into the same site hold separate sessions.
 
 ### M11: Git diff viewer
 
-A diff pane per workspace: file list (staged, unstaged, untracked) with +/- counts, and a unified diff with line numbers and syntax-tinted add/remove rows. Data from read-only `git status --porcelain=v2` and `git diff`/`git diff --cached`. Refresh on `fileChange` events and on a filesystem watch of the folder (debounced 300 ms). Clicking a `fileChange` tool card opens the diff pane scrolled to that file.
+A diff pane per workspace: file list (staged, unstaged, untracked) with +/- counts, and a unified diff with line numbers and syntax-tinted add/remove rows. Data from read-only `git status --porcelain=v2` and `git diff`/`git diff --cached`. Refresh on `fileChange` events and on a filesystem watch of the folder (debounced 300 ms). Clicking a `fileChange` tool card opens the diff in the side panel, scrolled to that file.
 
 **Done when** an agent's edit shows in the diff pane within a second, unprompted, and the diff parser is tested against fixture diffs including renames, binary files, and no-newline-at-EOF.
 

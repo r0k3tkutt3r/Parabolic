@@ -1,6 +1,6 @@
 import Foundation
 
-/// A file to scroll to in the diff pane that shows its folder.
+/// A file to scroll to in the diff that shows its folder.
 public struct ChangeReveal: Equatable, Sendable {
     public let folder: URL
     /// Relative to the folder.
@@ -10,21 +10,15 @@ public struct ChangeReveal: Equatable, Sendable {
 }
 
 extension AgentStore {
-    /// Shows or hides the changes in an agent's folder beside it.
-    public func toggleChanges(of agent: AgentID) {
+    /// Shows the changes in an agent's folder, scrolled to a file: in the pane that already has them, or
+    /// else in the side panel.
+    public func showChange(at path: String, by agent: AgentID) {
         guard let folder = session(agent)?.folder else { return }
-        arrange { $0.toggle(.diff(folder: folder), beside: agent) }
-    }
-
-    /// Opens the changes in an agent's folder beside it, scrolled to a file. False when every pane is in use.
-    @discardableResult
-    public func showChange(at path: String, by agent: AgentID) -> Bool {
-        guard let folder = session(agent)?.folder else { return false }
-        var opened = false
-        arrange { opened = $0.open(.diff(folder: folder), beside: agent) }
-        guard opened else { return false }
+        if !layout.shows(.diff(folder: folder)) {
+            arrange { $0.show(agent) }
+            show(.changes)
+        }
         revealedChange = ChangeReveal(folder: folder, path: Self.relative(path, to: folder), serial: UUID())
-        return true
     }
 
     /// A harness's path, absolute or relative to the folder, as the diff names it. Links are

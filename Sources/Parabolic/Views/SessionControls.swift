@@ -52,19 +52,6 @@ struct SessionControlButtons: View {
     }
 }
 
-/// The pane header's and toolbar's menu of session controls.
-struct SessionMenu: View {
-    let session: AgentSession
-
-    var body: some View {
-        Menu("Session", systemImage: "ellipsis.circle") {
-            SessionControlButtons(session: session)
-        }
-        .menuIndicator(.hidden)
-        .help("Rename or fork this agent")
-    }
-}
-
 extension View {
     /// The alert that asks for an agent's new name.
     func renameAlert(_ draft: Binding<RenameDraft>) -> some View {

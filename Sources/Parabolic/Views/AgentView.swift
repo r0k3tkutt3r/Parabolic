@@ -47,7 +47,7 @@ struct AgentView: View {
         })
         .environment(\.respondToApproval, ApprovalResponder(key: session.id) { session.respond(to: $0, $1) })
         .environment(\.showChange, ChangeOpener(key: session.id) { [store] path in
-            if !store.showChange(at: path, by: session.id) { NSSound.beep() }
+            store.showChange(at: path, by: session.id)
         })
         .environment(\.agentIdentity, AgentIdentity(harness: session.record.harness.displayName,
                                                     symbol: session.record.harness.symbol,
@@ -100,42 +100,54 @@ private struct AgentWelcome: View {
     ]
 
     var body: some View {
-        VStack(spacing: 24) {
-            VStack(spacing: 12) {
-                AgentAvatar(harness: session.record.harness, status: session.status, size: 48)
-                Text(session.record.name)
-                    .font(type.heading(1))
-                    .foregroundStyle(theme[.textPrimary])
-                Text(subtitle)
-                    .font(type.secondary)
-                    .foregroundStyle(theme[.textSecondary])
+        // A small pane has no room for the suggestions.
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 24) {
+                header
+                suggestions
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(Self.suggestions, id: \.title) { suggestion in
-                    Button { session.send(suggestion.prompt) } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            IconTile(symbol: suggestion.symbol, size: 26, tint: .accent)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(suggestion.title)
-                                    .font(type.secondary.weight(.semibold))
-                                    .foregroundStyle(theme[.textPrimary])
-                                Text(suggestion.prompt)
-                                    .font(type.caption)
-                                    .foregroundStyle(theme[.textSecondary])
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(12)
-                    }
-                    .buttonStyle(HoverCardStyle())
-                }
-            }
-            .frame(maxWidth: 560)
+            header
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var header: some View {
+        VStack(spacing: 12) {
+            AgentAvatar(harness: session.record.harness, status: session.status, size: 48)
+            Text(session.record.name)
+                .font(type.heading(1))
+                .foregroundStyle(theme[.textPrimary])
+            Text(subtitle)
+                .font(type.secondary)
+                .foregroundStyle(theme[.textSecondary])
+        }
+    }
+
+    private var suggestions: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 10)], spacing: 10) {
+            ForEach(Self.suggestions, id: \.title) { suggestion in
+                Button { session.send(suggestion.prompt) } label: {
+                    HStack(alignment: .top, spacing: 10) {
+                        IconTile(symbol: suggestion.symbol, size: 26, tint: .accent)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(suggestion.title)
+                                .font(type.secondary.weight(.semibold))
+                                .foregroundStyle(theme[.textPrimary])
+                            Text(suggestion.prompt)
+                                .font(type.caption)
+                                .foregroundStyle(theme[.textSecondary])
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                }
+                .buttonStyle(HoverCardStyle())
+            }
+        }
+        .frame(maxWidth: 560)
     }
 
     private var subtitle: String {

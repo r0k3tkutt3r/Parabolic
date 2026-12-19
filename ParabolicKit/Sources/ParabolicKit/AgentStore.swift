@@ -420,7 +420,9 @@ public final class AgentStore {
     public private(set) var workspaces: [Workspace] = []
     public private(set) var sessions: [AgentSession] = []
     public private(set) var layout = PaneLayout()
-    /// The file the diff pane for its folder should scroll to.
+    /// What the right-hand panel was last asked to show; nil while it's closed. See `shownPanel`.
+    var panel: SidePanel? { didSet { if panel != oldValue { save() } } }
+    /// The file the diff for its folder should scroll to.
     public internal(set) var revealedChange: ChangeReveal?
     public let usage: UsageStore
     private var router = ChainRouter()
@@ -431,6 +433,7 @@ public final class AgentStore {
         var workspaces: [Workspace]
         var agents: [AgentRecord]
         var layout: PaneLayout?
+        var panel: SidePanel?
         var chains: [Chain]?
     }
 
@@ -475,6 +478,7 @@ public final class AgentStore {
         }
         layout = snapshot?.layout ?? PaneLayout()
         layout.keepAgents { id in sessions.contains { $0.id == id } }
+        panel = snapshot?.panel
         router = ChainRouter(snapshot?.chains ?? [])
         router.keepAgents { id in sessions.contains { $0.id == id } }
     }
@@ -657,7 +661,7 @@ public final class AgentStore {
 
     private func save() {
         let snapshot = Snapshot(workspaces: workspaces, agents: sessions.map(\.record), layout: layout,
-                                chains: chains)
+                                panel: panel, chains: chains)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(snapshot) else { return }

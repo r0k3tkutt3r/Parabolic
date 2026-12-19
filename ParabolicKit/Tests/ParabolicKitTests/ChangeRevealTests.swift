@@ -27,26 +27,54 @@ import Testing
         #expect(AgentStore.relative("/elsewhere/c", to: folder) == "/elsewhere/c")
     }
 
-    @Test func showingAChangeOpensTheFoldersDiffBesideTheAgent() throws {
-        let root = try temporaryRoot()
+    private func storeWithAgent() throws -> (AgentStore, AgentSession, URL, FakeHarnesses) {
+        let root = try temporaryRoot(), fakes = FakeHarnesses(FakeBehavior())
         let folder = root.appending(path: "project", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let store = AgentStore(root: root, makeHarness: FakeHarnesses(FakeBehavior()).make)
-        defer { store.shutdown() }
+        let store = AgentStore(root: root, makeHarness: fakes.make)
         let agent = store.createAgent(harness: .claude, model: "haiku", folder: folder)
         store.arrange { $0.show(agent.id) }
+        return (store, agent, root, fakes)
+    }
 
-        #expect(store.showChange(at: folder.appending(path: "a.txt").path, by: agent.id))
-        #expect(store.layout.panes.map(\.content) == [.agent(agent.id), .diff(folder: agent.folder)])
+    @Test func showingAChangeOpensTheFoldersDiffInTheSidePanel() throws {
+        let (store, agent, _, _) = try storeWithAgent()
+        defer { store.shutdown() }
+        store.showChange(at: agent.folder.appending(path: "a.txt").path, by: agent.id)
+        #expect(store.shownPanel == .changes)
+        #expect(store.layout.panes.map(\.content) == [.agent(agent.id)])
         #expect(store.revealedChange?.path == "a.txt")
         let first = store.revealedChange
         store.showChange(at: "a.txt", by: agent.id)
-        #expect(store.layout.panes.count == 2, "the open pane is reused")
         #expect(store.revealedChange != first, "asking again scrolls again")
 
-        store.toggleChanges(of: agent.id)
+        store.togglePanel(.changes)
+        #expect(store.shownPanel == nil)
+        store.arrange { _ = $0.open(.diff(folder: agent.folder), beside: agent.id) }
+        store.showChange(at: "a.txt", by: agent.id)
+        #expect(store.shownPanel == nil, "a pane already shows the diff")
+    }
+
+    @Test func theSidePanelFollowsFocusAndSurvivesRelaunch() throws {
+        let (store, agent, root, fakes) = try storeWithAgent()
+        defer { store.shutdown() }
+        store.togglePanel(.browser)
+        #expect(store.shownPanel == .browser)
+        store.arrange { $0.split(.row, content: .newChat(folder: nil)) }
+        #expect(store.shownPanel == .tools, "a new chat has no browser")
+        store.arrange { $0.show(agent.id) }
+        #expect(store.shownPanel == .browser)
+        #expect(AgentStore(root: root, makeHarness: fakes.make).shownPanel == .browser)
+    }
+
+    @Test func openingTheBrowserMovesItOutOfAnOldPane() throws {
+        let (store, agent, _, _) = try storeWithAgent()
+        defer { store.shutdown() }
+        store.show(.browser)
+        store.arrange { $0.toggle(.browser(agent.id), beside: agent.id) }
+        #expect(store.shownPanel == .tools)
+        store.togglePanel(.browser)
+        #expect(store.shownPanel == .browser)
         #expect(store.layout.panes.map(\.content) == [.agent(agent.id)])
-        store.toggleChanges(of: agent.id)
-        #expect(store.layout.shows(.diff(folder: agent.folder)))
     }
 }

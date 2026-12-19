@@ -87,48 +87,6 @@ private struct PaneIdentity: Hashable {
     let content: PaneLayout.Content
 }
 
-/// Switches one pane between filtered and raw tool output.
-struct RawOutputToggle: View {
-    let pane: PaneLayout.Pane
-    @Environment(AgentStore.self) private var store
-
-    var body: some View {
-        Toggle("Raw Output", systemImage: "curlybraces",
-               isOn: Binding(get: { pane.showsRawOutput }, set: { _ in store.arrange { $0.toggleRawOutput(in: pane.id) } }))
-            .help(pane.showsRawOutput ? "Filter tool output" : "Show raw tool output")
-    }
-}
-
-/// Shows or hides the uncommitted changes in an agent's folder, in a pane of its own.
-struct ChangesToggle: View {
-    let agent: AgentID
-    @Environment(AgentStore.self) private var store
-
-    var body: some View {
-        let isShown = store.session(agent).map { store.layout.shows(.diff(folder: $0.folder)) } ?? false
-        Toggle("Changes", systemImage: "plus.forwardslash.minus",
-               isOn: Binding(get: { isShown }, set: { _ in store.toggleChanges(of: agent) }))
-            .disabled(!isShown && !store.layout.canSplit)
-            .help(isShown ? "Hide this folder's changes" : store.layout.canSplit ? "Show this folder's uncommitted changes"
-                : "Close a pane to make room for this folder's changes")
-    }
-}
-
-/// Shows or hides an agent's browser in a pane of its own.
-struct BrowserToggle: View {
-    let agent: AgentID
-    @Environment(AgentStore.self) private var store
-
-    var body: some View {
-        let isShown = store.layout.shows(.browser(agent))
-        Toggle("Browser", systemImage: "globe",
-               isOn: Binding(get: { isShown }, set: { _ in store.arrange { $0.toggle(.browser(agent), beside: agent) } }))
-            .disabled(!isShown && !store.layout.canSplit)
-            .help(isShown ? "Hide this agent's browser" : store.layout.canSplit ? "Show this agent's browser"
-                : "Close a pane to make room for this agent's browser")
-    }
-}
-
 private struct PaneView: View {
     let pane: PaneLayout.Pane
     @Environment(AgentStore.self) private var store
@@ -250,11 +208,6 @@ private struct PaneHeader: View {
                 if let session {
                     ContextMeter(session: session)
                     ChainChips(agent: session.id, showsNames: showsChainNames)
-                    headerIcon(SendOutputMenu(agent: session.id).menuStyle(.button), isOn: false)
-                    headerIcon(SessionMenu(session: session).menuStyle(.button), isOn: false)
-                    headerToggle(ChangesToggle(agent: session.id), isOn: store.layout.shows(.diff(folder: session.folder)))
-                    headerToggle(BrowserToggle(agent: session.id), isOn: store.layout.shows(.browser(session.id)))
-                    headerToggle(RawOutputToggle(pane: pane), isOn: pane.showsRawOutput)
                 }
                 if let number, number <= 9 {
                     Text("⌘\(number)")
@@ -284,20 +237,6 @@ private struct PaneHeader: View {
             .font(type.secondary.weight(.semibold))
             .foregroundStyle(theme[isFocused ? .textPrimary : .textSecondary])
             .lineLimit(1)
-    }
-
-    private func headerToggle(_ toggle: some View, isOn: Bool) -> some View {
-        headerIcon(toggle.toggleStyle(.button), isOn: isOn)
-    }
-
-    private func headerIcon(_ control: some View, isOn: Bool) -> some View {
-        control
-            .buttonStyle(.plain)
-            .labelStyle(.iconOnly)
-            .font(.system(size: 11, weight: .semibold))
-            .frame(width: 18, height: 18)
-            .contentShape(.rect)
-            .foregroundStyle(theme[isOn ? .accent : .textTertiary])
     }
 
     @ViewBuilder private var mark: some View {

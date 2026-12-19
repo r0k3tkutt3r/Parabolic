@@ -1,22 +1,6 @@
 import SwiftUI
 import ParabolicKit
 
-/// Picks the agents that receive every turn this one finishes.
-struct SendOutputMenu: View {
-    let agent: AgentID
-    @Environment(AgentStore.self) private var store
-
-    var body: some View {
-        let isAlone = store.sessions.count < 2
-        Menu("Send Output To…", systemImage: "arrowshape.turn.up.right") {
-            Section("Send output to…") { ChainTargets(agent: agent, store: store) }
-        }
-        .menuIndicator(.hidden)
-        .disabled(isAlone)
-        .help(isAlone ? "Add another agent to send this one's output to" : "Send this agent's output to another agent")
-    }
-}
-
 /// Every other agent, checked if this one's output goes there. Takes the store because the menu bar
 /// has no environment.
 struct ChainTargets: View {
