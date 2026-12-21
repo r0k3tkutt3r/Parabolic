@@ -21,6 +21,10 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: "2.11.0"
+  # Pinned: from 1.19 on it has a build plugin, which xcodebuild refuses until someone trusts it in Xcode.
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: "1.18.0"
 targets:
   Parabolic:
     type: application
@@ -33,6 +37,7 @@ targets:
       - package: Markdown
       - package: ThinkingOrbs
       - package: Sparkle
+      - package: SwiftTerm
       # Agents launch this; it lands beside the app's own executable.
       - target: parabolic-mcp
         embed: true

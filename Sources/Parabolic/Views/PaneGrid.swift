@@ -42,7 +42,7 @@ extension AgentStore {
     /// The project folder a pane is about.
     func folder(of content: PaneLayout.Content) -> URL? {
         switch content {
-        case .agent(let id), .browser(let id):
+        case .agent(let id), .browser(let id), .terminal(let id):
             session(id).flatMap { session in workspaces.first { $0.id == session.record.workspaceID }?.folder }
         case .newChat(let folder): folder
         case .diff(let folder): folder
@@ -55,6 +55,7 @@ extension AgentStore {
         case .newChat: "New chat"
         case .diff: "Changes"
         case .browser(let id): session(id).map { "\($0.record.name)’s browser" } ?? "Browser"
+        case .terminal(let id): session(id).map { "\($0.record.name)’s terminal" } ?? "Terminal"
         }
     }
 }
@@ -156,6 +157,8 @@ private struct PaneView: View {
             DiffPane(folder: folder)
         case .browser(let agent):
             if let session = store.session(agent) { BrowserPane(session: session) } else { theme[.surface] }
+        case .terminal(let agent):
+            if let session = store.session(agent) { TerminalPane(session: session) } else { theme[.surface] }
         }
     }
 }
@@ -216,7 +219,7 @@ private struct PaneHeader: View {
                         .fixedSize()
                 }
                 Button {
-                    store.arrange { $0.close(pane.id) }
+                    store.closePane(pane.id)
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
@@ -244,6 +247,7 @@ private struct PaneHeader: View {
         case .agent, .newChat: BrandMark(size: 14)
         case .diff: IconTile(symbol: "plus.forwardslash.minus", size: 18)
         case .browser: IconTile(symbol: "globe", size: 18)
+        case .terminal: IconTile(symbol: "terminal", size: 18)
         }
     }
 

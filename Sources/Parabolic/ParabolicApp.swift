@@ -20,6 +20,7 @@ struct ParabolicApp: App {
                 .environment(themes)
                 .environment(commands)
                 .environment(delegate.browsers)
+                .environment(delegate.terminals)
                 .environment(delegate.keepAwake)
                 .modifier(LendsOpenWindow(notifier: delegate.notifier))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -68,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = AgentStore()
     let settings = AppSettings()
     let browsers = AgentBrowsers()
+    let terminals: Terminals
     let updates = Updates()
     let keepAwake: KeepAwake
     /// Built with the delegate, ahead of applicationDidFinishLaunching: UNUserNotificationCenter needs
@@ -77,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     override init() {
         notifier = Notifier(store: store, settings: settings)
+        terminals = Terminals(store: store)
         keepAwake = KeepAwake { [store, settings] in settings.keepsAwake && store.hasWorkingAgent }
         super.init()
         store.preferredModel = { [settings] in settings.defaultModel(for: $0) }
@@ -85,7 +88,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let session = store?.session(agent) else { throw BridgeError("This agent is no longer in Parabolic.") }
             return try await browsers.browser(of: session).perform(action)
         }
-        store.onRemove = { [browsers] in browsers.forget($0) }
+        store.onRemove = { [browsers, terminals] in
+            browsers.forget($0)
+            terminals.end($0)
+        }
+        store.onCloseTerminal = { [terminals] in terminals.end($0) }
         openBridge(retries: 5)
         store.followUsage()
     }
@@ -177,6 +184,9 @@ private struct PaneCommands: View {
         Button(store?.shownPanel == .changes ? "Hide Changes" : "Show Changes") { store?.togglePanel(.changes) }
             .keyboardShortcut(.changes)
             .disabled(store?.offers(.changes) != true)
+        Button(store?.showsTerminal == true ? "Hide Terminal" : "Show Terminal") { store?.toggleTerminal() }
+            .keyboardShortcut(.terminal)
+            .disabled(store?.canToggleTerminal != true)
         Menu("Send Output To") {
             if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
         }
@@ -185,11 +195,10 @@ private struct PaneCommands: View {
 
     /// The last pane closes the window, as ⌘W does everywhere else.
     private func closePane() {
-        guard let store, store.layout.panes.count > 1 else {
+        guard let store, store.closePane(store.layout.focusedID) else {
             NSApp.keyWindow?.performClose(nil)
             return
         }
-        store.arrange { $0.close($0.focusedID) }
     }
 }
 

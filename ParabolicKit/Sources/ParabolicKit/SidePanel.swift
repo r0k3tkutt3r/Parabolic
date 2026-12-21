@@ -11,7 +11,7 @@ public enum SidePanel: String, Codable, Sendable {
 }
 
 extension AgentStore {
-    /// The agent the panel is about: the focused one, or the one whose browser is focused.
+    /// The agent the panel is about: the focused one, or the one whose browser or terminal is focused.
     public var panelAgent: AgentSession? { layout.focused.content.agent.flatMap(session) }
 
     /// nil for a new chat, whose folder is still being picked.

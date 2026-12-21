@@ -21,11 +21,13 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         case diff(folder: URL)
         /// An agent's browser. Hidden, with no pane, until the user shows it.
         case browser(AgentID)
+        /// A shell in an agent's folder.
+        case terminal(AgentID)
 
         /// The agent that has to exist for this to be shown.
         var agent: AgentID? {
             switch self {
-            case .agent(let id), .browser(let id): id
+            case .agent(let id), .browser(let id), .terminal(let id): id
             case .newChat, .diff: nil
             }
         }
@@ -96,7 +98,10 @@ public struct PaneLayout: Codable, Equatable, Sendable {
            let alone = columns.first(where: { $0.panes.count == 1 }) {
             neighbour = alone.id
         }
-        root = root.inserting(Pane(content: content), after: neighbour, along: panes.count == 1 ? .row : .column)
+        // Beside a lone pane, except a terminal, which needs the width.
+        var axis = Axis.row
+        if case .terminal = content { axis = .column }
+        root = root.inserting(Pane(content: content), after: neighbour, along: panes.count == 1 ? axis : .column)
         return true
     }
 
@@ -122,6 +127,11 @@ public struct PaneLayout: Codable, Equatable, Sendable {
 
     public mutating func focus(_ id: UUID) {
         if panes.contains(where: { $0.id == id }) { focusedID = id }
+    }
+
+    /// Focuses the pane showing the content, if there is one.
+    public mutating func focus(_ content: Content) {
+        if let pane = panes.first(where: { $0.content == content }) { focusedID = pane.id }
     }
 
     /// Focuses the nth pane, counting from zero.

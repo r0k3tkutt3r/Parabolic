@@ -1,5 +1,26 @@
 # Notes
 
+## M17: built-in terminal (branch `m17-terminal`, 2026-12-20)
+
+`.terminal(agent)` is a pane like any other, so each agent has at most one, in its own folder. `Terminals` in the app keeps the SwiftTerm views, which is why hiding a pane keeps its shell and scrollback. `Shells` in the kit records each shell's pid and ends it.
+
+Ending a shell means more than signalling its process group, because job control gives every job a group of its own. `ProcessTree` collects everything in the shell's session, plus descendants that left for another session, hangs up on them all, and kills what is left after half a second. Quitting does the same before it returns.
+
+Verified on the real app, driven in the background. The terminal opened in the agent's folder, `vim` edited and saved a file, and `top` filled the pane and was still running after the pane was hidden and shown. A font size change and a switch to light mode applied to the open terminal. Close Pane and quitting each left neither the shell nor its `nohup`'d and disowned jobs. After a forced crash the next launch ended the leftovers. The menu items were pressed rather than the keys: background control can't send ⌃`.
+
+### Decisions
+
+- **⌃` hides, ⌘W closes.** Hiding leaves the shell running, so a dev server survives a toggle. Closing the pane, exiting the shell, deleting the agent or quitting ends it, `nohup` and disowned jobs included.
+- **It opens below a lone agent**, not beside it: half a window is too narrow for 80 columns.
+- **SwiftTerm is pinned to 1.18.0.** From 1.19 on it has a build plugin that `xcodebuild` refuses until someone trusts it in Xcode. 1.21 hardened its image and escape-sequence parsing, so moving up is worth doing. 1.18 compiles a Metal shader, so the release workflow installs the Metal toolchain; that step hasn't run on GitHub yet.
+- **Programs can set the clipboard but not read it** (OSC 52), and only web and mail links open.
+- **The 8 ANSI colors are theme tokens.** Themes without them get Parabolic's.
+
+### Open items
+
+- **After a crash, a job that called `setsid` and lost its parent isn't found.** The next launch ends everything else a shell left.
+- **`LoginEnvironment` leaks background jobs that an rc file starts.** It runs the rc files in an interactive shell too, and kills only that shell's group. It predates this milestone; `ProcessTree` would fix it.
+
 ## M16: limit failover and ping-pong (branch `m16-limit-failover`, 2026-12-18)
 
 A limit arrives as its own event, `.limitReached`, so any other `turnFailed` stays failed. `Failover.step` then picks one of three things from the policy and from when each harness has room again: stop, run on a harness, or wait until a date. `AgentSession+Failover` carries it out. Staying on the same harness resumes its session. Moving starts a new session from `Handoff.brief`, built from the agent's log, and leaves a `.handedOff` divider in the transcript that opens to show what the new harness was told. The policy is in Settings > Agents, off by default.

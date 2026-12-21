@@ -13,6 +13,8 @@ enum ColorToken: String, CaseIterable, Codable, CodingKeyRepresentable, Identifi
     case approvalTint, errorTint
     case statusIdle, statusWorking, statusAwaiting, statusFinished, statusError
     case diffAdd, diffRemove
+    case terminalBlack, terminalRed, terminalGreen, terminalYellow
+    case terminalBlue, terminalMagenta, terminalCyan, terminalWhite
 
     var id: Self { self }
 
@@ -42,11 +44,19 @@ enum ColorToken: String, CaseIterable, Codable, CodingKeyRepresentable, Identifi
         case .statusError: "Failed"
         case .diffAdd: "Diff added"
         case .diffRemove: "Diff removed"
+        case .terminalBlack: "Black"
+        case .terminalRed: "Red"
+        case .terminalGreen: "Green"
+        case .terminalYellow: "Yellow"
+        case .terminalBlue: "Blue"
+        case .terminalMagenta: "Magenta"
+        case .terminalCyan: "Cyan"
+        case .terminalWhite: "White"
         }
     }
 
     enum Group: String, CaseIterable, Identifiable {
-        case surfaces = "Surfaces", text = "Text", content = "Messages and cards", status = "Status", diff = "Diff"
+        case surfaces = "Surfaces", text = "Text", content = "Messages and cards", status = "Status", diff = "Diff", terminal = "Terminal"
         var id: Self { self }
     }
 
@@ -58,6 +68,8 @@ enum ColorToken: String, CaseIterable, Codable, CodingKeyRepresentable, Identifi
              .approvalTint, .errorTint: .content
         case .statusIdle, .statusWorking, .statusAwaiting, .statusFinished, .statusError: .status
         case .diffAdd, .diffRemove: .diff
+        case .terminalBlack, .terminalRed, .terminalGreen, .terminalYellow,
+             .terminalBlue, .terminalMagenta, .terminalCyan, .terminalWhite: .terminal
         }
     }
 }
@@ -171,6 +183,14 @@ extension ThemeFile {
         .statusError: ("#C2302E", "#F87171"),
         .diffAdd: ("#E3F4E8", "#14301F"),
         .diffRemove: ("#FBE6E4", "#3A1A1A"),
+        .terminalBlack: ("#14161A", "#262B35"),
+        .terminalRed: ("#C2302E", "#F87171"),
+        .terminalGreen: ("#15803D", "#4ADE80"),
+        .terminalYellow: ("#B45309", "#FBBF24"),
+        .terminalBlue: ("#2563C9", "#7AA7F7"),
+        .terminalMagenta: ("#9333B5", "#D08CF0"),
+        .terminalCyan: ("#0B7A70", "#2DD4BF"),
+        .terminalWhite: ("#808897", "#D3D7DE"),
     ])
 
     static let paper = file("Paper", [
@@ -198,9 +218,17 @@ extension ThemeFile {
         .statusError: ("#B33A2E", "#F07A6C"),
         .diffAdd: ("#E6F0DC", "#27331F"),
         .diffRemove: ("#F6E1DA", "#3D2621"),
+        .terminalBlack: ("#2A2925", "#3B3935"),
+        .terminalRed: ("#B33A2E", "#F07A6C"),
+        .terminalGreen: ("#4C8A4F", "#7FC17F"),
+        .terminalYellow: ("#B86A12", "#F0A85A"),
+        .terminalBlue: ("#3E6FA8", "#8AB0DB"),
+        .terminalMagenta: ("#94508F", "#CF98C6"),
+        .terminalCyan: ("#2F7F78", "#7DC4BA"),
+        .terminalWhite: ("#8A867B", "#D8D4CA"),
     ])
 
     static let builtIn = [parabolic, paper]
     /// Bump when a built-in palette changes, so the seeded files are rewritten once.
-    static let builtInVersion = 2
+    static let builtInVersion = 3
 }

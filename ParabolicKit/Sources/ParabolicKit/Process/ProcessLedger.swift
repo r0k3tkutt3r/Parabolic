@@ -28,7 +28,11 @@ struct ProcessLedger: Sendable {
     /// On launch: everything recorded is an orphan of a previous run.
     func reapOrphans() {
         Self.lock.withLock { _ in
-            for entry in read() where Self.ownsGroup(entry) { kill(-entry.pid, SIGKILL) }
+            for entry in read() where Self.ownsGroup(entry) {
+                // A terminal's shell leaves jobs in groups of their own.
+                ProcessTree.running(under: [entry]).forEach { kill($0.pid, SIGKILL) }
+                kill(-entry.pid, SIGKILL)
+            }
             write([])
         }
     }
@@ -70,6 +74,10 @@ struct ProcessLedger: Sendable {
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return startTime(info)
+    }
+
+    static func startTime(_ info: kinfo_proc) -> UInt64 {
         let start = info.kp_proc.p_un.__p_starttime
         return UInt64(start.tv_sec) * 1_000_000 + UInt64(start.tv_usec)
     }

@@ -195,9 +195,8 @@ enum LoginEnvironment {
 
     private static func load() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
-        let shell = env["SHELL"].flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
         // Interactive too: many people set PATH in .zshrc, which a login-only shell skips.
-        if let captured = capture(shell: shell, arguments: ["-l", "-i", "-c", command], environment: env, timeout: .seconds(10)) {
+        if let captured = capture(shell: Shells.login, arguments: ["-l", "-i", "-c", command], environment: env, timeout: .seconds(10)) {
             env.merge(captured) { $1 }
         } else {
             env["PATH"] = fallbackPATH(current: env["PATH"], home: FileManager.default.homeDirectoryForCurrentUser.path)

@@ -6,6 +6,7 @@ extension KeyboardShortcut {
     static let sidePanel = KeyboardShortcut("0", modifiers: [.command, .option])
     static let changes = KeyboardShortcut("g", modifiers: [.command, .shift])
     static let browser = KeyboardShortcut("b", modifiers: [.command, .shift])
+    static let terminal = KeyboardShortcut("`", modifiers: .control)
     static let rawOutput = KeyboardShortcut("r", modifiers: [.command, .shift])
 
     /// As menus write it: ⇧⌘B.
@@ -89,6 +90,10 @@ private struct ToolList: View {
                 ToolRow(title: "Browser", symbol: "globe", shortcut: .browser)
             }
             .disabled(!store.offers(.browser))
+            Button { store.toggleTerminal() } label: {
+                ToolRow(title: store.showsTerminal ? "Hide Terminal" : "Terminal", symbol: "terminal", shortcut: .terminal)
+            }
+            .disabled(!store.canToggleTerminal)
             Button { if let folder = store.panelFolder { NSWorkspace.shared.activateFileViewerSelecting([folder]) } } label: {
                 ToolRow(title: "Show in Finder", symbol: "folder")
             }

@@ -477,11 +477,15 @@ public final class AgentStore {
     @ObservationIgnored let root: URL
     @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
     @ObservationIgnored private let ledger: ProcessLedger
+    /// What terminal panes run.
+    @ObservationIgnored public let shells: Shells
     /// Told when an agent finishes, fails or asks for approval, whether or not anyone is looking.
     @ObservationIgnored public var onAlert: (@MainActor (AgentAlert) -> Void)?
     /// Does something in an agent's browser, which the app keeps, and returns what to tell the agent.
     @ObservationIgnored public var browse: (@MainActor (AgentID, BrowserAction) async throws(BridgeError) -> String)?
     @ObservationIgnored public var onRemove: (@MainActor (AgentID) -> Void)?
+    /// Told when an agent's terminal closes, to end its shell.
+    @ObservationIgnored public var onCloseTerminal: (@MainActor (AgentID) -> Void)?
     /// The model the user wants new agents of a harness to start on, for agents that other agents create.
     @ObservationIgnored public var preferredModel: (@MainActor (HarnessKind) -> String?)?
     /// What agents do when a usage limit stops them.
@@ -503,6 +507,7 @@ public final class AgentStore {
         self.root = root
         self.makeHarness = makeHarness
         ledger = ProcessLedger(file: root.appending(path: "pids"))
+        shells = Shells(ledger: ledger)
         usage = UsageStore(file: root.appending(path: "usage.json"))
         try? FileManager.default.createDirectory(at: root.appending(path: "sessions"), withIntermediateDirectories: true)
         ledger.reapOrphans()
@@ -673,9 +678,10 @@ public final class AgentStore {
         }
     }
 
-    /// Stops every harness process. Call from applicationWillTerminate.
+    /// Stops every harness process and shell. Call from applicationWillTerminate.
     public func shutdown() {
         bridge?.server.stop()
+        shells.endAll()
         // The app may exit before any async stop runs, so signal the process groups synchronously.
         ledger.terminateAll()
         for session in sessions {
