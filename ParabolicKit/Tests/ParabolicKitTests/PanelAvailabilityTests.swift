@@ -31,7 +31,7 @@ import Testing
         store.arrange { $0.set(.newChat(folder: folder), in: $0.focusedID) }
         #expect(store.availability(of: .changes).isAvailable)
         #expect(store.availability(of: .showInFinder).isAvailable)
-        #expect(Set(reasons(store).keys) == [.browser, .rawOutput, .sendOutput, .rename, .fork])
+        #expect(Set(reasons(store).keys) == [.browser, .terminal, .rawOutput, .sendOutput, .rename, .fork])
     }
 
     @Test func aWorkingAgentCantBeForkedButEverythingElseWorks() throws {

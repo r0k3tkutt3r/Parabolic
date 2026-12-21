@@ -19,7 +19,7 @@ extension AgentStore {
         switch layout.focused.content {
         case .diff(let folder): folder
         case .newChat(let folder): folder
-        case .agent, .browser: panelAgent?.folder
+        case .agent, .browser, .terminal: panelAgent?.folder
         }
     }
 
@@ -38,6 +38,10 @@ extension AgentStore {
             panelFolder == nil ? .unavailable("Choose a project folder first.") : .available
         case .browser:
             panelAgent == nil ? .unavailable("Start the chat to open its browser.") : .available
+        case .terminal:
+            if panelAgent == nil { .unavailable("Start the chat to open its terminal.") }
+            else if !canToggleTerminal { .unavailable("Close a pane to make room for the terminal.") }
+            else { .available }
         case .showInFinder:
             panelFolder == nil ? .unavailable("Choose a project folder first.") : .available
         case .rawOutput, .rename:
@@ -87,7 +91,7 @@ extension AgentStore {
 
 /// Something the side panel and the menu bar offer, whose availability is the same in both.
 public enum PanelAction: CaseIterable, Sendable {
-    case changes, browser, showInFinder
+    case changes, browser, terminal, showInFinder
     case rawOutput, sendOutput, rename, fork
 
     public enum Group: Sendable {
@@ -99,7 +103,7 @@ public enum PanelAction: CaseIterable, Sendable {
 
     public var group: Group {
         switch self {
-        case .changes, .browser, .showInFinder: .workspace
+        case .changes, .browser, .terminal, .showInFinder: .workspace
         case .rawOutput, .sendOutput, .rename, .fork: .agent
         }
     }

@@ -107,6 +107,11 @@ private struct ToolList: View {
                         ToolRow(title: "Browser", symbol: "globe", shortcut: .browser)
                     }
                 }
+                row(.terminal) {
+                    Button { store.toggleTerminal() } label: {
+                        ToolRow(title: store.showsTerminal ? "Hide Terminal" : "Terminal", symbol: "terminal", shortcut: .terminal)
+                    }
+                }
                 row(.showInFinder) {
                     Button { if let folder = store.panelFolder { NSWorkspace.shared.activateFileViewerSelecting([folder]) } } label: {
                         ToolRow(title: "Show in Finder", symbol: "folder")
