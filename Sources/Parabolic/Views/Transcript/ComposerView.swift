@@ -3,14 +3,18 @@ import AppKit
 import ParabolicKit
 
 struct ComposerView: View {
+    /// What's typed and attached; it outlives this view.
+    let draft: DraftBox
     /// A turn is in flight. Sending still works and steers it.
     let isWorking: Bool
     var harness: HarnessKind?
     var model: ModelChoice?
     var permission: PermissionChoice?
-    /// Non-nil while an approval card waits. Return and Escape answer it, but only while the box
-    /// is empty, so they never swallow a newline or a keystroke of a message being typed.
-    var answerPending: ((ApprovalDecision) -> Void)?
+    /// Non-nil while a request waits. Return in an empty box shows it; nothing here answers it.
+    var reviewRequest: (() -> Void)?
+    var handle: ComposerHandle?
+    /// Told when the text or attachments change.
+    var onInput: () -> Void = {}
     var placeholder: String?
     var canSend = true
     /// Set for a chat that has no agent yet: the harness chip then switches harness on click.
@@ -19,16 +23,11 @@ struct ComposerView: View {
     let onSend: (String, [Attachment]) -> ComposerRequest?
     let onStop: () -> Void
 
-    @State private var text = ""
-    @State private var caret: Int?
-    @State private var caretRequest: CaretRequest?
-    @State private var attachments: [Attachment] = []
     @State private var isDropTarget = false
     @State private var isTextDropTarget = false
     @State private var skillOptions: (scope: SkillScope, options: [SkillOption])?
     @State private var fileIndex: (folder: URL, paths: [String])?
     @State private var fileMatches: (search: MentionSearch, paths: [String])?
-    @Environment(\.composerDraft) private var draft
     @State private var isPickingModel = false
     /// The suggestion chosen with the arrows; nil highlights the first.
     @State private var highlighted: String?
@@ -43,6 +42,18 @@ struct ComposerView: View {
     @Environment(\.sendKey) private var sendKey
     @Environment(\.motion) private var motion
     @Environment(\.isFocusedPane) private var isFocusedPane
+
+    private var text: String {
+        get { draft.text }
+        nonmutating set { draft.text = newValue }
+    }
+
+    private var caret: Int? { draft.caret }
+
+    private var attachments: [Attachment] {
+        get { draft.attachments }
+        nonmutating set { draft.attachments = newValue }
+    }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -140,13 +151,14 @@ struct ComposerView: View {
                 AttachmentRow(attachments: attachments) { attachment in attachments.removeAll { $0 == attachment } }
                     .padding(.horizontal, ComposerTextView.horizontalInset)
             }
-            ComposerTextView(text: $text, font: type.transcript.nsFont(monospaced: false),
+            ComposerTextView(text: Binding(get: { draft.text }, set: { draft.text = $0 }), font: type.transcript.nsFont(monospaced: false),
                              textColor: NSColor(theme[.textPrimary]), returnSends: sendKey == .returnKey,
-                             onSend: send, answerPending: attachments.isEmpty ? answerPending : nil,
+                             onSend: send, reviewRequest: attachments.isEmpty ? reviewRequest : nil,
                              onSuggestionKey: selection.map { index in { press($0, in: suggestions, at: index) } },
                              onAttach: attach, onFileDrag: { isTextDropTarget = $0 },
-                             onCaret: { caret = $0 }, caretRequest: caretRequest,
-                             focusRequests: draft?.focusRequests ?? 0, wantsFocus: isFocusedPane)
+                             onCaret: { draft.caret = $0 }, caretRequest: draft.caretRequest,
+                             initialCaret: draft.caret, handle: handle,
+                             focusRequests: draft.focusRequests, wantsFocus: isFocusedPane)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text(placeholderText)
@@ -232,13 +244,7 @@ struct ComposerView: View {
             highlighted = nil
             hidesSuggestions = false
         }
-        .onChange(of: draft?.restore) { _, restore in
-            guard let restore else { return }
-            text = restore.text
-            attachments = restore.attachments
-            caret = nil
-            caretRequest = CaretRequest(offset: (text as NSString).length)
-        }
+        .onChange(of: draft.input) { onInput() }
         .onChange(of: text) {
             highlighted = nil
             hidesSuggestions = false
@@ -257,7 +263,7 @@ struct ComposerView: View {
 
     private var placeholderText: String {
         if let placeholder { return placeholder }
-        if answerPending != nil, attachments.isEmpty { return "↩ allow once, ⎋ deny, or steer the task (\(sendKey.glyph))" }
+        if reviewRequest != nil, attachments.isEmpty { return "↩ to review the request, or type to steer" }
         return isWorking ? "Steer the current task" : "Message"
     }
 
@@ -292,9 +298,7 @@ struct ComposerView: View {
     private func send() {
         guard hasInput, canSend else { return }
         let request = onSend(trimmed, attachments)
-        text = ""
-        caret = nil
-        attachments = []
+        draft.clearInput()
         if request == .pickModel { isPickingModel = true }
     }
 
@@ -332,8 +336,7 @@ struct ComposerView: View {
 
     private func insert(_ updated: String, at offset: Int) {
         text = updated
-        caret = offset
-        caretRequest = CaretRequest(offset: offset)
+        draft.moveCaret(to: offset)
     }
 
     private func press(_ key: SuggestionKey, in suggestions: [Suggestion], at index: Int) {
@@ -401,9 +404,9 @@ private extension View {
 
 #Preview("Composer") {
     VStack {
-        ComposerView(isWorking: false, onSend: { _, _ in nil }, onStop: {})
-        ComposerView(isWorking: true, onSend: { _, _ in nil }, onStop: {})
-        ComposerView(isWorking: true, answerPending: { _ in }, onSend: { _, _ in nil }, onStop: {})
+        ComposerView(draft: DraftBox(), isWorking: false, onSend: { _, _ in nil }, onStop: {})
+        ComposerView(draft: DraftBox(), isWorking: true, onSend: { _, _ in nil }, onStop: {})
+        ComposerView(draft: DraftBox(), isWorking: true, reviewRequest: {}, onSend: { _, _ in nil }, onStop: {})
     }
     .environment(AppSettings())
     .environment(CommandLibrary())

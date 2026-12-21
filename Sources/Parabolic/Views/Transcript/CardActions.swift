@@ -24,27 +24,6 @@ struct RewindAction: Equatable {
 extension EnvironmentValues {
     @Entry var respondToCard = CardResponder()
     @Entry var rewind = RewindAction()
-    /// The pane's own way into its composer; nil outside an agent's pane.
-    @Entry var composerDraft: ComposerDraft?
-}
-
-/// What the rest of a pane can ask of its composer: take this text back, or take the keyboard.
-/// One per pane, so a rewind or a plan card reaches only its own message box.
-@MainActor @Observable
-final class ComposerDraft {
-    struct Restore: Equatable {
-        let id = UUID()
-        let text: String
-        let attachments: [Attachment]
-    }
-
-    private(set) var restore: Restore?
-    private(set) var focusRequests = 0
-
-    func put(_ text: String, attachments: [Attachment] = []) {
-        restore = Restore(text: text, attachments: attachments)
-        focus()
-    }
-
-    func focus() { focusRequests += 1 }
+    /// The unsent input of the pane's agent: its message box and the question cards over it.
+    @Entry var composerDraft: DraftBox?
 }

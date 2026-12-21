@@ -8,23 +8,34 @@ struct AgentView: View {
     @Environment(CommandLibrary.self) private var commands
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
-    @State private var draft = ComposerDraft()
+    @Environment(\.isFocusedPane) private var isFocusedPane
+    /// The permission card Return moved the keyboard to.
+    @State private var selection = RequestSelection()
+    @State private var composerHandle = ComposerHandle()
+    /// A rewind waiting for the user's go-ahead.
+    @State private var rewinding: PendingRewind?
     let session: AgentSession
     var showsRawOutput = false
 
     private var items: [TranscriptItem] { session.transcript.items }
-    private var pending: ApprovalCard? { items.newestPendingApproval }
+    private var pending: [PendingRequest] { session.transcript.pendingRequests }
+    private var draft: DraftBox { store.drafts.box(for: .agent(session.id)) }
+
+    private var pendingQuestions: Set<ApprovalID> {
+        Set(items.compactMap { if case .question(let card) = $0, card.state == .pending { card.question.id } else { nil } })
+    }
 
     private var hasTodos: Bool { session.transcript.todos.contains { $0.status != .completed } }
 
     var body: some View {
+        let pending = pending
         Group {
             if items.isEmpty && session.status != .working {
                 AgentWelcome(session: session, folder: workspace?.name)
             } else {
                 TranscriptView(items: items, showsRawOutput: showsRawOutput, status: session.status, activity: session.transcript.activity,
                                verb: session.activityVerb(enabled: settings.showsClaudeVerbs),
-                               keyTargetID: pending?.id, reveal: session.rowReveal)
+                               keyTargetID: selection.target(in: pending), reveal: session.rowReveal)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -32,6 +43,11 @@ struct AgentView: View {
                 if hasTodos {
                     TodoChecklist(todos: session.transcript.todos)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if let setAside = draft.setAside {
+                    SetAsideBar(setAside: setAside,
+                                restore: { draft.restoreSetAside() },
+                                dismiss: { draft.dismissSetAside() })
                 }
                 composer
             }
@@ -42,9 +58,12 @@ struct AgentView: View {
         .environment(\.respondToCard, CardResponder(key: session.id,
                                                      answer: { session.answer(question: $0, $1) },
                                                      decide: { session.respond(toPlan: $0, $1) }))
-        .environment(\.rewind, RewindAction(key: session.id, isEnabled: !session.status.isMidTurn) { id, attachments in
-            if let text = session.rewind(to: id) { draft.put(text, attachments: attachments) }
+        .environment(\.rewind, RewindAction(key: session.id, isEnabled: !session.status.isMidTurn) { row, attachments in
+            askToRewind(to: row, attachments: attachments)
         })
+        .environment(\.requestKeys, RequestKeys(key: session.id, composer: composerHandle,
+                                                answer: { answer($0, $1) },
+                                                leave: { selection.clear() }))
         .environment(\.respondToApproval, ApprovalResponder(key: session.id) { session.respond(to: $0, $1) })
         .environment(\.showChange, ChangeOpener(key: session.id) { [store] path in
             store.showChange(at: path, by: session.id)
@@ -52,16 +71,57 @@ struct AgentView: View {
         .environment(\.agentIdentity, AgentIdentity(harness: session.record.harness.displayName,
                                                     symbol: session.record.harness.symbol,
                                                     model: session.record.model))
+        .onChange(of: pending) { selection.reconcile(pending) }
+        .onChange(of: isFocusedPane) { selection.clear() }
+        .onChange(of: pendingQuestions, initial: true) { draft.keepAnswers(for: pendingQuestions) }
+        .alert("Rewind to this message?", isPresented: Binding(get: { rewinding != nil }, set: { if !$0 { rewinding = nil } }),
+               presenting: rewinding) { pendingRewind in
+            Button("Rewind", role: .destructive) { rewind(to: pendingRewind.row, attachments: pendingRewind.attachments) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pendingRewind in
+            Text(pendingRewind.explanation)
+        }
+    }
+
+    private func review() {
+        if let row = selection.review(session.transcript.pendingRequests) { session.reveal(row: row) }
+    }
+
+    /// Answers the card in `row` only if it is still the selected one.
+    private func answer(_ row: String, _ decision: ApprovalDecision) {
+        guard selection.target(in: session.transcript.pendingRequests) == row else { return }
+        for case .approval(let card) in items where card.id == row {
+            session.respond(to: card.approval.id, decision)
+        }
+    }
+
+    private func askToRewind(to row: String, attachments: [Attachment]) {
+        guard let summary = RewindSummary(rewindingTo: row, in: items) else { return }
+        let displacingDraft = draft.draftAtRisk != nil
+        if summary.needsConfirmation(displacingDraft: displacingDraft) {
+            rewinding = PendingRewind(row: row, attachments: attachments,
+                                      explanation: summary.explanation(displacingDraft: displacingDraft))
+        } else {
+            rewind(to: row, attachments: attachments)
+        }
+    }
+
+    private func rewind(to row: String, attachments: [Attachment]) {
+        if let text = session.rewind(to: row) { draft.put(text, attachments: attachments) }
     }
 
     private var composer: some View {
-        ComposerView(isWorking: session.status.isMidTurn,
+        ComposerView(draft: draft,
+                     isWorking: session.status.isMidTurn,
                      harness: session.record.harness,
                      model: modelChoice,
                      permission: PermissionChoice(harness: session.record.harness, current: session.permissionMode,
                                                   isLocked: !session.canSetPermissionMode,
                                                   set: { session.setPermissionMode($0) }),
-                     answerPending: pending.map { card in { session.respond(to: card.approval.id, $0) } },
+                     reviewRequest: pending.isEmpty ? nil : { review() },
+                     handle: composerHandle,
+                     // Only when there is one: this runs on every keystroke, and the transcript needn't redraw.
+                     onInput: { if selection != RequestSelection() { selection.clear() } },
                      folder: session.folder,
                      onSend: { session.submit($0, attachments: $1, commands: commands.table, set: settings.commandSet) },
                      onStop: { session.interrupt() })
@@ -82,6 +142,54 @@ struct AgentView: View {
                            setModel: { session.setModel($0) },
                            setEffort: { session.setEffort($0) },
                            setFastMode: { session.setFastMode($0) })
+    }
+}
+
+private struct PendingRewind {
+    let row: String
+    let attachments: [Attachment]
+    let explanation: String
+}
+
+/// Offers back what a rewind pushed out of the message box.
+private struct SetAsideBar: View {
+    let setAside: SetAside
+    let restore: () -> Void
+    let dismiss: () -> Void
+    @Environment(\.theme) private var theme
+    @Environment(\.chrome) private var chrome
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "tray.and.arrow.down")
+                .foregroundStyle(theme[.textSecondary])
+                .accessibilityHidden(true)
+            Text(setAside.isRewoundMessage ? "The rewound message was set aside" : "Your draft was set aside")
+                .foregroundStyle(theme[.textSecondary])
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button(setAside.isRewoundMessage ? "Restore message" : "Restore draft", action: restore)
+                .buttonStyle(.bordered)
+                .help("Swap it with what's in the message box")
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(theme[.textSecondary])
+                    .frame(width: 18, height: 18)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Discard what was set aside")
+            .accessibilityLabel("Discard what was set aside")
+        }
+        .font(chrome.status)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(theme[.cardFill], in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme[.cardStroke]))
+        .padding(.horizontal, Layout.columnPadding - 8)
+        .frame(maxWidth: Layout.columnWidth)
+        .frame(maxWidth: .infinity)
     }
 }
 

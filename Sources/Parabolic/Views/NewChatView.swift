@@ -5,6 +5,8 @@ import ParabolicKit
 /// A new chat before it has an agent: pick the project in the middle, the harness and model under
 /// the message box. Sending creates the agent and sends the first message.
 struct NewChatView: View {
+    /// The pane it's in, which its unsent draft belongs to until there's an agent.
+    let pane: UUID
     var initialFolder: URL?
     let onCreate: (AgentID) -> Void
 
@@ -35,7 +37,8 @@ struct NewChatView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerView(isWorking: false,
+            ComposerView(draft: store.drafts.box(for: .newChat(pane: pane)),
+                         isWorking: false,
                          harness: harness,
                          model: modelChoice,
                          permission: PermissionChoice(harness: harness, current: mode, set: { pickedMode = $0 }),

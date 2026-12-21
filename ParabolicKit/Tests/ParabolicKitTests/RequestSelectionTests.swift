@@ -114,3 +114,26 @@ import Testing
         }
     }
 }
+
+@Suite struct CardKeyTests {
+    @Test func plainReturnAllowsAndPlainEscapeDenies() {
+        #expect(CardKey.action(.returnKey, modifiers: [], isRepeat: false) == .answer(.allowOnce))
+        #expect(CardKey.action(.escape, modifiers: [], isRepeat: false) == .answer(.deny))
+    }
+
+    @Test(arguments: [CardKey.returnKey, .escape]) func aModifiedKeyNeverAnswers(key: CardKey) {
+        for modifiers: KeyModifiers in [.command, .option, .control, .shift] {
+            #expect(CardKey.action(key, modifiers: modifiers, isRepeat: false) == .type)
+        }
+    }
+
+    @Test(arguments: [CardKey.returnKey, .escape]) func aHeldKeyNeverAnswers(key: CardKey) {
+        #expect(CardKey.action(key, modifiers: [], isRepeat: true) == .ignore)
+    }
+
+    @Test func tabLeavesAndAnythingElseIsTyping() {
+        #expect(CardKey.action(.tab, modifiers: [], isRepeat: false) == .leave)
+        #expect(CardKey.action(.other, modifiers: [], isRepeat: false) == .type)
+        #expect(CardKey.action(.other, modifiers: [], isRepeat: true) == .type)
+    }
+}

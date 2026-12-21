@@ -17,25 +17,16 @@ extension EnvironmentValues {
     @Entry var respondToApproval = ApprovalResponder()
 }
 
-extension [TranscriptItem] {
-    /// The card the keyboard answers: the newest one still waiting.
-    var newestPendingApproval: ApprovalCard? {
-        for item in reversed() {
-            if case .approval(let card) = item, card.state == .pending { return card }
-        }
-        return nil
-    }
-}
-
 struct ApprovalCardView: View {
     let card: ApprovalCard
-    /// Whether Return and Escape answer this card (see `ComposerView`).
+    /// Chosen with Return from the message box: the card holds the keyboard, and Return and Escape answer it.
     let isKeyTarget: Bool
 
     var body: some View {
         switch card.state {
         case .pending:
             PendingApprovalCard(approval: card.approval, isKeyTarget: isKeyTarget)
+                .requestKeyTarget(isKeyTarget, row: card.id)
         case .decided(let decision):
             RecordedApproval(approval: card.approval, symbol: decision.symbol, label: decision.recordLabel,
                              tint: decision == .deny ? .errorTint : nil,
@@ -113,7 +104,7 @@ private struct PendingApprovalCard: View {
             .frame(maxWidth: .infinity)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .help(isKeyTarget && hint != nil ? "Also answers from the keyboard while the message box is empty" : "")
+        .help(isKeyTarget && hint != nil ? "The key answers while this card is selected" : "")
     }
 }
 

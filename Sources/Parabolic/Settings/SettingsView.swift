@@ -324,7 +324,7 @@ private struct ComposerSettings: View {
                 }
                 .pickerStyle(.radioGroup)
             } footer: {
-                Text("While an approval waits and the message box is empty, ↩ allows once and ⎋ denies.")
+                Text("↩ in an empty message box shows a waiting request; on a selected approval card, ↩ allows once and ⎋ denies.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

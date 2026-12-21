@@ -152,7 +152,7 @@ private struct PaneView: View {
         case .agent:
             if let session { AgentView(session: session, showsRawOutput: pane.showsRawOutput) } else { theme[.surface] }
         case .newChat(let folder):
-            NewChatView(initialFolder: folder) { id in store.arrange { $0.set(.agent(id), in: pane.id) } }
+            NewChatView(pane: pane.id, initialFolder: folder) { id in store.arrange { $0.set(.agent(id), in: pane.id) } }
         case .diff(let folder):
             DiffPane(folder: folder)
         case .browser(let agent):

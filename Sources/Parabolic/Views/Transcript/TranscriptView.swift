@@ -9,7 +9,7 @@ struct TranscriptView: View {
     var activity: AgentActivity?
     /// What the spinner says in place of the activity's own words, for the turn in progress.
     var verb: String?
-    /// The pending approval Return and Escape answer, if any.
+    /// The approval card that has been given the keyboard, if any.
     var keyTargetID: String?
     var reveal: RowReveal?
 

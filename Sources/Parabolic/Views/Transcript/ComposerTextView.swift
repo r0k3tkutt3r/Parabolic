@@ -2,11 +2,6 @@ import SwiftUI
 import AppKit
 import ParabolicKit
 
-struct CaretRequest: Equatable {
-    let id = UUID()
-    let offset: Int
-}
-
 /// The keys the suggestion list takes from the message box while it's open.
 enum SuggestionKey {
     case up, down, run, complete, hide
@@ -24,16 +19,16 @@ enum SuggestionKey {
     }
 }
 
-// Interprets ⌘↩ as send, or plain ↩ when Settings says so; the other Return chords fall through to
-// the text view and insert a newline, unless an approval is pending and the box is empty, when ↩
-// and ⎋ answer it.
+// Return does what `ReturnKey` says: send, insert a newline, or, in an empty box while a request
+// waits, show the request. Nothing typed here ever answers one.
 final class SendingTextView: NSTextView {
     var onSend: (() -> Void)?
     var onAttach: (([URL]) -> Bool)?
     var onFileDrag: ((Bool) -> Void)?
     var onWidthChange: (() -> Void)?
     var returnSends = false
-    var answerPending: ((ApprovalDecision) -> Void)?
+    /// Non-nil while a request waits and nothing is attached.
+    var reviewRequest: (() -> Void)?
     /// Non-nil while the suggestion list is open.
     var onSuggestionKey: ((SuggestionKey) -> Void)?
     /// In the focused pane: takes the keyboard on appearing and when its pane gains focus.
@@ -62,7 +57,7 @@ final class SendingTextView: NSTextView {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // Key equivalents visit every view in the window; only the composer being typed in sends.
-        if window?.firstResponder === self, event.modifierFlags.contains(.command), isSendKey(event) {
+        if window?.firstResponder === self, event.modifierFlags.contains(.command), returnAction(for: event) == .send {
             onSend?()
             return true
         }
@@ -72,12 +67,13 @@ final class SendingTextView: NSTextView {
     override func keyDown(with event: NSEvent) {
         if let onSuggestionKey, !hasMarkedText(), let key = SuggestionKey(event) {
             onSuggestionKey(key)
-        } else if let decision = approvalDecision(for: event) {
-            answerPending?(decision)
-        } else if isSendKey(event) {
-            onSend?()
         } else {
-            super.keyDown(with: event)
+            switch returnAction(for: event) {
+            case .send: onSend?()
+            // A held Return, such as one that just sent, moves nothing.
+            case .reviewRequest: if !event.isARepeat { reviewRequest?() }
+            case .leaveToTextView, nil: super.keyDown(with: event)
+            }
         }
     }
 
@@ -132,23 +128,11 @@ final class SendingTextView: NSTextView {
         board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
 
-    private func approvalDecision(for event: NSEvent) -> ApprovalDecision? {
-        guard answerPending != nil, string.isEmpty, !hasMarkedText(),
-              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
-        else { return nil }
-        switch event.keyCode {
-        case 36, 76: return .allowOnce
-        case 53: return .deny
-        default: return nil
-        }
-    }
-
-    private func isSendKey(_ event: NSEvent) -> Bool {
-        let returnKeys: Set<UInt16> = [36, 76]
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard event.type == .keyDown, returnKeys.contains(event.keyCode), !hasMarkedText() else { return false }
-        if flags.contains(.command) { return !flags.contains(.option) }
-        return returnSends && flags.isDisjoint(with: [.shift, .option, .control])
+    /// nil for any key but Return.
+    private func returnAction(for event: NSEvent) -> ReturnKey.Action? {
+        guard event.type == .keyDown, [36, 76].contains(event.keyCode) else { return nil }
+        return ReturnKey.action(modifiers: KeyModifiers(event.modifierFlags), hasMarkedText: hasMarkedText(), isEmpty: string.isEmpty,
+                                returnSends: returnSends, hasRequest: reviewRequest != nil)
     }
 }
 
@@ -159,12 +143,15 @@ struct ComposerTextView: NSViewRepresentable {
     let textColor: NSColor
     let returnSends: Bool
     let onSend: () -> Void
-    let answerPending: ((ApprovalDecision) -> Void)?
+    let reviewRequest: (() -> Void)?
     var onSuggestionKey: ((SuggestionKey) -> Void)?
     let onAttach: ([URL]) -> Bool
     let onFileDrag: (Bool) -> Void
     let onCaret: (Int?) -> Void
     var caretRequest: CaretRequest?
+    /// Where the insertion point goes when the box appears with text already in it.
+    var initialCaret: Int?
+    var handle: ComposerHandle?
     var focusRequests = 0
     var wantsFocus = true
 
@@ -180,11 +167,10 @@ struct ComposerTextView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let textView = SendingTextView(frame: .zero)
-        textView.delegate = context.coordinator
         textView.onSend = onSend
         textView.onAttach = onAttach
         textView.onFileDrag = onFileDrag
-        textView.answerPending = answerPending
+        textView.reviewRequest = reviewRequest
         textView.onSuggestionKey = onSuggestionKey
         textView.wantsFocus = wantsFocus
         textView.font = font
@@ -202,6 +188,14 @@ struct ComposerTextView: NSViewRepresentable {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
+        textView.string = text
+        let length = (text as NSString).length
+        textView.setSelectedRange(NSRange(location: min(initialCaret ?? length, length), length: 0))
+        // Set after the caret, so putting a restored draft back reports nothing.
+        textView.delegate = context.coordinator
+        // Already honored by the caret above.
+        context.coordinator.appliedCaretID = caretRequest?.id
+        handle?.textView = textView
 
         let scrollView = NSScrollView()
         scrollView.documentView = textView
@@ -227,7 +221,7 @@ struct ComposerTextView: NSViewRepresentable {
         textView.onSend = onSend
         textView.onAttach = onAttach
         textView.onFileDrag = onFileDrag
-        textView.answerPending = answerPending
+        textView.reviewRequest = reviewRequest
         textView.onSuggestionKey = onSuggestionKey
         textView.returnSends = returnSends
         let gainedFocus = wantsFocus && !textView.wantsFocus

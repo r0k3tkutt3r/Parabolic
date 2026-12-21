@@ -54,6 +54,32 @@ public struct KeyModifiers: OptionSet, Sendable {
     public static let shift = KeyModifiers(rawValue: 8)
 }
 
+/// A key pressed while a permission card holds the keyboard.
+public enum CardKey: Sendable {
+    case returnKey, escape, tab, other
+
+    public enum Action: Equatable, Sendable {
+        case answer(ApprovalDecision)
+        /// Give the keyboard back to the message box.
+        case leave
+        /// Hand the key to the message box: the user is typing.
+        case type
+        case ignore
+    }
+
+    public static func action(_ key: CardKey, modifiers: KeyModifiers, isRepeat: Bool) -> Action {
+        switch key {
+        case .returnKey, .escape:
+            guard modifiers.isEmpty else { return .type }
+            // A key still held from selecting the card must not go on to answer it.
+            guard !isRepeat else { return .ignore }
+            return .answer(key == .escape ? .deny : .allowOnce)
+        case .tab: return .leave
+        case .other: return .type
+        }
+    }
+}
+
 /// What a Return key press does in the message box.
 public enum ReturnKey {
     public enum Action: Equatable, Sendable {

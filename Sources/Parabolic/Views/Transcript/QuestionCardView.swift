@@ -59,13 +59,20 @@ private struct RecordedQuestion: View {
 
 private struct PendingQuestionCard: View {
     let question: Question
-    @State private var picked: [String: Set<String>] = [:]
-    @State private var otherIsOn: Set<String> = []
-    @State private var otherText: [String: String] = [:]
+    /// The item whose "Other" was just picked, so its field takes the keyboard once.
+    @State private var startedTyping: String?
+    @Environment(\.composerDraft) private var draft
+    @Environment(\.isFocusedPane) private var isFocusedPane
     @Environment(\.respondToCard) private var respond
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.chrome) private var chrome
+
+    private var given: QuestionDraft { draft?.answers(for: question.id) ?? QuestionDraft() }
+
+    private func update(_ change: (inout QuestionDraft) -> Void) {
+        draft?.updateAnswers(for: question.id, change)
+    }
 
     var body: some View {
         DecisionCard {
@@ -109,14 +116,17 @@ private struct PendingQuestionCard: View {
             VStack(spacing: 6) {
                 ForEach(item.options, id: \.label) { option in
                     OptionRow(label: option.label, detail: option.detail, isMulti: item.multiSelect,
-                              isOn: picked[item.id]?.contains(option.label) == true) { toggle(option.label, in: item) }
+                              isOn: given.picked[item.id]?.contains(option.label) == true) { toggle(option.label, in: item) }
                 }
                 if item.allowsOther {
-                    OptionRow(label: "Other", detail: "", isMulti: item.multiSelect, isOn: otherIsOn.contains(item.id)) {
+                    OptionRow(label: "Other", detail: "", isMulti: item.multiSelect, isOn: given.otherIsOn.contains(item.id)) {
                         toggleOther(in: item)
                     }
-                    if otherIsOn.contains(item.id) {
-                        OtherField(text: Binding(get: { otherText[item.id] ?? "" }, set: { otherText[item.id] = $0 }))
+                    if given.otherIsOn.contains(item.id) {
+                        OtherField(text: Binding(get: { given.otherText[item.id] ?? "" },
+                                                 set: { text in update { $0.otherText[item.id] = text } }),
+                                   takesFocus: startedTyping == item.id && isFocusedPane,
+                                   onFocus: { startedTyping = nil })
                             .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
@@ -125,39 +135,44 @@ private struct PendingQuestionCard: View {
     }
 
     private func toggle(_ label: String, in item: Question.Item) {
-        var chosen = picked[item.id] ?? []
-        if item.multiSelect {
-            if !chosen.insert(label).inserted { chosen.remove(label) }
-        } else {
-            chosen = [label]
-            otherIsOn.remove(item.id)
+        update { draft in
+            var chosen = draft.picked[item.id] ?? []
+            if item.multiSelect {
+                if !chosen.insert(label).inserted { chosen.remove(label) }
+            } else {
+                chosen = [label]
+                draft.otherIsOn.remove(item.id)
+            }
+            draft.picked[item.id] = chosen
         }
-        picked[item.id] = chosen
     }
 
     private func toggleOther(in item: Question.Item) {
-        if otherIsOn.contains(item.id) {
-            otherIsOn.remove(item.id)
-        } else {
-            otherIsOn.insert(item.id)
-            if !item.multiSelect { picked[item.id] = [] }
+        startedTyping = given.otherIsOn.contains(item.id) ? nil : item.id
+        update { draft in
+            if draft.otherIsOn.contains(item.id) {
+                draft.otherIsOn.remove(item.id)
+            } else {
+                draft.otherIsOn.insert(item.id)
+                if !item.multiSelect { draft.picked[item.id] = [] }
+            }
         }
     }
 
     private func typed(_ item: Question.Item) -> String? {
-        guard otherIsOn.contains(item.id) else { return nil }
-        let text = (otherText[item.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard given.otherIsOn.contains(item.id) else { return nil }
+        let text = (given.otherText[item.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
     }
 
     private var isComplete: Bool {
-        question.items.allSatisfy { !(picked[$0.id] ?? []).isEmpty || typed($0) != nil }
+        question.items.allSatisfy { !(given.picked[$0.id] ?? []).isEmpty || typed($0) != nil }
     }
 
     /// Each question's labels in the order offered, then what the user typed.
     private var answers: QuestionAnswers {
         Dictionary(question.items.map { item in
-            let chosen = item.options.map(\.label).filter { picked[item.id]?.contains($0) == true }
+            let chosen = item.options.map(\.label).filter { given.picked[item.id]?.contains($0) == true }
             return (item.id, chosen + (typed(item).map { [$0] } ?? []))
         }, uniquingKeysWith: { _, later in later })
     }
@@ -220,6 +235,9 @@ private struct OptionRow: View {
 
 private struct OtherField: View {
     @Binding var text: String
+    /// Set when the user has just picked "Other". Appearing alone never takes the keyboard.
+    let takesFocus: Bool
+    let onFocus: () -> Void
     @FocusState private var isFocused: Bool
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
@@ -235,6 +253,10 @@ private struct OtherField: View {
             .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme[.accent].opacity(0.5)))
             .padding(.leading, 26)
-            .onAppear { isFocused = true }
+            .onChange(of: takesFocus, initial: true) {
+                guard takesFocus else { return }
+                isFocused = true
+                onFocus()
+            }
     }
 }
