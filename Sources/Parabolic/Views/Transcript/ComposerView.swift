@@ -158,12 +158,17 @@ struct ComposerView: View {
     private func box(_ suggestions: [Suggestion], selection: Int?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if !attachments.isEmpty {
-                AttachmentRow(attachments: attachments) { attachment in attachments.removeAll { $0 == attachment } }
-                    .padding(.horizontal, Self.inset)
+                let chips = AttachmentRow(attachments: attachments) { attachment in attachments.removeAll { $0 == attachment } }
+                ViewThatFits(in: .vertical) {
+                    chips
+                    ScrollView { chips }
+                }
+                .frame(maxHeight: paneHeight < 360 ? 36 : 100)
+                .padding(.horizontal, Self.inset)
             }
             ComposerTextView(text: Binding(get: { draft.text }, set: { draft.text = $0 }), height: $editorHeight,
                              // A short pane keeps most of itself for the transcript.
-                             maxHeight: max(32, min(220, paneHeight * 0.3)),
+                             maxHeight: max(32, min(220, paneHeight * (attachments.isEmpty ? 0.3 : 0.2))),
                              font: type.transcript.nsFont(monospaced: false),
                              textColor: NSColor(theme[.textPrimary]), returnSends: sendKey == .returnKey,
                              onSend: send, onBacktab: onBacktab, reviewRequest: attachments.isEmpty ? reviewRequest : nil,
@@ -200,7 +205,7 @@ struct ComposerView: View {
     }
 
     var body: some View {
-        let suggestions = suggestions
+        let suggestions = suggestionHeight > 0 ? suggestions : []
         let rows = suggestions.map(\.row)
         let selection = rows.firstIndex { $0.id == highlighted } ?? rows.indices.first
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -225,7 +230,7 @@ struct ComposerView: View {
             Color.clear.frame(height: 0).overlay(alignment: .bottom) {
                 if let selection {
                     SuggestionList(rows: rows, selectedID: rows[selection].id,
-                                   label: suggestionLabel, maxHeight: paneHeight.isFinite ? roomAbove - 16 : .infinity) { row in
+                                   label: suggestionLabel, maxHeight: suggestionHeight) { row in
                         if let index = rows.firstIndex(where: { $0.id == row.id }) { pick(suggestions[index]) }
                     }
                     .padding(.bottom, 8)
@@ -265,6 +270,8 @@ struct ComposerView: View {
         .padding(.bottom, paneHeight < 360 ? 8 : 14)
         .composerColumn()
     }
+
+    private var suggestionHeight: CGFloat { paneHeight.isFinite ? max(0, roomAbove - 16) : .infinity }
 
     private var suggestionLabel: String {
         if mentionSearch != nil { return "Files" }

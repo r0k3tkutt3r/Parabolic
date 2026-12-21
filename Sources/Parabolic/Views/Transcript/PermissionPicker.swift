@@ -28,7 +28,7 @@ struct PermissionPickerButton: View {
                     .font(.system(size: 10, weight: .semibold))
                 // A mode that asks less reads stronger; its symbol and words say which.
                 Text(choice.harness.label(for: choice.current))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(theme[choice.current == .default ? .textSecondary : .textPrimary])
                 ComposerDisclosure()
             }

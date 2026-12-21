@@ -10,7 +10,7 @@ struct SuggestionList: View {
     let rows: [SuggestionRow]
     let selectedID: String?
     let label: String
-    /// The room there is for it; it scrolls within that, and always shows at least one row.
+    /// The room there is for it; the rows scroll within it.
     var maxHeight = CGFloat.infinity
     let onPick: (SuggestionRow) -> Void
     @Environment(\.theme) private var theme
@@ -28,8 +28,7 @@ struct SuggestionList: View {
             ScrollView { rowList }
                 .onChange(of: selectedID) { if let selectedID { proxy.scrollTo(selectedID) } }
         }
-        .frame(height: max(min(CGFloat(min(rows.count, Self.maxRows)) * rowHeight + 2 * Self.inset, maxHeight),
-                           rowHeight + 2 * Self.inset))
+        .frame(height: min(CGFloat(min(rows.count, Self.maxRows)) * rowHeight + 2 * Self.inset, maxHeight))
         .background(theme[.composer], in: shape)
         .overlay(shape.strokeBorder(theme[.cardStroke]))
         .clipShape(shape)
@@ -46,6 +45,7 @@ struct SuggestionList: View {
                     HStack(spacing: 12) {
                         Text(suggestion.title)
                             .font(type.codeFont)
+                            .lineLimit(1)
                             .foregroundStyle(theme[.textPrimary])
                         Text(suggestion.detail)
                             .font(type.caption)
