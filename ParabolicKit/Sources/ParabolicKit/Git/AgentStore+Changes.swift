@@ -21,6 +21,11 @@ extension AgentStore {
         revealedChange = ChangeReveal(folder: folder, path: Self.relative(path, to: folder), serial: UUID())
     }
 
+    /// Retires a request a diff view has answered, so a view opened later doesn't replay it.
+    public func finishReveal(_ reveal: ChangeReveal) {
+        if revealedChange == reveal { revealedChange = nil }
+    }
+
     /// A harness's path, absolute or relative to the folder, as the diff names it. Links are
     /// resolved on both sides: a folder in /tmp is reported in /private/tmp.
     static func relative(_ path: String, to folder: URL) -> String {

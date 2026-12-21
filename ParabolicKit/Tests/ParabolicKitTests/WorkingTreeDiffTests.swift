@@ -190,7 +190,43 @@ private func lines(_ body: FileDiff.Body) -> [DiffLine] {
 
     @Test func aFolderOutsideAnyRepositorySaysSo() async throws {
         let folder = try temporaryRoot()
-        await #expect { try await WorkingTreeDiff.load(folder: folder) } throws: { "\($0)".contains("not a git repository") }
+        await #expect(throws: WorkingTreeDiff.Failure.notRepository) { try await WorkingTreeDiff.load(folder: folder) }
+    }
+
+    @Test func aMissingFolderOrAFileIsUnreadableNotAGitProblem() async throws {
+        let folder = try temporaryRoot()
+        let file = folder.appending(path: "a.txt")
+        try Data("a".utf8).write(to: file)
+        for bad in [folder.appending(path: "gone"), file] {
+            await #expect(throws: WorkingTreeDiff.Failure.unreadable) { try await WorkingTreeDiff.load(folder: bad) }
+        }
+    }
+
+    @Test func aFolderWithoutReadPermissionIsUnreadable() async throws {
+        let folder = try temporaryRoot().appending(path: "locked")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        await #expect(throws: WorkingTreeDiff.Failure.unreadable) { try await WorkingTreeDiff.load(folder: folder) }
+    }
+
+    @Test func theDiffSaysWhichBranchAndLinkedWorktreeItIsFrom() async throws {
+        let root = try temporaryRoot()
+        let repo = root.appending(path: "repo")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try git(repo, "init", "-q", "-b", "main")
+        #expect(try await WorkingTreeDiff.load(folder: repo).checkout == Checkout(branch: "main"), "before any commit")
+        try Data("a".utf8).write(to: repo.appending(path: "a.txt"))
+        try git(repo, "add", "-A")
+        try git(repo, "commit", "-qm", "base")
+        try git(repo, "worktree", "add", "-q", "-b", "side", root.appending(path: "side-tree").path)
+        #expect(try await WorkingTreeDiff.load(folder: repo).checkout == Checkout(branch: "main"))
+        #expect(try await WorkingTreeDiff.load(folder: root.appending(path: "side-tree")).checkout
+                == Checkout(branch: "side", worktree: "side-tree"))
+
+        try git(repo, "checkout", "-q", "--detach")
+        let detached = try await WorkingTreeDiff.load(folder: repo).checkout
+        #expect(detached?.branch == nil && detached?.detachedAt?.isEmpty == false)
     }
 }
 

@@ -48,20 +48,45 @@ public struct FileDiff: Identifiable, Hashable, Sendable {
 public struct WorkingTreeDiff: Equatable, Sendable {
     /// Staged files first, then unstaged, then untracked, each in path order.
     public let files: [FileDiff]
+    /// Where the files are: the branch, and the worktree when the folder is a linked one. nil when git
+    /// wouldn't say.
+    public internal(set) var checkout: Checkout?
     public var isEmpty: Bool { files.isEmpty }
 
     public func files(in area: FileDiff.Area) -> [FileDiff] { files.filter { $0.area == area } }
 
-    public struct Failure: Error, Equatable, CustomStringConvertible {
-        public let description: String
+    /// The entry to show for a path an agent edited. The edit is in the folder and not yet staged, so
+    /// that area comes first.
+    public func file(at path: String) -> FileDiff? {
+        [FileDiff.Area.unstaged, .untracked, .staged].lazy
+            .compactMap { area in files.first { $0.area == area && $0.path == path } }.first
+    }
+
+    /// Why the changes can't be listed.
+    public enum Failure: Error, Equatable, Sendable {
+        /// The folder is gone, or isn't one this app is allowed to read.
+        case unreadable
+        case notRepository
+        /// Git ran and failed, with what it said.
+        case git(String)
     }
 
     /// Bigger untracked files show as a name only.
     static let untrackedLimit = 1 << 20
 
     public static func load(folder: URL) async throws -> WorkingTreeDiff {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue,
+              FileManager.default.isReadableFile(atPath: folder.path),
+              FileManager.default.isExecutableFile(atPath: folder.path) else { throw Failure.unreadable }
         // Status names paths from the repository's top; diffs, with --relative, from the folder.
-        let prefix = try await git(["rev-parse", "--show-prefix"], in: folder).first ?? ""
+        let prefix: String
+        do {
+            prefix = try await git(["rev-parse", "--show-prefix"], in: folder).first ?? ""
+        } catch Failure.git(let reason) where reason.localizedCaseInsensitiveContains("not a git repository") {
+            throw Failure.notRepository
+        }
+        async let checkout = Checkout.load(folder: folder)
         async let status = git(["status", "--porcelain=v2", "-z", "--untracked-files=all", "--", "."], in: folder)
         async let staged = git(diffArguments + ["--cached"], in: folder)
         async let unstaged = git(diffArguments, in: folder)
@@ -70,9 +95,11 @@ public struct WorkingTreeDiff: Equatable, Sendable {
             .staged: UnifiedDiff.parse(try await staged.joined(separator: "\n")),
             .unstaged: UnifiedDiff.parse(try await unstaged.joined(separator: "\n")),
         ]
-        return WorkingTreeDiff(entries: entries, patches: patches) { path in
+        var diff = WorkingTreeDiff(entries: entries, patches: patches) { path in
             readUntracked(folder.appending(path: path))
         }
+        diff.checkout = await checkout
+        return diff
     }
 
     /// Where the repository keeps its index and refs, which a commit or `git add` changes without
@@ -128,17 +155,17 @@ public struct WorkingTreeDiff: Equatable, Sendable {
     }
 
     static func git(_ arguments: [String], in folder: URL) async throws -> [String] {
-        guard let executable = LoginEnvironment.which("git") else { throw Failure(description: "Couldn't find git.") }
+        guard let executable = LoginEnvironment.which("git") else { throw Failure.git("Couldn't find git.") }
         // Even `git status` writes to the index to refresh it, unless told not to take locks; a
         // write would wake the folder watch and reload again.
-        let environment = LoginEnvironment.variables.merging(["GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat"]) { $1 }
+        let environment = LoginEnvironment.variables.merging(["GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat", "LC_MESSAGES": "C"]) { $1 }
         let child = try ChildProcess.spawn(executable: executable, arguments: arguments, environment: environment, directory: folder)
         try? child.stdin.close()
         var lines: [String] = []
         let exit = await child.readUntilExit { lines.append($0) }
         guard exit.status == 0 else {
             let reason = exit.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Failure(description: reason.isEmpty ? "git \(arguments.first { !$0.hasPrefix("-") && !$0.contains("=") } ?? "") failed." : reason)
+            throw Failure.git(reason.isEmpty ? "git \(arguments.first { !$0.hasPrefix("-") && !$0.contains("=") } ?? "") failed." : reason)
         }
         return lines
     }
