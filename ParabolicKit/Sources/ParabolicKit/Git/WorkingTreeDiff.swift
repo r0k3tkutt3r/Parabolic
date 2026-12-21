@@ -157,8 +157,10 @@ public struct WorkingTreeDiff: Equatable, Sendable {
     static func git(_ arguments: [String], in folder: URL) async throws -> [String] {
         guard let executable = LoginEnvironment.which("git") else { throw Failure.git("Couldn't find git.") }
         // Even `git status` writes to the index to refresh it, unless told not to take locks; a
-        // write would wake the folder watch and reload again.
-        let environment = LoginEnvironment.variables.merging(["GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat", "LC_MESSAGES": "C"]) { $1 }
+        // write would wake the folder watch and reload again. Messages stay English, to tell a folder
+        // without a repository from other failures; an empty LC_ALL lets LC_MESSAGES say so.
+        let environment = LoginEnvironment.variables.merging(["GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat",
+                                                              "LC_ALL": "", "LC_MESSAGES": "C"]) { $1 }
         let child = try ChildProcess.spawn(executable: executable, arguments: arguments, environment: environment, directory: folder)
         try? child.stdin.close()
         var lines: [String] = []

@@ -91,7 +91,7 @@ extension WorkingTreeDiff.Failure {
 /// A file an agent's edit pointed at, kept until a load that began after the request has had its
 /// say. Each request is its own, so asking for the same file twice shows it twice, and nothing that
 /// happens to the folder later brings an old request back.
-public struct DiffReveal: Equatable, Sendable {
+public struct DiffReveal: Sendable {
     public enum Outcome: Equatable, Sendable {
         case show(FileDiff)
         case missing(path: String)
@@ -119,9 +119,5 @@ public struct DiffReveal: Equatable, Sendable {
         guard state.completed > pending.after else { return nil }
         self.pending = nil
         return state.diff == nil ? nil : .missing(path: pending.reveal.path)
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.pending?.reveal == rhs.pending?.reveal && lhs.pending?.after == rhs.pending?.after
     }
 }
