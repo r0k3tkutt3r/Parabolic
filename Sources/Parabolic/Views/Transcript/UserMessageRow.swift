@@ -7,6 +7,7 @@ struct UserMessageRow: View {
     let id: String
     let text: String
     let attachments: [Attachment]
+    @FocusState private var rewindFocused: Bool
     @Environment(\.rewind) private var rewind
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
@@ -56,10 +57,12 @@ struct UserMessageRow: View {
                 .foregroundStyle(theme[.textSecondary])
                 .frame(width: rewindSize, height: rewindSize)
                 .background(theme[.cardFill], in: Circle())
-                .overlay(Circle().strokeBorder(theme[.cardStroke]))
+                .overlay(Circle().strokeBorder(theme[rewindFocused ? .accent : .cardStroke],
+                                               lineWidth: rewindFocused ? 2 : 1))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .focused($rewindFocused)
         .help("Rewind to here: go back to before this message and put it in the message box")
         .accessibilityLabel("Rewind to before message: \(messageLabel)")
     }
