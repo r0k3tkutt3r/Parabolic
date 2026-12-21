@@ -245,6 +245,12 @@ private let site = Task {
         #expect(!left.contains(ann.raw) && !left.contains(bob.raw))
     }
 
+    @Test func removingDataBeforeOpeningABrowser() async {
+        await #expect(processExitsWith: .success) {
+            await AgentBrowsers.removeData(of: AgentID())
+        }
+    }
+
     @Test func aPaneBorrowsTheBrowserWithoutReloadingIt() async throws {
         let site = try await site.value, browser = browser()
         _ = try await browser.perform(.navigate(site.url("/form")))

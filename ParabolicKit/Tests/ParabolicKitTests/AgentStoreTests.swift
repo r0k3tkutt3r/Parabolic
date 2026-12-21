@@ -213,6 +213,35 @@ func temporaryRoot() throws -> URL {
         #expect(!FileManager.default.fileExists(atPath: log), "an event in flight at removal doesn't write the log back")
     }
 
+    @Test func removingAWorkspaceDeletesAllItsChatsAndKeepsTheFolder() async throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let folder = root.appending(path: "project")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let workspace = store.addWorkspace(folder: folder)
+        let history = [AgentEvent.userMessage(id: "u1", text: "hello")]
+        let first = store.createAgent(harness: .claude, model: "haiku", folder: folder, replaying: history)
+        let second = store.createAgent(harness: .codex, model: "gpt", folder: folder, replaying: history)
+        let kept = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "other"),
+                                     replaying: history)
+        store.arrange { $0.show(first.id) }
+        store.chain(second.id, to: kept.id)
+
+        store.removeWorkspace(workspace)
+
+        let reopened = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        #expect(reopened.workspaces.map(\.id) == [kept.record.workspaceID])
+        #expect(reopened.sessions.map(\.id) == [kept.id])
+        #expect(reopened.layout == store.layout)
+        #expect(store.layout.focusedAgent == nil)
+        #expect(store.chains.isEmpty)
+        await eventually({
+            [first, second].allSatisfy { !FileManager.default.fileExists(atPath: $0.log.url.path) }
+        }, "both deleted chats' histories are removed")
+        #expect(FileManager.default.fileExists(atPath: kept.log.url.path))
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+    }
+
     @Test func aTurnCutShortByQuittingIsClosedForGood() throws {
         let root = try temporaryRoot()
         let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)

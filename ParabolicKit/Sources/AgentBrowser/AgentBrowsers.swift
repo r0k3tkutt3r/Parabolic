@@ -26,6 +26,9 @@ public final class AgentBrowsers {
     }
 
     static func removeData(of agent: AgentID) async {
+        // WebKit can crash here if this is its first call since launch.
+        _ = WKWebViewConfiguration()
+
         // WebKit refuses while the page is still winding down.
         for _ in 0..<20 {
             if (try? await WKWebsiteDataStore.remove(forIdentifier: agent.raw)) != nil { return }

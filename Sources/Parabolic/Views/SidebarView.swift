@@ -26,8 +26,11 @@ struct SidebarView: View {
                     Section {
                         ForEach(agents) { session in row(session) }
                     } header: {
-                        WorkspaceHeader(name: names[workspace.folder] ?? workspace.name, folder: workspace.folder, count: agents.count) {
+                        WorkspaceHeader(name: names[workspace.folder] ?? workspace.name, folder: workspace.folder,
+                                        count: agents.count) {
                             onNewAgent(workspace.folder)
+                        } onDelete: {
+                            store.removeWorkspace(workspace)
                         }
                     }
                 }
@@ -213,6 +216,8 @@ private struct WorkspaceHeader: View {
     let folder: URL
     let count: Int
     let onAdd: () -> Void
+    let onDelete: () -> Void
+    @State private var confirmsDeletion = false
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
 
@@ -245,6 +250,16 @@ private struct WorkspaceHeader: View {
                 NSWorkspace.shared.activateFileViewerSelecting([folder])
             }
             Button("New Agent Here", systemImage: "plus", action: onAdd)
+            Divider()
+            Button("Delete Workspace", systemImage: "trash", role: .destructive) {
+                confirmsDeletion = true
+            }
+        }
+        .alert("Delete \(name)?", isPresented: $confirmsDeletion) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete Workspace", role: .destructive, action: onDelete)
+        } message: {
+            Text("This will also delete all chats in this workspace. The folder and its files will stay on disk.")
         }
     }
 }

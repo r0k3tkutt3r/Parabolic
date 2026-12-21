@@ -675,16 +675,29 @@ public final class AgentStore {
 
     public func removeAgent(_ id: AgentID) {
         guard let session = session(id) else { return }
-        sessions.removeAll { $0.id == id }
-        layout.keepAgents { $0 != id }
-        router.keepAgents { $0 != id }
-        drafts.discard(agent: id)
+        removeAgents([session])
+    }
+
+    public func removeWorkspace(_ workspace: Workspace) {
+        guard workspaces.contains(where: { $0.id == workspace.id }) else { return }
+        workspaces.removeAll { $0.id == workspace.id }
+        removeAgents(agents(in: workspace))
+    }
+
+    private func removeAgents(_ removed: [AgentSession]) {
+        let ids = Set(removed.map(\.id))
+        sessions.removeAll { ids.contains($0.id) }
+        layout.keepAgents { !ids.contains($0) }
+        router.keepAgents { !ids.contains($0) }
+        for session in removed { drafts.discard(agent: session.id) }
         save()
-        onRemove?(id)
-        Task {
-            await session.disconnect()
-            // Only once disconnected: until then an event in flight could write the log back.
-            try? FileManager.default.removeItem(at: session.log.url)
+        for session in removed {
+            onRemove?(session.id)
+            Task {
+                await session.disconnect()
+                // Only once disconnected: until then an event in flight could write the log back.
+                try? FileManager.default.removeItem(at: session.log.url)
+            }
         }
     }
 
