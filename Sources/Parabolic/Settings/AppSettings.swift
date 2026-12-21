@@ -140,11 +140,11 @@ extension EnvironmentValues {
 final class AppSettings {
     var appearance: AppearanceMode {
         didSet {
-            save(appearance, "appearance")
+            save(appearance, InstallHistory.appearanceKey)
             NSApplication.shared.appearance = appearance.nsAppearance
         }
     }
-    var themeName: String { didSet { save(themeName, "themeName") } }
+    var themeName: String { didSet { save(themeName, InstallHistory.themeKey) } }
     var glass: GlassStyle { didSet { save(glass, "glass") } }
     var motion: MotionPreference { didSet { save(motion, "motion") } }
     var typography: Typography {
@@ -174,9 +174,10 @@ final class AppSettings {
         func load<T: Decodable>(_ key: String, _ fallback: T) -> T {
             defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } ?? fallback
         }
+        InstallHistory.settleLook(defaults: defaults, root: AgentStore.defaultRoot)
         let fallback = Typography()
-        appearance = load("appearance", .system)
-        themeName = load("themeName", ThemeFile.parabolic.name)
+        appearance = load(InstallHistory.appearanceKey, .system)
+        themeName = load(InstallHistory.themeKey, ThemeFile.parabolic.name)
         glass = load("glass", .regular)
         motion = load("motion", .system)
         typography = Typography(transcript: load("transcriptFont", fallback.transcript),

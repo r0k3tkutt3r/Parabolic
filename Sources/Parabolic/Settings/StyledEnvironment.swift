@@ -1,4 +1,5 @@
 import SwiftUI
+import ParabolicKit
 
 /// Puts the current theme, fonts and motion into the environment of a scene, so every view in it
 /// redraws the moment a setting changes.

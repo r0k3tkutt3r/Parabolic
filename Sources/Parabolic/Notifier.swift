@@ -23,7 +23,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         self.settings = settings
         super.init()
         center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         store.onAlert = { [weak self] in self?.post($0) }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -56,6 +55,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
         guard store.session(agent) != nil else { return }
         store.arrange { $0.show(agent) }
+    }
+
+    /// A deleted agent has nothing left to open.
+    func forget(_ agent: AgentID) {
+        center.removeDeliveredNotifications(withIdentifiers: [agent.raw.uuidString])
     }
 
     /// Once you're looking at an agent its notification is stale.
@@ -91,19 +95,41 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         -> UNNotificationPresentationOptions { [] }
 
     private nonisolated static let agentKey = "agentID"
+}
 
-    static var isDenied: Bool {
-        get async {
-            await withCheckedContinuation { continuation in
-                UNUserNotificationCenter.current().getNotificationSettings {
-                    continuation.resume(returning: $0.authorizationStatus == .denied)
-                }
-            }
-        }
+/// What macOS allows, shared by the prompt in the main window and the pane in Settings. Permission
+/// is only ever asked for from a button the person pressed.
+@MainActor @Observable
+final class NotificationPermission {
+    static let shared = NotificationPermission()
+
+    /// nil until macOS has said.
+    private(set) var access: NotificationAccess?
+
+    /// Called when a view appears and when the app comes forward, as System Settings can change it.
+    func refresh() async {
+        access = await Self.current()
+    }
+
+    func request() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        await refresh()
     }
 
     static func openSystemSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    private nonisolated static func current() async -> NotificationAccess {
+        await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings {
+                switch $0.authorizationStatus {
+                case .notDetermined: continuation.resume(returning: .undetermined)
+                case .denied: continuation.resume(returning: .denied)
+                default: continuation.resume(returning: .allowed)
+                }
+            }
+        }
     }
 }

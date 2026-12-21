@@ -88,9 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let session = store?.session(agent) else { throw BridgeError("This agent is no longer in Parabolic.") }
             return try await browsers.browser(of: session).perform(action)
         }
-        store.onRemove = { [browsers, terminals] in
+        store.onRemove = { [browsers, terminals, notifier] in
             browsers.forget($0)
             terminals.end($0)
+            notifier.forget($0)
         }
         store.onCloseTerminal = { [terminals] in terminals.end($0) }
         openBridge(retries: 5)

@@ -15,55 +15,76 @@ struct SettingsView: View {
     }
 }
 
+/// A pane as tall as it asks for, or as the display has room for. Grouped forms scroll past that,
+/// so the last setting stays reachable on a short screen and at the large interface size.
+private func paneHeight(_ ideal: CGFloat) -> CGFloat {
+    // The window's title bar and tabs take the rest of the screen.
+    min(ideal, (NSScreen.main?.visibleFrame.height ?? ideal + 120) - 120)
+}
+
 private struct AppearanceSettings: View {
     @Environment(AppSettings.self) private var settings
     @Environment(ThemeLibrary.self) private var library
+    @State private var previewHeight: CGFloat = 380
+    @State private var editsColors = false
 
     var body: some View {
         @Bindable var settings = settings
-        Form {
-            Section {
-                Picker("Appearance", selection: $settings.appearance) {
-                    ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
+        let height = paneHeight(820)
+        VStack(spacing: 0) {
+            // Above the form, so a color edit and its effect stay on screen together.
+            ScrollView {
+                ThemePreview()
+                    .padding([.horizontal, .top], 20)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { previewHeight = $0 }
+            }
+            .frame(height: min(previewHeight, height * 0.55))
+            Form {
+                if !library.problems.isEmpty {
+                    Section {
+                        ForEach(library.problems) { ThemeProblemRow(problem: $0) }
+                    }
                 }
-                .pickerStyle(.segmented)
-                LabeledContent("Theme") {
-                    HStack {
-                        Picker("Theme", selection: $settings.themeName) {
-                            ForEach(library.themes, id: \.name) { Text($0.name).tag($0.name) }
+                Section {
+                    Picker("Appearance", selection: $settings.appearance) {
+                        ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    LabeledContent("Theme") {
+                        HStack {
+                            Picker("Theme", selection: $settings.themeName) {
+                                ForEach(library.themes, id: \.name) { Text($0.name).tag($0.name) }
+                            }
+                            .labelsHidden()
+                            themeMenu
                         }
-                        .labelsHidden()
-                        themeMenu
                     }
-                }
-                Picker("Glass", selection: $settings.glass) {
-                    ForEach(GlassStyle.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Picker("Motion", selection: $settings.motion) {
-                    ForEach(MotionPreference.allCases) { Text($0.label).tag($0) }
-                }
-            } footer: {
-                Text("Themes are JSON files you can copy and edit, and changes saved in another editor apply at once. Built-in themes update with the app, so duplicate one before customizing it.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            ForEach(ColorToken.Group.allCases) { group in
-                Section(group.rawValue) {
-                    ForEach(ColorToken.allCases.filter { $0.group == group }) { token in
-                        ColorRow(token: token, themeName: settings.themeName)
+                    Picker("Glass", selection: $settings.glass) {
+                        ForEach(GlassStyle.allCases) { Text($0.label).tag($0) }
                     }
+                    .pickerStyle(.segmented)
+                    Picker("Motion", selection: $settings.motion) {
+                        ForEach(MotionPreference.allCases) { Text($0.label).tag($0) }
+                    }
+                } footer: {
+                    Text("Themes are JSON files you can copy and edit, and changes saved in another editor apply at once. Updates never overwrite a built-in theme you've edited. Restore Original Colors brings the shipped ones.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Section {
+                    ColorEditor(themeName: settings.themeName, isExpanded: $editsColors)
                 }
             }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
-        .frame(height: 620)
+        .frame(height: height)
     }
 
     private var themeMenu: some View {
         Menu {
-            Button("Duplicate") { settings.themeName = library.duplicate(settings.themeName) }
+            Button("Duplicate") {
+                if let copy = library.duplicate(settings.themeName) { settings.themeName = copy }
+            }
             Button("Show in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([library.url(for: settings.themeName)])
             }
@@ -72,12 +93,12 @@ private struct AppearanceSettings: View {
                 Button("Restore Original Colors") { library.restoreBuiltIn(settings.themeName) }
             } else {
                 Button("Move to Trash", role: .destructive) {
-                    library.moveToTrash(settings.themeName)
-                    settings.themeName = ThemeFile.parabolic.name
+                    if library.moveToTrash(settings.themeName) { settings.themeName = ThemeFile.parabolic.name }
                 }
             }
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Label("Theme actions", systemImage: "ellipsis.circle")
+                .labelStyle(.iconOnly)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -85,27 +106,139 @@ private struct AppearanceSettings: View {
     }
 }
 
-/// One token's light and dark colors. Edits apply to every open window as you drag.
-private struct ColorRow: View {
-    let token: ColorToken
-    let themeName: String
+/// A theme file that didn't read, save or move, and what can be done about it.
+private struct ThemeProblemRow: View {
+    let problem: ThemeProblem
+    @Environment(AppSettings.self) private var settings
     @Environment(ThemeLibrary.self) private var library
+    @Environment(\.theme) private var theme
+
+    private var isFailedAction: Bool { problem.kind == .saveFailed || problem.kind == .trashFailed }
 
     var body: some View {
-        LabeledContent(token.label) {
-            HStack(spacing: 14) {
-                well(\.light, help: "Light appearance")
-                well(\.dark, help: "Dark appearance")
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(problem.title).fontWeight(.medium)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(theme[.errorTint])
+            }
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            HStack {
+                Button("Retry", action: retry)
+                Button("Show in Finder", action: reveal)
+                if isFailedAction {
+                    Button("Dismiss") { library.dismiss(problem) }
+                }
             }
         }
     }
 
-    private var pair: ColorPair {
-        library.themes.first { $0.name == themeName }?.colors[token] ?? Theme.standard.file.colors[token]!
+    private var detail: String {
+        guard problem.kind == .unreadable, library.themes.contains(where: { $0.name == problem.theme }) else {
+            return problem.message
+        }
+        return "\(problem.message) The last working copy is still in use."
     }
 
-    private func well(_ side: WritableKeyPath<ColorPair, String>, help: String) -> some View {
-        ColorPicker(help, selection: Binding(
+    private func retry() {
+        if library.retry(problem), problem.kind == .trashFailed, settings.themeName == problem.theme {
+            settings.themeName = ThemeFile.parabolic.name
+        }
+    }
+
+    /// The file, or its folder when the file was never written.
+    private func reveal() {
+        let file = library.url(for: problem.theme)
+        let exists = FileManager.default.fileExists(atPath: file.path)
+        NSWorkspace.shared.activateFileViewerSelecting([exists ? file : library.folderURL])
+    }
+}
+
+/// Every token of the selected theme, tucked away below the presets, with a warning beside any
+/// color that is hard to read. Warnings never stop an edit.
+private struct ColorEditor: View {
+    let themeName: String
+    @Binding var isExpanded: Bool
+    @Environment(ThemeLibrary.self) private var library
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let file = library.file(named: themeName).resolved
+        let failures = ThemeContrast.failures(in: file)
+        let lowPairs = Set(failures.map(\.pair)).count
+        DisclosureGroup(isExpanded: $isExpanded) {
+            if library.isUnreadable(themeName) {
+                Text("Fix \(themeName).json to edit its colors.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(ColorToken.Group.allCases) { group in
+                Text(group.rawValue)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(ColorToken.allCases.filter { $0.group == group }) { token in
+                    ColorRow(token: token, themeName: themeName, pair: file.colors[token]!,
+                             failures: failures.filter { $0.pair.foreground == token || $0.pair.background == token })
+                        .disabled(library.isUnreadable(themeName))
+                }
+            }
+        } label: {
+            HStack {
+                Text("Edit colors")
+                Spacer()
+                if lowPairs > 0 {
+                    ContrastWarning(text: lowPairs == 1 ? "1 pair is hard to read" : "\(lowPairs) pairs are hard to read")
+                }
+            }
+        }
+    }
+}
+
+private struct ContrastWarning: View {
+    let text: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Label {
+            Text(text).foregroundStyle(.secondary)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(theme[.approvalTint])
+        }
+        .font(.caption)
+    }
+}
+
+/// One token's light and dark colors. Edits apply to every open window as you drag.
+private struct ColorRow: View {
+    let token: ColorToken
+    let themeName: String
+    let pair: ColorPair
+    let failures: [ContrastFailure]
+    @Environment(ThemeLibrary.self) private var library
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(token.label) {
+                HStack(spacing: 14) {
+                    well(\.light, appearance: "Light appearance")
+                    well(\.dark, appearance: "Dark appearance")
+                }
+            }
+            if let warning { ContrastWarning(text: warning) }
+        }
+    }
+
+    /// The worst failure in words, and how many more there are.
+    private var warning: String? {
+        guard let worst = failures.min(by: { $0.ratio / $0.pair.minimum < $1.ratio / $1.pair.minimum }) else { return nil }
+        let more = failures.count - 1
+        return worst.message(for: token) + (more > 0 ? ", and \(more) more" : "")
+    }
+
+    private func well(_ side: WritableKeyPath<ColorPair, String>, appearance: String) -> some View {
+        ColorPicker("\(token.label), \(appearance.lowercased())", selection: Binding(
             get: { Color(nsColor: NSColor(hex: pair[keyPath: side]) ?? .black) },
             set: { color in
                 var updated = pair
@@ -114,7 +247,7 @@ private struct ColorRow: View {
             }
         ), supportsOpacity: true)
         .labelsHidden()
-        .help(help)
+        .help(appearance)
     }
 }
 
@@ -157,7 +290,7 @@ private struct FontSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 520)
+        .frame(height: paneHeight(520))
     }
 }
 
@@ -272,7 +405,7 @@ private struct AgentSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 694)
+        .frame(height: paneHeight(694))
     }
 
     private var folderLabel: String {
@@ -348,17 +481,35 @@ private struct ComposerSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 340)
+        .frame(height: paneHeight(340))
     }
 }
 
 private struct NotificationSettings: View {
     @Environment(AppSettings.self) private var settings
-    @State private var denied = false
+    private let permission = NotificationPermission.shared
 
     var body: some View {
         @Bindable var settings = settings
         Form {
+            if permission.access == .undetermined {
+                Section {
+                    LabeledContent("Notifications aren't on yet.") {
+                        Button("Turn On Notifications") { Task { await permission.request() } }
+                    }
+                } footer: {
+                    Text("macOS asks you once. Parabolic can then tell you when an agent finishes or needs you while you're in another app.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if permission.access == .denied {
+                Section {
+                    LabeledContent("Notifications are turned off for Parabolic in System Settings.") {
+                        Button("Open System Settings", action: NotificationPermission.openSystemSettings)
+                    }
+                }
+            }
             Section {
                 toggle("When an agent finishes", .finished)
                 toggle("When a turn fails", .failed)
@@ -369,19 +520,12 @@ private struct NotificationSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if denied {
-                Section {
-                    LabeledContent("Notifications are turned off for Parabolic in System Settings.") {
-                        Button("Open System Settings", action: Notifier.openSystemSettings)
-                    }
-                }
-            }
         }
         .formStyle(.grouped)
-        .frame(height: denied ? 300 : 240)
-        .task { denied = await Notifier.isDenied }
+        .frame(height: paneHeight(permission.access == .allowed ? 240 : 340))
+        .task { await permission.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { denied = await Notifier.isDenied }
+            Task { await permission.refresh() }
         }
     }
 
