@@ -39,7 +39,7 @@ struct SidebarView: View {
                 brandBar
                 filterBar
             }
-            .background { if glass == .solid { theme[.sidebar] } }
+            .background { barBackground }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .overlay {
@@ -92,13 +92,18 @@ struct SidebarView: View {
         .padding(.vertical, 8)
     }
 
+    /// Always filled: agents scroll under the bars, and would show through their text.
+    @ViewBuilder private var barBackground: some View {
+        if glass == .solid { theme[.sidebar] } else { Rectangle().fill(.bar) }
+    }
+
     private var footer: some View {
         VStack(spacing: 0) {
             UsageSection(readings: store.usage.readings)
                 .padding(.horizontal, 10)
             settingsBar
         }
-        .background { if glass == .solid { theme[.sidebar] } }
+        .background { barBackground }
         .overlay(alignment: .top) { Rectangle().fill(theme[.divider]).frame(height: 1) }
     }
 
