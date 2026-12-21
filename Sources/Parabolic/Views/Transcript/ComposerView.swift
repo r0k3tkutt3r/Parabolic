@@ -421,6 +421,16 @@ struct ComposerView: View {
             updated.replaceSubrange(query.range, with: name + space)
             insert(updated, at: offset)
         case .file(let path, let mention):
+            guard let search = mentionSearch, search.mention == mention else { return }
+            // A refresh can still show the previous list while the folder has already changed.
+            guard FileManager.default.fileExists(atPath: search.folder.appending(path: path).path) else {
+                if fileMatches?.search == search { fileMatches?.paths.removeAll { $0 == path } }
+                if fileIndex?.folder == search.folder {
+                    fileIndex?.paths.removeAll { $0 == path }
+                    fileIndex?.revision = UUID()
+                }
+                return
+            }
             let insertion = mention.inserting(path, into: text)
             insert(insertion.text, at: insertion.caret)
         }
