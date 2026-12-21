@@ -199,7 +199,6 @@ Verified on the real app with a Haiku agent: five reads folded into one group, f
 
 ### Open items
 
-- **Claude's approval card can hide the command.** When Claude describes a short command, the card shows only the description ("Run noisy.sh script"), because `detail` replaces `summary` in `ApprovalCardView`. It predates M7.
 - **An approval card between two calls ends a group**, so agents in "Ask first" fold less.
 - **The initialize answer names the account's email.** `capture-approvals.py` now leaves that line out and scrubs addresses.
 
@@ -250,7 +249,6 @@ Open items left after M4 (split panes and finish highlighting, branch `m4-split-
 
 ### Small gaps
 
-- **"Finished" also labels failed turns.** `Attention.finished` covers `turnFailed` too, including turns cut off by quitting the app, which get marked unseen at launch. Consider a separate failed state with the error colour.
 - **The unseen mark doesn't persist.** `AgentSession.hasUnseenResult` lives in memory only, so it is lost on relaunch.
 - **⌘N no longer clears a typed new chat.** If the focused pane already shows an empty New Chat with the same folder, ⌘N changes nothing, so typed text stays.
 - **Pane numbers follow the tree order.** A 2×2 built by splitting right, then down, then down from pane 1 numbers top-left 1, bottom-left 2, top-right 3, bottom-right 4. That isn't reading order.
