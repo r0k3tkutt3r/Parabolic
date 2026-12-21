@@ -12,12 +12,16 @@ Verified on the real app, driven in the background. The terminal opened in the a
 
 - **⌃` hides, ⌘W closes.** Hiding leaves the shell running, so a dev server survives a toggle. Closing the pane, exiting the shell, deleting the agent or quitting ends it, `nohup` and disowned jobs included.
 - **It opens below a lone agent**, not beside it: half a window is too narrow for 80 columns.
-- **SwiftTerm is pinned to 1.18.0.** From 1.19 on it has a build plugin that `xcodebuild` refuses until someone trusts it in Xcode. 1.21 hardened its image and escape-sequence parsing, so moving up is worth doing. 1.18 compiles a Metal shader, so the release workflow installs the Metal toolchain; that step hasn't run on GitHub yet.
+- **SwiftTerm is pinned to 1.18.0.** From 1.19 on it has a build plugin that `xcodebuild` refuses until someone trusts it in Xcode.
 - **Programs can set the clipboard but not read it** (OSC 52), and only web and mail links open.
 - **The 8 ANSI colors are theme tokens.** Themes without them get Parabolic's.
 
 ### Open items
 
+- **SwiftTerm 1.18.0 misses the parser security fixes in 1.21**, which hardened its image and escape-sequence parsing. Moving up means trusting its build plugin.
+- **The release workflow's Metal step hasn't run on GitHub yet.** 1.18 compiles a Metal shader, so the workflow installs the Metal toolchain first. Watch it on the next release.
+- **With four panes open there's no room for a terminal**, so ⌃` does nothing and the menu item is disabled.
+- **⌃` itself hasn't been pressed in a test**, only its menu item.
 - **After a crash, a job that called `setsid` and lost its parent isn't found.** The next launch ends everything else a shell left.
 - **`LoginEnvironment` leaks background jobs that an rc file starts.** It runs the rc files in an interactive shell too, and kills only that shell's group. It predates this milestone; `ProcessTree` would fix it.
 
