@@ -49,6 +49,30 @@ import Testing
                               result: ToolResult(output: "ok", isError: false), children: [child])
         #expect(TranscriptSearch.find("deep/file", in: [.tool(parent)]) == [SearchMatch(row: "parent", target: "child")])
     }
+
+    @Test func findsCustomAnswersInRecordedQuestions() {
+        let question = Question(id: ApprovalID("storage"), items: [
+            Question.Item(id: "path", header: "Storage", prompt: "Where should the export go?",
+                          options: [Question.Option(label: "Downloads")]),
+        ])
+        let transcript = Transcript(replaying: [
+            .questionAsked(question),
+            .questionResolved(id: question.id, answers: ["path": ["Roadmap archive"]]),
+        ])
+
+        #expect(TranscriptSearch.find("roadmap archive", in: transcript.items) == [
+            SearchMatch(row: "question-storage", target: "question-storage"),
+        ])
+    }
+
+    @Test func findsAnApprovalNoteApartFromItsCommand() {
+        let approval = Approval(id: ApprovalID("export"), tool: "Shell", summary: "Run export", note: "Writes the monthly report")
+        let recorded = ApprovalCard(approval: approval, state: .decided(.deny))
+
+        #expect(TranscriptSearch.find("monthly report", in: [.approval(recorded)]) == [
+            SearchMatch(row: "approval-export", target: "approval-export"),
+        ])
+    }
 }
 
 @MainActor @Suite struct TranscriptFindTests {

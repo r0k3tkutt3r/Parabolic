@@ -44,13 +44,20 @@ public enum TranscriptSearch {
         case .user(_, let text, _), .assistant(_, let text, _), .reasoning(_, let text, _), .notice(_, let text):
             [text]
         case .failure(_, let message): [message]
-        case .approval(let card): [card.approval.tool, card.approval.summary, card.approval.detail ?? ""]
+        case .approval(let card):
+            [card.approval.tool, card.approval.summary, card.approval.detail, card.approval.note].compactMap { $0 }
         case .question(let card):
-            card.question.items.flatMap { [$0.header, $0.prompt] + $0.options.flatMap { [$0.label, $0.detail] } }
+            questionText(card)
         case .plan(let card): [card.plan.text]
         case .handoff(_, let handoff): [handoff.message]
         case .tool, .turnEnd, .unknown: []
         }
+    }
+
+    private static func questionText(_ card: QuestionCard) -> [String] {
+        let questions = card.question.items.flatMap { [$0.header, $0.prompt] + $0.options.flatMap { [$0.label, $0.detail] } }
+        guard case .answered(let answers) = card.state else { return questions }
+        return questions + card.question.answered(answers).compactMap(\.answer)
     }
 }
 
