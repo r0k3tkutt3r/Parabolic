@@ -12,7 +12,7 @@ enum SyntheticTranscript {
     static func addAgent(to store: AgentStore) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "parabolic-synthetic", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        store.createAgent(harness: .claude, model: "opus", folder: folder,
+        store.createAgent(harness: .claude, model: "haiku", folder: folder,
                           name: "Synthetic \(turns * 5)", replaying: events())
     }
 
@@ -29,7 +29,27 @@ enum SyntheticTranscript {
                 .turnCompleted(TurnSummary(finalText: "", costUSD: Double(turn % 7) * 0.013 + 0.004,
                                            durationMs: 2_000 + (turn * 731) % 60_000)),
             ]
+        } + longTurn() + failedTurn()
+    }
+
+    /// A 30-line paste and a turn of 20 steps, one of them failed: what folding and width are for.
+    private static func longTurn() -> [AgentEvent] {
+        let paste = (1...30).map { "\($0)  let value\($0) = parse(line: \($0))" }.joined(separator: "\n")
+        let steps = (1...20).flatMap { step -> [AgentEvent] in
+            let name = ["Read", "Bash", "Edit", "Grep"][step % 4]
+            let input = name == "Edit" ? #"{"file_path":"Sources/Kit/File\#(step % 3).swift"}"# : "{}"
+            let call = ToolCall(id: "long\(step)", name: name, inputJSON: input, summary: "step \(step)")
+            return [.toolStarted(call),
+                    .toolFinished(id: call.id, result: ToolResult(output: toolOutput(step), isError: step == 11))]
         }
+        return [.userMessage(id: "long-u", text: paste)] + steps
+            + [.assistantMessage(id: "long-a", text: assistantText(1)),
+               .turnCompleted(TurnSummary(finalText: "", durationMs: 38_000))]
+    }
+
+    private static func failedTurn() -> [AgentEvent] {
+        [.userMessage(id: "fail-u", text: "Run the whole suite once more."),
+         .turnFailed("Claude exited (status 1):\nAPI Error: Unable to connect to API (ECONNREFUSED)")]
     }
 
     private static func userText(_ turn: Int) -> String {

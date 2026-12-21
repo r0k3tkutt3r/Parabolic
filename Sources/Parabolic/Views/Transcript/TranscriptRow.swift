@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import ParabolicKit
 import ThinkingOrbs
 
@@ -38,6 +39,13 @@ struct RowContext: Equatable {
     var speaker: AgentIdentity?
     /// What the turn this row ends wrote, when it wrote anything.
     var changes: TurnChanges?
+    /// On a failed turn, the message that asked for it.
+    var prompt: Prompt?
+
+    struct Prompt: Equatable {
+        let text: String
+        let attachments: [Attachment]
+    }
 
     struct Line: Identifiable {
         let entry: TranscriptEntry
@@ -65,6 +73,7 @@ struct RowContext: Equatable {
         let kinds = entries.map(kind)
         let speakers = speakers(of: entries)
         let changes = TurnChanges.byEndRow(of: entries)
+        var prompt: Prompt?
         return entries.indices.map { i in
             let kind = kinds[i]
             let previous = i > 0 ? kinds[i - 1] : nil
@@ -72,17 +81,21 @@ struct RowContext: Equatable {
             var context = RowContext()
             context.spacingAbove = switch (previous, kind) {
             case (nil, _): 0
-            case (_, .user): 36
-            case (.user, _): 20
+            case (_, .user): 28
+            case (.user, _): 12
             case (.step, .step): 6
-            case (_, .end): 10
-            default: 14
+            default: 10
             }
             context.startsReply = (previous == .user || previous == .handoff) && kind != .user && kind != .end && kind != .notice
             context.linkUp = kind == .step && previous == .step
             context.linkDown = kind == .step && next == .step
             if context.startsReply { context.speaker = speakers[i] }
             context.changes = changes[entries[i].id]
+            switch entries[i] {
+            case .item(.user(_, let text, let attachments)): prompt = Prompt(text: text, attachments: attachments)
+            case .item(.failure): context.prompt = prompt
+            default: break
+            }
             return Line(entry: entries[i], context: context)
         }
     }
@@ -105,12 +118,14 @@ struct TranscriptRow: View, Equatable {
     let entry: TranscriptEntry
     var context = RowContext()
     var isKeyTarget = false
+    var revealed: RevealTarget?
 
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.entry == rhs.entry && lhs.context == rhs.context && lhs.isKeyTarget == rhs.isKeyTarget
+            && lhs.revealed == rhs.revealed
     }
 
     var body: some View {
@@ -118,8 +133,18 @@ struct TranscriptRow: View, Equatable {
             if context.startsReply { ReplyHeader(speaker: context.speaker) }
             if let changes = context.changes { ChangedFilesSummary(changes: changes) }
             content
+                .findMark(marksItself ? revealed : nil)
+                .environment(\.revealed, revealed)
         }
         .padding(.top, context.spacingAbove)
+    }
+
+    /// Steps mark the call inside them; every other row is marked whole.
+    private var marksItself: Bool {
+        switch entry {
+        case .item(.tool), .toolGroup, .planUpdates, .steps: false
+        case .item: true
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -127,6 +152,7 @@ struct TranscriptRow: View, Equatable {
         case .item(let item): row(item)
         case .toolGroup(let cards): ToolGroupStep(cards: cards, linkUp: context.linkUp, linkDown: context.linkDown)
         case .planUpdates(let cards): PlanChip(cards: cards).timelineRail(up: context.linkUp, down: context.linkDown)
+        case .steps(let run): StepRunStep(run: run, linkUp: context.linkUp, linkDown: context.linkDown)
         }
     }
 
@@ -150,15 +176,7 @@ struct TranscriptRow: View, Equatable {
         case .turnEnd(_, let summary):
             TurnEndRow(summary: summary)
         case .failure(_, let message):
-            DisclosureCard(tint: .errorTint) {
-                IconTile(symbol: "exclamationmark.triangle.fill", size: 22, tint: .errorTint)
-                Text("Turn failed").fontWeight(.semibold).foregroundStyle(theme[.errorTint])
-                Text(message.split(separator: "\n").first.map(String.init) ?? "")
-                    .foregroundStyle(theme[.textSecondary])
-                    .lineLimit(1)
-            } content: {
-                MonospacedText(text: message)
-            }
+            FailureRow(message: message, prompt: context.prompt)
         case .handoff(_, let handoff):
             HandoffRow(handoff: handoff)
         case .notice(_, let text):
@@ -180,6 +198,100 @@ struct TranscriptRow: View, Equatable {
                 MonospacedText(text: raw)
             }
         }
+    }
+}
+
+/// Why a turn failed and what to do about it, over the text the harness gave. Nothing here sends:
+/// "Edit and resend" only fills the message box.
+private struct FailureRow: View {
+    let message: String
+    let prompt: RowContext.Prompt?
+    @State private var isExpanded = false
+    @State private var copied = false
+    @Environment(\.composerDraft) private var draft
+    @Environment(\.revealed) private var revealed
+    @Environment(\.theme) private var theme
+    @Environment(\.chrome) private var chrome
+    @Environment(\.motion) private var motion
+
+    var body: some View {
+        let diagnosis = FailureDiagnosis.diagnose(message)
+        let shape = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                IconTile(symbol: "exclamationmark.triangle.fill", size: 22, tint: .errorTint)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(diagnosis.title)
+                        .font(chrome.groupTitle)
+                        .foregroundStyle(theme[.errorTint])
+                        .accessibilityLabel(diagnosis.cause == .unknown ? diagnosis.title : "Turn failed. \(diagnosis.title)")
+                    Text(diagnosis.explanation)
+                        .foregroundStyle(theme[.textSecondary])
+                    Text(diagnosis.nextStep)
+                        .foregroundStyle(theme[.textPrimary])
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    detailsToggle
+                    Spacer(minLength: 0)
+                    actions
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    detailsToggle
+                    actions
+                }
+            }
+            if isExpanded {
+                MonospacedText(text: message, maxHeight: 320)
+                    .padding(11)
+                    .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .transition(.opacity)
+            }
+        }
+        .font(chrome.status)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme[.errorTint].opacity(0.07), in: shape)
+        .overlay(shape.strokeBorder(theme[.errorTint].opacity(0.3)))
+        .opensWhenRevealed(revealed?.request, $isExpanded)
+    }
+
+    private var detailsToggle: some View {
+        Button {
+            withAnimation(motion.spring) { isExpanded.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                DisclosureChevron(isExpanded: isExpanded)
+                Text("Details")
+            }
+            .foregroundStyle(theme[.textSecondary])
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isExpanded ? "Shown" : "Hidden")
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Button(copied ? "Copied" : "Copy details") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(message, forType: .string)
+                copied = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    copied = false
+                }
+            }
+            if let prompt, let draft {
+                Button("Edit and resend") { draft.put(prompt.text, attachments: prompt.attachments) }
+                    .help("Put your message back in the message box. Nothing is sent.")
+            }
+        }
+        .buttonStyle(.bordered)
+        .fixedSize()
     }
 }
 
@@ -211,6 +323,7 @@ private struct ReplyHeader: View {
 private struct HandoffRow: View {
     let handoff: Handoff
     @State private var isExpanded = false
+    @Environment(\.revealed) private var revealed
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.motion) private var motion
@@ -247,6 +360,7 @@ private struct HandoffRow: View {
             }
         }
         .padding(.vertical, 4)
+        .opensWhenRevealed(revealed?.request, $isExpanded)
     }
 }
 
@@ -268,6 +382,7 @@ private struct ReasoningRow: View {
     let text: String
     let isStreaming: Bool
     @State private var isExpanded = false
+    @Environment(\.revealed) private var revealed
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.motion) private var motion
@@ -304,10 +419,10 @@ private struct ReasoningRow: View {
         }
         .font(type.secondary)
         .foregroundStyle(theme[.textSecondary])
+        .opensWhenRevealed(revealed?.request, $isExpanded)
     }
 }
 
-/// One tool call as a step on a timeline: consecutive steps share a rail through their tiles.
 private struct TurnEndRow: View {
     let summary: TurnSummary
     @Environment(\.theme) private var theme
@@ -384,6 +499,7 @@ struct DisclosureCard<Header: View, Content: View>: View {
     @ViewBuilder var header: Header
     @ViewBuilder var content: Content
     @State private var isExpanded = false
+    @Environment(\.revealed) private var revealed
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.motion) private var motion
@@ -416,5 +532,6 @@ struct DisclosureCard<Header: View, Content: View>: View {
         .background(tint.map { theme[$0].opacity(0.07) } ?? theme[.cardFill], in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(tint.map { theme[$0].opacity(0.3) } ?? theme[.cardStroke]))
+        .opensWhenRevealed(revealed?.request, $isExpanded)
     }
 }

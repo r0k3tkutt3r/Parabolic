@@ -32,6 +32,7 @@ struct ParabolicApp: App {
             CommandGroup(after: .appInfo) { CheckForUpdatesCommand(updates: delegate.updates) }
             CommandGroup(replacing: .newItem) { NewAgentCommand() }
             CommandGroup(after: .newItem) { PaneCommands() }
+            CommandGroup(after: .textEditing) { FindCommands() }
             CommandGroup(before: .windowArrangement) { FocusPaneCommands() }
             #if DEBUG
             CommandMenu("Debug") {
@@ -187,7 +188,8 @@ private struct PaneCommands: View {
             .keyboardShortcut(.browser)
             .disabled(store?.offers(.browser) != true)
         Button(store?.shownPanel == .changes ? "Hide Changes" : "Show Changes") { store?.togglePanel(.changes) }
-            .keyboardShortcut(.changes)
+            // Find Previous has these keys while the focused pane's Find bar is open.
+            .keyboardShortcut(store?.focusedFind?.isOpen == true ? nil : .changes)
             .disabled(store?.offers(.changes) != true)
         Button(store?.showsTerminal == true ? "Hide Terminal" : "Show Terminal") { store?.toggleTerminal() }
             .keyboardShortcut(.terminal)
@@ -204,6 +206,30 @@ private struct PaneCommands: View {
             NSApp.keyWindow?.performClose(nil)
             return
         }
+    }
+}
+
+extension AgentStore {
+    /// The Find bar of the focused pane, when it shows a transcript.
+    fileprivate var focusedFind: TranscriptFind? { layout.focusedAgent.flatMap { session($0) }?.find }
+}
+
+private struct FindCommands: View {
+    @FocusedValue(AgentStore.self) private var store
+
+    var body: some View {
+        let find = store?.focusedFind
+        Divider()
+        Button("Find…") { find?.open() }
+            .keyboardShortcut("f")
+            .disabled(find == nil)
+        // With the bar closed, these open it on the last search.
+        Button("Find Next") { if find?.isOpen == true { find?.next() } else { find?.open() } }
+            .keyboardShortcut("g")
+            .disabled(find == nil)
+        Button("Find Previous") { if find?.isOpen == true { find?.previous() } else { find?.open() } }
+            .keyboardShortcut(find?.isOpen == true ? KeyboardShortcut("g", modifiers: [.command, .shift]) : nil)
+            .disabled(find == nil)
     }
 }
 

@@ -7,6 +7,8 @@ public enum TranscriptEntry: Identifiable, Hashable, Sendable {
     case toolGroup([ToolCard])
     /// A turn's to-do and plan bookkeeping, standing where its first call was.
     case planUpdates([ToolCard])
+    /// A turn's finished, successful steps in a row, folded under one summary.
+    case steps(StepRun)
 
     /// The first row's id, so a group keeps its place in a lazy list as calls join it.
     public var id: String {
@@ -14,6 +16,16 @@ public enum TranscriptEntry: Identifiable, Hashable, Sendable {
         case .item(let item): item.id
         case .toolGroup(let cards): cards[0].call.id
         case .planUpdates(let cards): "plan-\(cards[0].call.id)"
+        case .steps(let run): run.id
+        }
+    }
+
+    /// Whether the transcript item with this id is drawn inside this entry.
+    public func contains(item id: String) -> Bool {
+        switch self {
+        case .item(let item): item.id == id
+        case .toolGroup(let cards), .planUpdates(let cards): cards.contains { $0.call.id == id }
+        case .steps(let run): run.entries.contains { $0.contains(item: id) }
         }
     }
 }
@@ -37,7 +49,7 @@ public enum OutputFilter {
 
     /// Runs on every streamed delta, so it looks only at what each card is, never at its output.
     public static func entries(_ items: [TranscriptItem], raw: Bool = false) -> [TranscriptEntry] {
-        raw ? items.map(TranscriptEntry.item) : foldingRepeats(gatheringPlanUpdates(items))
+        raw ? items.map(TranscriptEntry.item) : foldingSteps(gatheringPlanUpdates(items))
     }
 
     /// Rule: a turn's bookkeeping calls become one entry. One that failed stays a row of its own.
@@ -80,6 +92,40 @@ public enum OutputFilter {
         }
         flush()
         return folded
+    }
+
+    /// Fewest steps worth folding: below this the rows are already short.
+    static let minimumRun = 3
+
+    /// Rule: finished, successful steps in a row, within one turn, fold into one group. Anything
+    /// else (a failure, a running step, any prose or request) ends the run and stays in view.
+    /// Repeats fold inside a group and among what's left outside, so a running call never pulls
+    /// finished ones out of their group.
+    static func foldingSteps(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
+        var folded: [TranscriptEntry] = []
+        var outside: [TranscriptEntry] = []
+        var run: [TranscriptEntry] = []
+        func endRun() {
+            let grouped = foldingRepeats(run)
+            // One row is already as short as a group of it.
+            if grouped.count > 1, let steps = StepRun(grouped), steps.stepCount >= minimumRun {
+                folded += foldingRepeats(outside) + [.steps(steps)]
+                outside = []
+            } else {
+                outside += run
+            }
+            run = []
+        }
+        for entry in entries {
+            if entry.isRoutine {
+                run.append(entry)
+            } else {
+                endRun()
+                outside.append(entry)
+            }
+        }
+        endRun()
+        return folded + foldingRepeats(outside)
     }
 
     // MARK: Output
@@ -157,7 +203,29 @@ public enum OutputFilter {
             .matchingSemantics(.unicodeScalar)
 }
 
+extension TranscriptEntry {
+    fileprivate var isRoutine: Bool {
+        switch self {
+        case .item(.tool(let card)): card.isFinishedWithoutError
+        // Bookkeeping is quiet even while it runs, and a failed update is already a row of its own.
+        // Waiting for it would break a group apart on every update of the checklist.
+        case .planUpdates: true
+        default: false
+        }
+    }
+}
+
 extension ToolCard {
+    /// Whether this is the call with the id, or a subagent's call under it is.
+    public func holds(call id: String) -> Bool {
+        call.id == id || children.contains { $0.holds(call: id) }
+    }
+
+    /// Done, and neither it nor anything a subagent did under it failed.
+    fileprivate var isFinishedWithoutError: Bool {
+        result?.isError == false && children.allSatisfy(\.isFinishedWithoutError)
+    }
+
     /// Reads are one tool however they were made, so Codex's `cat` runs fold apart from its other commands.
     fileprivate func isSameTool(as other: ToolCard) -> Bool {
         activity == .reading || other.activity == .reading ? activity == other.activity : call.name == other.call.name

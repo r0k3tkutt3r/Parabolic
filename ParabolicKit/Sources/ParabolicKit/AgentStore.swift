@@ -17,6 +17,8 @@ public final class AgentSession: Identifiable {
     public internal(set) var hasUnseenResult = false
     /// The last row anyone asked to see.
     public internal(set) var rowReveal: RowReveal?
+    /// The pane's Find bar.
+    public let find = TranscriptFind()
 
     /// A running harness plus a token, so a late exit or queued call from a replaced harness
     /// can't act on its successor.

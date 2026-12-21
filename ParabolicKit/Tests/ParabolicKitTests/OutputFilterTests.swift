@@ -28,6 +28,11 @@ import Testing
                  result: ToolResult(output: output, isError: isError))
     }
 
+    /// The rows with step groups opened, for the rules about what's inside them.
+    private func unfolded(_ items: [TranscriptItem]) -> [TranscriptEntry] {
+        OutputFilter.entries(items).flatMap { if case .steps(let run) = $0 { run.entries } else { [$0] } }
+    }
+
     // MARK: File reads
 
     @Test func aFileReadIsItsPathAndLength() {
@@ -127,10 +132,10 @@ import Testing
     // MARK: Bookkeeping
 
     @Test func aTurnsPlanUpdatesBecomeOneChip() throws {
-        let updates = OutputFilter.entries(claude).compactMap { if case .planUpdates(let cards) = $0 { cards } else { nil } }
+        let updates = unfolded(claude).compactMap { if case .planUpdates(let cards) = $0 { cards } else { nil } }
         #expect(updates.map { $0.map(\.call.name) } == [["TaskCreate", "TaskCreate", "TaskUpdate", "TaskUpdate"]])
         // Codex repeats its goal with every token count; only its start and its end are updates.
-        let goals = OutputFilter.entries(codex).compactMap { if case .planUpdates(let cards) = $0 { cards } else { nil } }
+        let goals = unfolded(codex).compactMap { if case .planUpdates(let cards) = $0 { cards } else { nil } }
         #expect(goals.map { $0.map { $0.result?.output } } == [["1. Read sources\n2. Run build\nactive", "1. Read sources\n2. Run build\ncomplete"]])
     }
 
@@ -149,9 +154,9 @@ import Testing
     // MARK: Repeats
 
     @Test func consecutiveCallsOfOneToolFoldIntoAGroup() {
-        let groups = OutputFilter.entries(claude).compactMap { if case .toolGroup(let cards) = $0 { cards } else { nil } }
+        let groups = unfolded(claude).compactMap { if case .toolGroup(let cards) = $0 { cards } else { nil } }
         #expect(groups.contains { $0.map(\.call.summary) == Self.sources })
-        let parallel = OutputFilter.entries(codex).compactMap { if case .toolGroup(let cards) = $0 { cards } else { nil } }
+        let parallel = unfolded(codex).compactMap { if case .toolGroup(let cards) = $0 { cards } else { nil } }
         #expect(parallel.map(\.count) == [4], "an approval card ends the run")
     }
 
@@ -159,7 +164,7 @@ import Testing
         let r1 = card("Read", id: "1", ""), r2 = card("Read", id: "2", ""), bash = card("Bash", id: "3", "")
         let cat = card("Shell", id: "4", input: #"{"actions":["read"]}"#, ""), shell = card("Shell", id: "5", "")
         let text = TranscriptItem.assistant(id: "m", text: "hm", isStreaming: false)
-        #expect(OutputFilter.entries([.tool(r1), .tool(r2), .tool(bash)]) == [.toolGroup([r1, r2]), .item(.tool(bash))])
+        #expect(unfolded([.tool(r1), .tool(r2), .tool(bash)]) == [.toolGroup([r1, r2]), .item(.tool(bash))])
         #expect(OutputFilter.entries([.tool(r1), text, .tool(r2)]) == [.item(.tool(r1)), .item(text), .item(.tool(r2))])
         #expect(OutputFilter.entries([.tool(cat), .tool(shell)]) == [.item(.tool(cat)), .item(.tool(shell))])
     }

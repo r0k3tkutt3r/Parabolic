@@ -14,8 +14,7 @@ struct UserMessageRow: View {
     @Environment(\.motion) private var motion
 
     var body: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 80)
+        TrailingShare(fraction: PromptShape.widthFraction(of: text), gutter: 36) {
             VStack(alignment: .trailing, spacing: 6) {
                 if !attachments.isEmpty { AttachmentRow(attachments: attachments, alignment: .trailing) }
                 if !text.isEmpty {
@@ -58,5 +57,25 @@ struct UserMessageRow: View {
         .buttonStyle(.plain)
         .help("Rewind to here: go back to before this message and put it in the message box")
         .accessibilityLabel("Rewind to here")
+    }
+}
+
+/// Offers its one view a share of the row and sets it against the trailing edge, always leaving the
+/// gutter beside it for the rewind button.
+private struct TrailingShare: SwiftUI.Layout {
+    let fraction: Double
+    let gutter: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews[0].sizeThatFits(offer(proposal.width))
+        return CGSize(width: proposal.width ?? size.width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: CGPoint(x: bounds.maxX, y: bounds.minY), anchor: .topTrailing, proposal: offer(bounds.width))
+    }
+
+    private func offer(_ width: CGFloat?) -> ProposedViewSize {
+        ProposedViewSize(width: width.map { max(0, min($0 * fraction, $0 - gutter)) }, height: nil)
     }
 }

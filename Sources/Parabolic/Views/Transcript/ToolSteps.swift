@@ -1,13 +1,14 @@
 import SwiftUI
 import ParabolicKit
-import ThinkingOrbs
 
+/// One tool call as a step on a timeline: consecutive steps share a rail through their tiles.
 struct ToolStep: View {
     let card: ToolCard
     let linkUp: Bool
     let linkDown: Bool
     @Environment(\.showsRawOutput) private var raw
     @Environment(\.showChange) private var showChange
+    @Environment(\.revealed) private var revealed
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
@@ -17,11 +18,24 @@ struct ToolStep: View {
         return card.call.editedPaths.first
     }
 
+    /// Set when this call is the one being shown.
+    private var mark: RevealTarget? { revealed?.target == card.call.id ? revealed : nil }
+
+    /// Set when this call, or one under it, is being shown.
+    private var opens: Int? { revealed.flatMap { card.holds(call: $0.target) ? $0.request : nil } }
+
+    /// A file read shows only its length, unless the reader is being shown something in it.
+    private var shownOutput: ToolOutput {
+        let filtered = OutputFilter.output(of: card, raw: raw)
+        if case .file = filtered, mark != nil { return OutputFilter.output(of: card, raw: true) }
+        return filtered
+    }
+
     var body: some View {
         let title = OutputFilter.title(of: card, raw: raw)
         Group {
             if !card.children.isEmpty {
-                DisclosureStep {
+                DisclosureStep(opens: opens) {
                     StepHeader(symbol: card.symbol(raw: raw), name: title.name, detail: title.detail,
                                count: card.children.count == 1 ? "1 step" : "\(card.children.count) steps",
                                state: StepState(card), isExpanded: $0)
@@ -45,17 +59,18 @@ struct ToolStep: View {
                 .buttonStyle(.plain)
                 .help("Show this change")
                 .accessibilityHint("Shows the file's changes in a pane")
-            } else if case .file(let lines) = OutputFilter.output(of: card, raw: raw) {
+            } else if case .file(let lines) = shownOutput {
                 StepHeader(symbol: card.symbol(raw: raw), name: title.name,
                            detail: title.detail, count: lines.map { $0 == 1 ? "1 line" : "\($0) lines" }, state: StepState(card))
             } else {
-                DisclosureStep {
+                DisclosureStep(opens: opens) {
                     StepHeader(symbol: card.symbol(raw: raw), name: title.name, detail: title.detail, state: StepState(card), isExpanded: $0)
                 } content: {
                     outputBox.padding(.leading, Timeline.tile + 10)
                 }
             }
         }
+        .findMark(mark)
         .timelineRail(up: linkUp, down: linkDown)
     }
 
@@ -68,11 +83,11 @@ struct ToolStep: View {
     }
 
     @ViewBuilder private var output: some View {
-        switch OutputFilter.output(of: card, raw: raw) {
+        switch shownOutput {
         case .text(let text) where !text.isEmpty:
             MonospacedText(text: text, maxHeight: 260)
         case .tail(let end, let hidden, let all):
-            TailedOutput(end: end, hiddenLines: hidden, all: all)
+            TailedOutput(end: end, hiddenLines: hidden, all: all, opens: mark?.request)
         case .text, .file:
             Text(card.isRunning ? "Running…" : "No output")
                 .font(type.caption)
@@ -86,6 +101,7 @@ private struct TailedOutput: View {
     let end: String
     let hiddenLines: Int
     let all: String
+    var opens: Int?
     @State private var showsAll = false
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
@@ -100,6 +116,7 @@ private struct TailedOutput: View {
                 .foregroundStyle(theme[.accent])
             MonospacedText(text: showsAll ? all : end, maxHeight: showsAll ? 480 : nil)
         }
+        .opensWhenRevealed(opens, $showsAll)
     }
 }
 
@@ -108,13 +125,16 @@ struct ToolGroupStep: View {
     let cards: [ToolCard]
     let linkUp: Bool
     let linkDown: Bool
+    @Environment(\.revealed) private var revealed
 
     var body: some View {
         let titles = cards.map { OutputFilter.title(of: $0) }
-        DisclosureStep {
+        let holds = revealed.flatMap { shown in cards.contains { $0.holds(call: shown.target) } ? shown : nil }
+        DisclosureStep(opens: holds?.request) { isExpanded in
             StepHeader(symbol: cards[0].symbol(raw: false),
                        name: "\(titles[0].name) ×\(cards.count)",
-                       detail: titles.map(\.detail).joined(separator: ", "), state: StepState(cards), isExpanded: $0)
+                       detail: titles.map(\.detail).joined(separator: ", "), state: StepState(cards), isExpanded: isExpanded)
+                .findMark(isExpanded ? nil : holds)
         } content: {
             VStack(alignment: .leading, spacing: Timeline.reach) {
                 ForEach(cards, id: \.call.id) { card in
@@ -128,31 +148,69 @@ struct ToolGroupStep: View {
     }
 }
 
+/// A turn's finished steps as one line that opens onto each of them.
+struct StepRunStep: View {
+    let run: StepRun
+    let linkUp: Bool
+    let linkDown: Bool
+    @Environment(\.revealed) private var revealed
+
+    var body: some View {
+        let holds = revealed.flatMap { run.contains(card: $0.target) ? $0 : nil }
+        DisclosureStep(opens: holds?.request) { isExpanded in
+            StepHeader(symbol: "square.stack", name: run.summary, detail: "", state: .done, isExpanded: isExpanded)
+                .findMark(isExpanded ? nil : holds)
+        } content: {
+            VStack(alignment: .leading, spacing: Timeline.reach) {
+                ForEach(Array(run.entries.enumerated()), id: \.element.id) { index, entry in
+                    step(entry, up: index > 0, down: index < run.entries.count - 1)
+                }
+            }
+            .padding(.leading, Timeline.tile + 10)
+        }
+        .timelineRail(up: linkUp, down: linkDown)
+    }
+
+    @ViewBuilder private func step(_ entry: TranscriptEntry, up: Bool, down: Bool) -> some View {
+        switch entry {
+        case .item(.tool(let card)): ToolStep(card: card, linkUp: up, linkDown: down)
+        case .toolGroup(let cards): ToolGroupStep(cards: cards, linkUp: up, linkDown: down)
+        case .planUpdates(let cards): PlanChip(cards: cards).timelineRail(up: up, down: down)
+        // A run holds only steps.
+        case .item, .steps: EmptyView()
+        }
+    }
+}
+
 /// A turn's to-do and plan bookkeeping, in one quiet line.
 struct PlanChip: View {
     let cards: [ToolCard]
+    @Environment(\.revealed) private var revealed
 
     var body: some View {
         StepHeader(symbol: "checklist", name: "Updated plan",
                    detail: cards.count == 1 ? "" : "\(cards.count) updates", state: StepState(cards))
+            .findMark(cards.contains { $0.call.id == revealed?.target } ? revealed : nil)
     }
 }
 
 /// How a step, or the steps folded into it, came out.
 private enum StepState: Equatable {
-    case running(ToolActivity), failed(Int), done
+    case running, failed(Int), done
 
     init(_ card: ToolCard) { self.init([card]) }
 
     init(_ cards: [ToolCard]) {
         let failures = cards.count { $0.result?.isError == true }
-        if let running = cards.last(where: \.isRunning) { self = .running(running.activity) }
+        if cards.contains(where: \.isRunning) { self = .running }
         else { self = failures > 0 ? .failed(failures) : .done }
     }
 }
 
 /// A step that opens onto more when clicked.
 private struct DisclosureStep<Header: View, Content: View>: View {
+    /// The request to show something inside, which opens it.
+    var opens: Int?
     @ViewBuilder var header: (_ isExpanded: Bool) -> Header
     @ViewBuilder var content: Content
     @State private var isExpanded = false
@@ -169,6 +227,7 @@ private struct DisclosureStep<Header: View, Content: View>: View {
             .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details")
             if isExpanded { content.transition(.opacity) }
         }
+        .opensWhenRevealed(opens, $isExpanded)
     }
 }
 
@@ -185,7 +244,6 @@ private struct StepHeader: View {
     var accessory: String?
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
-    @Environment(\.motion) private var motion
 
     private var isError: Bool { if case .failed = state { true } else { false } }
 
@@ -224,8 +282,10 @@ private struct StepHeader: View {
 
     @ViewBuilder private var statusMark: some View {
         switch state {
-        case .running(let activity):
-            ThinkingOrb(AgentActivity.tool(activity).orb, size: .small, diameter: 16, isPaused: motion.reduced)
+        case .running:
+            // Still, so the line at the foot of the transcript is the only thing that moves.
+            Image(systemName: "circle.dotted")
+                .foregroundStyle(theme[.textSecondary])
                 .accessibilityLabel("Running")
         case .failed(let count):
             HStack(spacing: 4) {

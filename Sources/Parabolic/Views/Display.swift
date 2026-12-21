@@ -263,6 +263,11 @@ extension ToolCall {
 enum Layout {
     static let columnWidth: CGFloat = 760
     static let columnPadding: CGFloat = 28
+
+    /// The column's side padding in a pane this wide: a narrow pane gives the room to the text.
+    static func columnPadding(for width: CGFloat) -> CGFloat {
+        min(columnPadding, max(12, 12 + (width - 360) / (640 - 360) * (columnPadding - 12)))
+    }
     static let cardRadius: CGFloat = 10
 }
 
