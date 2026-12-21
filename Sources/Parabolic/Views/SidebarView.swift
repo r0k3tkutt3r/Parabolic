@@ -68,10 +68,11 @@ struct SidebarView: View {
                     .help("New Agent (⌘N)")
             }
         }
-        .confirmationDialog("Remove this agent?", isPresented: removalBinding, presenting: pendingRemoval) { session in
+        .confirmationDialog("Remove \(pendingRemoval?.record.name ?? "agent")?", isPresented: removalBinding,
+                            presenting: pendingRemoval) { session in
             Button("Remove \(session.record.name)", role: .destructive) { store.removeAgent(session.id) }
-        } message: { _ in
-            Text("Its conversation history is deleted.")
+        } message: { session in
+            Text(store.removalWarning(for: session.id))
         }
     }
 

@@ -85,7 +85,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         await open(AgentID(agent))
     }
 
-    /// The app is frontmost when this runs, and the pane's own ring already says it.
+    /// The app is frontmost when this runs, and the sidebar and pane header already say it.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions { [] }

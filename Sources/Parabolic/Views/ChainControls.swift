@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import ParabolicKit
 
 /// Every other agent, checked if this one's output goes there. Takes the store because the menu bar
@@ -9,12 +10,33 @@ struct ChainTargets: View {
 
     var body: some View {
         let targets = Set(store.chains.filter { $0.source == agent }.map(\.target))
+        let projects = store.projectLabels
         ForEach(store.sessions.filter { $0.id != agent }) { other in
             Toggle(isOn: Binding(get: { targets.contains(other.id) },
-                                 set: { $0 ? store.chain(agent, to: other.id) : store.unchain(agent, from: other.id) })) {
+                                 set: { $0 ? confirm(sendingTo: other.id) : store.unchain(agent, from: other.id) })) {
                 Text(other.record.name)
-                Text(store.folder(of: .agent(other.id))?.lastPathComponent ?? "")
+                Text(projects[other.id] ?? "")
             }
+        }
+    }
+
+    /// An AppKit alert, because a menu item, in the menu bar or a panel, has no view to present from.
+    private func confirm(sendingTo target: AgentID) {
+        guard let confirmation = store.forwardingConfirmation(from: agent, to: target) else { return }
+        // Once the menu that asked has closed.
+        Task {
+            let alert = NSAlert()
+            alert.messageText = confirmation.title
+            alert.informativeText = confirmation.message
+            // Return must not turn it on by accident.
+            alert.addButton(withTitle: "Send Output").keyEquivalent = ""
+            alert.addButton(withTitle: "Cancel")
+            let response = if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+                await alert.beginSheetModal(for: window)
+            } else {
+                alert.runModal()
+            }
+            if response == .alertFirstButtonReturn { store.chain(agent, to: target) }
         }
     }
 }
@@ -31,10 +53,12 @@ struct ChainChips: View {
         let sources = store.chains.filter { $0.target == agent }
         let targets = store.chains.filter { $0.source == agent }
         if !sources.isEmpty {
-            ChainChip(chains: sources, other: \.source, symbol: "arrow.down.left", relation: "Gets output from", showsNames: showsNames)
+            ChainChip(chains: sources, other: \.source, symbol: "arrow.down.left", relation: "Gets output from",
+                      scope: "after every turn they finish", showsNames: showsNames)
         }
         if !targets.isEmpty {
-            ChainChip(chains: targets, other: \.target, symbol: "arrow.up.right", relation: "Sends output to", showsNames: showsNames)
+            ChainChip(chains: targets, other: \.target, symbol: "arrow.up.right", relation: "Sends output to",
+                      scope: "after every turn it finishes", showsNames: showsNames)
         }
     }
 }
@@ -44,10 +68,12 @@ private struct ChainChip: View {
     let other: KeyPath<Chain, AgentID>
     let symbol: String
     let relation: String
+    /// When output moves, for the help.
+    let scope: String
     let showsNames: Bool
     @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
 
     var body: some View {
         let names = chains.map(name)
@@ -65,7 +91,7 @@ private struct ChainChip: View {
                 Image(systemName: symbol).imageScale(.small)
                 if showsNames { Text(names.count == 1 ? names[0] : "\(names.count) agents").lineLimit(1) }
             }
-            .font(type.caption.weight(.medium))
+            .font(chrome.caption.weight(.medium))
             .foregroundStyle(theme[.accent])
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
@@ -76,7 +102,7 @@ private struct ChainChip: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .help("\(relation) \(names.formatted())")
+        .help("\(relation) \(names.formatted()) \(scope). Open this to stop.")
         .accessibilityLabel("\(relation) \(names.formatted())")
     }
 
