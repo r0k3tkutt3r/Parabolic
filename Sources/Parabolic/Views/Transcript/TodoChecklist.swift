@@ -15,7 +15,7 @@ struct TodoChecklist: View {
     private var done: Int { todos.count { $0.status == .completed } }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(motion.ease) { chosenExpanded = !isExpanded }

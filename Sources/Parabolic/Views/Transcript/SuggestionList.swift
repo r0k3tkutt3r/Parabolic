@@ -23,7 +23,7 @@ struct SuggestionList: View {
     private var rowHeight: CGFloat { (type.code.size * 1.3).rounded(.up) + 12 }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         ScrollViewReader { proxy in
             ScrollView { rowList }
                 .onChange(of: selectedID) { if let selectedID { proxy.scrollTo(selectedID) } }
@@ -55,7 +55,7 @@ struct SuggestionList: View {
                     }
                     .padding(.horizontal, 10)
                     .frame(height: rowHeight)
-                    .background(theme[.userBubble].opacity(isSelected ? 1 : 0),
+                    .background(theme[.selection].opacity(isSelected ? 1 : 0),
                                 in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .contentShape(.rect)
                 }

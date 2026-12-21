@@ -276,11 +276,6 @@ enum Layout {
         min(columnPadding, max(12, 12 + (width - 360) / (640 - 360) * (columnPadding - 12)))
     }
     static let cardRadius: CGFloat = 10
-
-    /// The column's side padding in a pane this wide: 12 at 360 pt and below, 28 at 640 pt and above.
-    static func columnPadding(for width: CGFloat) -> CGFloat {
-        12 + 16 * min(max((width - 360) / 280, 0), 1)
-    }
 }
 
 extension HarnessKind {

@@ -386,6 +386,7 @@ private struct ReasoningRow: View {
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.motion) private var motion
+    @Environment(\.pausesActivityOrbs) private var pausesActivityOrbs
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -394,7 +395,7 @@ private struct ReasoningRow: View {
             } label: {
                 HStack(spacing: 6) {
                     if isStreaming {
-                        ThinkingOrb(.solving, size: .small, diameter: 14, isPaused: motion.reduced)
+                        ThinkingOrb(.solving, size: .small, diameter: 14, isPaused: motion.reduced || pausesActivityOrbs)
                             .accessibilityHidden(true)
                     } else {
                         Image(systemName: "brain")

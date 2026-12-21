@@ -9,6 +9,10 @@ struct AgentView: View {
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
     @Environment(\.isFocusedPane) private var isFocusedPane
+    @Environment(\.appearsActive) private var windowIsActive
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
+    @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
     /// The permission card Return moved the keyboard to.
     @State private var selection = RequestSelection()
     @State private var composerHandle = ComposerHandle()
@@ -27,6 +31,13 @@ struct AgentView: View {
 
     private var hasTodos: Bool { session.transcript.todos.contains { $0.status != .completed } }
 
+    private var composerActivity: ComposerActivity {
+        ComposerActivity(status: session.status,
+                         permitsBand: isFocusedPane && windowIsActive && !motion.reduced && !reducesMotion
+                             && !reducesTransparency && contrast != .increased,
+                         hasPendingRequest: !pending.isEmpty)
+    }
+
     var body: some View {
         let pending = pending
         Group {
@@ -39,13 +50,14 @@ struct AgentView: View {
                                verb: session.activityVerb(enabled: settings.showsClaudeVerbs),
                                keyTargetID: selection.target(in: pending), reveal: session.rowReveal,
                                find: session.find)
+                    .environment(\.pausesActivityOrbs, composerActivity.showsBand)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if hasTodos {
                     TodoChecklist(todos: session.transcript.todos)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(.opacity)
                 }
                 if let setAside = draft.setAside {
                     SetAsideBar(setAside: setAside,
@@ -54,7 +66,7 @@ struct AgentView: View {
                 }
                 composer
             }
-            .animation(motion.spring, value: hasTodos)
+            .animation(motion.ease, value: hasTodos)
         }
         .background(theme[.surface])
         .environment(\.composerDraft, draft)
@@ -116,6 +128,7 @@ struct AgentView: View {
     private var composer: some View {
         ComposerView(draft: draft,
                      isWorking: session.status.isMidTurn,
+                     activity: composerActivity,
                      harness: session.record.harness,
                      model: modelChoice,
                      permission: PermissionChoice(harness: session.record.harness, current: session.permissionMode,
@@ -188,8 +201,8 @@ private struct SetAsideBar: View {
         .font(chrome.status)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(theme[.surface], in: RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).strokeBorder(theme[.cardStroke]))
+        .background(theme[.surface], in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme[.cardStroke]))
         .composerColumn()
     }
 }

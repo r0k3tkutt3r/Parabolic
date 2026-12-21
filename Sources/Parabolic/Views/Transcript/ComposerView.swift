@@ -8,6 +8,7 @@ struct ComposerView: View {
     let draft: DraftBox
     /// A turn is in flight. Sending still works and steers it.
     let isWorking: Bool
+    var activity = ComposerActivity(status: .idle, permitsBand: false)
     var harness: HarnessKind?
     var model: ModelChoice?
     var permission: PermissionChoice?
@@ -53,6 +54,9 @@ struct ComposerView: View {
     @Environment(\.motion) private var motion
     @Environment(\.isFocusedPane) private var isFocusedPane
     @Environment(\.paneHeight) private var paneHeight
+    @Environment(\.appearsActive) private var windowIsActive
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
 
     private static let inset: CGFloat = 16
 
@@ -233,13 +237,17 @@ struct ComposerView: View {
         let refreshFolder = activeSearch?.folder
         box(suggestions, selection: selection)
             .animation(motion.ease, value: editorHeight)
-        .animation(motion.ease, value: attachments)
-        .composerSurface(glass, shape: shape, theme: theme)
-        .overlay {
-            shape.strokeBorder(theme[.accent], lineWidth: 2)
-                .opacity(isDropTarget || isTextDropTarget ? 1 : 0)
-                .allowsHitTesting(false)
-        }
+            .animation(motion.ease, value: attachments)
+            .background(theme[.composer], in: shape)
+            .shadow(color: .black.opacity(glass == .solid ? 0.05 : 0), radius: 10, y: 2)
+            .overlay { ComposerActivityBand(activity: activity, shape: shape) }
+            .overlay {
+                let isDrop = isDropTarget || isTextDropTarget
+                let showsFocus = isFocusedPane && windowIsActive && (reducesTransparency || contrast == .increased)
+                shape.strokeBorder(theme[isDrop ? .accent : showsFocus ? .textPrimary : .cardStroke],
+                                   lineWidth: isDrop || showsFocus ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
         .dropDestination(for: URL.self) { urls, _ in attach(urls) } isTargeted: { isDropTarget = $0 }
         .fileImporter(isPresented: $isAttaching, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { attach(urls) }
@@ -484,7 +492,7 @@ struct ComposerControlLabel<Content: View>: View {
             .foregroundStyle(theme[isHighlighted ? .textPrimary : .textSecondary])
             .padding(.horizontal, controlPadding)
             .frame(minHeight: 24)
-            .background(theme[.userBubble].opacity(isHighlighted ? 1 : 0),
+            .background(theme[.selection].opacity(isHighlighted ? 1 : 0),
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(.rect)
     }
@@ -555,20 +563,6 @@ extension View {
 extension Motion {
     /// Hover, disclosure and the message box changing height: short, and nothing under Reduce Motion.
     var ease: Animation? { reduced ? nil : .easeOut(duration: 0.15) }
-}
-
-private extension View {
-    @ViewBuilder
-    func composerSurface(_ glass: GlassStyle, shape: some Shape, theme: Theme) -> some View {
-        switch glass {
-        case .regular: glassEffect(.regular, in: shape)
-        case .clear: glassEffect(.clear, in: shape)
-        case .solid:
-            background(theme[.composer], in: shape)
-                .overlay(shape.stroke(theme[.cardStroke]))
-                .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
-        }
-    }
 }
 
 #Preview("Composer") {

@@ -35,6 +35,7 @@ struct TranscriptView: View {
     @Environment(\.typography) private var type
     @Environment(\.motion) private var motion
     @Environment(\.composerDraft) private var draft
+    @Environment(\.pausesActivityOrbs) private var pausesActivityOrbs
 
     private var entries: [TranscriptEntry] { OutputFilter.entries(items, raw: showsRawOutput) }
 
@@ -54,7 +55,7 @@ struct TranscriptView: View {
                 if status == .working, activity != .reasoning {
                     let current = activity ?? .thinking
                     ZStack(alignment: .leading) {
-                        ThinkingOrbLabel(current.label(verb: verb) + "…", design: current.orb, isPaused: motion.reduced)
+                        ThinkingOrbLabel(current.label(verb: verb) + "…", design: current.orb, isPaused: motion.reduced || pausesActivityOrbs)
                             .font(type.secondary)
                             .foregroundStyle(theme[.textSecondary])
                             .id(current.orb)
