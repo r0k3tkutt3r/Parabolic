@@ -1,0 +1,101 @@
+{
+  "name": "Orbit",
+  "colors": {
+    "accent": {
+      "light": "#4657B5",
+      "dark": "#A7B5FF"
+    },
+    "surface": {
+      "light": "#FBFBFC",
+      "dark": "#11141C"
+    },
+    "sidebar": {
+      "light": "#F2F3F5",
+      "dark": "#0C0F16"
+    },
+    "composer": {
+      "light": "#FFFFFF",
+      "dark": "#1C2130"
+    },
+    "textPrimary": {
+      "light": "#14161A",
+      "dark": "#E9EDF7"
+    },
+    "textSecondary": {
+      "light": "#535B68",
+      "dark": "#B6BFD2"
+    },
+    "textTertiary": {
+      "light": "#596373",
+      "dark": "#98A5BD"
+    },
+    "userBubble": {
+      "light": "#EBEDFC",
+      "dark": "#222B42"
+    },
+    "userBubbleText": {
+      "light": "#14161A",
+      "dark": "#EDF1FF"
+    },
+    "cardFill": {
+      "light": "#F5F6F8",
+      "dark": "#191E2A"
+    },
+    "cardStroke": {
+      "light": "#E2E5EA",
+      "dark": "#353E52"
+    },
+    "divider": {
+      "light": "#E6E8EC",
+      "dark": "#2B3344"
+    },
+    "codeBackground": {
+      "light": "#F3F4F6",
+      "dark": "#0C1018"
+    },
+    "inlineCode": {
+      "light": "#E9ECEF",
+      "dark": "#252C3E"
+    },
+    "quoteBar": {
+      "light": "#CDD2D9",
+      "dark": "#8897B6"
+    },
+    "approvalTint": {
+      "light": "#B45309",
+      "dark": "#FFC66D"
+    },
+    "errorTint": {
+      "light": "#C2302E",
+      "dark": "#FF909A"
+    },
+    "statusIdle": {
+      "light": "#596373",
+      "dark": "#98A5BD"
+    },
+    "statusWorking": {
+      "light": "#086782",
+      "dark": "#70D9EF"
+    },
+    "statusAwaiting": {
+      "light": "#994609",
+      "dark": "#FFC66D"
+    },
+    "statusFinished": {
+      "light": "#146C38",
+      "dark": "#7BE1AF"
+    },
+    "statusError": {
+      "light": "#C2302E",
+      "dark": "#FF909A"
+    },
+    "diffAdd": {
+      "light": "#E3F4E8",
+      "dark": "#143126"
+    },
+    "diffRemove": {
+      "light": "#FBE6E4",
+      "dark": "#371D29"
+    }
+  }
+}
