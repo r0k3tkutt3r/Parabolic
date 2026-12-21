@@ -73,6 +73,17 @@ import Testing
         }
     }
 
+    @Test func attachmentsTurnRecognizedCommandsIntoMessages() {
+        let table = SlashTable.bundled
+        let typed = " /usage now "
+        #expect(table.submission(typed, hasAttachments: true, set: .claude, target: .codex)
+                == .messageWithCommand)
+        #expect(table.submission(typed, hasAttachments: false, set: .claude, target: .codex)
+                == table.match(typed, set: .claude, target: .codex).map(SlashTable.Submission.command))
+        #expect(table.submission("/unrecognized", hasAttachments: true, set: .claude, target: .codex)
+                == .message)
+    }
+
     @Test func argumentsAreEverythingAfterTheName() {
         let match = SlashTable.bundled.match("  /Review the parser\nand its tests ", set: .claude, target: .codex)
         #expect(match?.id == "review")

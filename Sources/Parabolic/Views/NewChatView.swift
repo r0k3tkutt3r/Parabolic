@@ -212,7 +212,8 @@ struct NewChatView: View {
     }
 
     private func start(_ text: String, _ attachments: [Attachment]) -> ComposerRequest? {
-        let command = attachments.isEmpty ? commands.table.match(text, set: settings.commandSet, target: harness) : nil
+        let command = commands.table.submission(text, hasAttachments: !attachments.isEmpty,
+                                                set: settings.commandSet, target: harness).command
         switch command?.action {
         case .app(.model): return .pickModel
         // There is nothing to clear yet.

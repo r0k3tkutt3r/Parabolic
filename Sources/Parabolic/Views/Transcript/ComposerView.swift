@@ -31,7 +31,7 @@ struct ComposerView: View {
     @State private var isDropTarget = false
     @State private var isTextDropTarget = false
     @State private var skillOptions: (scope: SkillScope, options: [SkillOption])?
-    @State private var fileIndex: (folder: URL, paths: [String])?
+    @State private var fileIndex: (folder: URL, revision: UUID, paths: [String])?
     @State private var fileMatches: (search: MentionSearch, paths: [String])?
     @State private var isPickingModel = false
     /// The suggestion chosen with the arrows; nil highlights the first.
@@ -80,6 +80,17 @@ struct ComposerView: View {
     private var mentionSearch: MentionSearch? {
         guard let folder, let caret, let mention = FileMention.typing(in: text, caret: caret) else { return nil }
         return MentionSearch(folder: folder, mention: mention)
+    }
+
+    private struct FileRanking: Equatable {
+        let search: MentionSearch
+        let revision: UUID
+    }
+
+    private var showsAttachmentCommandHint: Bool {
+        guard !attachments.isEmpty, let harness else { return false }
+        return commands.table.submission(text, hasAttachments: true, set: settings.commandSet, target: harness)
+            == .messageWithCommand
     }
 
     private struct SkillScope: Equatable {
@@ -189,6 +200,12 @@ struct ComposerView: View {
                 }
             // The text view and its line padding supply the rest of the inset.
             .padding(.horizontal, Self.inset - ComposerTextView.horizontalInset - 5)
+            if showsAttachmentCommandHint {
+                Text("Sending as a message with attachments")
+                    .font(chrome.caption)
+                    .foregroundStyle(theme[.textSecondary])
+                    .padding(.horizontal, Self.inset)
+            }
             ComposerControls {
                 configuration
                 Group {
@@ -209,6 +226,11 @@ struct ComposerView: View {
         let rows = suggestions.map(\.row)
         let selection = rows.firstIndex { $0.id == highlighted } ?? rows.indices.first
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let activeSearch = hidesSuggestions ? nil : mentionSearch
+        let ranking = activeSearch.flatMap { search in
+            fileIndex.flatMap { $0.folder == search.folder ? FileRanking(search: search, revision: $0.revision) : nil }
+        }
+        let refreshFolder = activeSearch?.folder
         box(suggestions, selection: selection)
             .animation(motion.ease, value: editorHeight)
         .animation(motion.ease, value: attachments)
@@ -244,15 +266,15 @@ struct ComposerView: View {
             guard !Task.isCancelled else { return }
             skillOptions = (scope, options)
         }
-        .task(id: folder) {
-            fileIndex = nil
-            guard let folder else { return }
-            let paths = await FileIndex.files(in: folder)
+        .task(id: refreshFolder) {
+            guard let refreshFolder else { return }
+            let paths = await FileIndex.files(in: refreshFolder)
             guard !Task.isCancelled else { return }
-            fileIndex = (folder, paths)
+            fileIndex = (refreshFolder, UUID(), paths)
         }
-        .task(id: mentionSearch.flatMap { fileIndex?.folder == $0.folder ? $0 : nil }) {
-            guard let search = mentionSearch, let fileIndex, fileIndex.folder == search.folder else { return }
+        .task(id: ranking) {
+            guard let ranking, let fileIndex, fileIndex.revision == ranking.revision else { return }
+            let search = ranking.search
             let paths = await Self.rank(search.mention.query, in: fileIndex.paths)
             guard !Task.isCancelled else { return }
             fileMatches = (search, paths)

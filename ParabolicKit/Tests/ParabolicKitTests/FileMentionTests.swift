@@ -48,6 +48,25 @@ import Testing
                 "tracked and untracked, not ignored")
     }
 
+    @Test func aReopenedIndexSeesCreatedRenamedAndDeletedFiles() async throws {
+        let folder = try temporaryRoot()
+        try git(["init", "-q"], in: folder)
+        try make(folder, ["original.swift"])
+        try git(["add", "original.swift"], in: folder)
+        #expect(await FileIndex.files(in: folder) == ["original.swift"])
+
+        try make(folder, ["new.swift"])
+        #expect(await FileIndex.files(in: folder) == ["new.swift", "original.swift"])
+
+        let renamed = folder.appending(path: "renamed.swift")
+        try FileManager.default.moveItem(at: folder.appending(path: "original.swift"), to: renamed)
+        #expect(await FileIndex.files(in: folder) == ["new.swift", "renamed.swift"])
+
+        try git(["add", "renamed.swift"], in: folder)
+        try FileManager.default.removeItem(at: renamed)
+        #expect(await FileIndex.files(in: folder) == ["new.swift"])
+    }
+
     @Test func aPlainFolderIsWalkedPastHiddenFoldersAndDependencies() async throws {
         let folder = try temporaryRoot()
         try make(folder, ["a.swift", "Sources/b.swift", ".git-like/c.txt", "node_modules/x/index.js", ".env"])

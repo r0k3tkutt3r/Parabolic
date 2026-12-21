@@ -82,6 +82,23 @@ public struct SlashTable: Hashable, Sendable {
         public let action: SlashAction
     }
 
+    public enum Submission: Equatable, Sendable {
+        case message
+        case messageWithCommand
+        case command(Match)
+
+        public var command: Match? {
+            if case .command(let match) = self { return match }
+            return nil
+        }
+    }
+
+    /// A command can only run without attachments.
+    public func submission(_ text: String, hasAttachments: Bool, set: HarnessKind, target: HarnessKind) -> Submission {
+        guard let match = match(text, set: set, target: target) else { return .message }
+        return hasAttachments ? .messageWithCommand : .command(match)
+    }
+
     public static let bundled: SlashTable = {
         let url = Bundle.module.url(forResource: "slash-commands", withExtension: "json")!
         // Ours, and covered by tests: a mistake in it is a build that must not ship.

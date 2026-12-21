@@ -7,8 +7,22 @@ public enum FileIndex {
     /// Git's own list when the folder is in a repository, so ignored files stay out; otherwise a walk.
     @concurrent
     public static func files(in folder: URL, limit: Int = limit) async -> [String] {
-        let listed = try? await WorkingTreeDiff.git(["-c", "core.quotePath=false", "ls-files", "-co", "--exclude-standard"], in: folder)
-        if let listed { return Array(Set(listed.filter { !$0.isEmpty })).sorted().prefix(limit).map(\.self) }
+        guard limit > 0, !Task.isCancelled else { return [] }
+        let listed = try? await WorkingTreeDiff.git(["ls-files", "-z", "-co", "--exclude-standard"], in: folder)
+        guard !Task.isCancelled else { return [] }
+        if let listed {
+            let paths = Set(listed.joined(separator: "\n").split(separator: "\0").map(String.init))
+            var files: [String] = []
+            for path in paths.sorted() {
+                guard !Task.isCancelled else { return [] }
+                // Tracked entries can outlive a rename or deletion in the working tree.
+                if FileManager.default.fileExists(atPath: folder.appending(path: path).path) {
+                    files.append(path)
+                    if files.count == limit { break }
+                }
+            }
+            return files
+        }
         return walk(folder, limit: limit)
     }
 
@@ -18,6 +32,7 @@ public enum FileIndex {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { return [] }
         var files: [String] = []
         for case let url as URL in walker {
+            guard !Task.isCancelled else { return [] }
             let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             if isFolder {
                 if url.lastPathComponent.hasPrefix(".") || url.lastPathComponent == "node_modules" { walker.skipDescendants() }
