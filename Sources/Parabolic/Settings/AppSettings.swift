@@ -115,6 +115,7 @@ struct ChromeFonts: Equatable {
     }
 
     var name: Font { .system(size: 13 + step, weight: .medium) }
+    var pageTitle: Font { .system(size: 24 + step, weight: .semibold) }
     var groupTitle: Font { .system(size: 13 + step, weight: .semibold) }
     var status: Font { .system(size: 12 + step) }
     var caption: Font { .system(size: 11 + step) }

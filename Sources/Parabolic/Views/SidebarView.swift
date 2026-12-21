@@ -17,14 +17,16 @@ struct SidebarView: View {
     @Environment(KeepAwake.self) private var keepAwake
 
     var body: some View {
-        List(selection: $selection) {
+        // Two folders can share a name.
+        let names = ProjectLabel.labels(for: store.workspaces.map(\.folder))
+        return List(selection: $selection) {
             ForEach(store.workspaces) { workspace in
                 let agents = store.agents(in: workspace, matching: filter)
                 if !filter.isActive || !agents.isEmpty {
                     Section {
                         ForEach(agents) { session in row(session) }
                     } header: {
-                        WorkspaceHeader(name: workspace.name, folder: workspace.folder, count: agents.count) {
+                        WorkspaceHeader(name: names[workspace.folder] ?? workspace.name, folder: workspace.folder, count: agents.count) {
                             onNewAgent(workspace.folder)
                         }
                     }
@@ -222,6 +224,7 @@ private struct WorkspaceHeader: View {
             Text(name)
                 .font(chrome.groupTitle)
                 .lineLimit(1)
+                .truncationMode(.middle)
             Text("\(count)")
                 .font(chrome.caption)
                 .monospacedDigit()
@@ -235,8 +238,8 @@ private struct WorkspaceHeader: View {
             }
             .buttonStyle(.plain)
             .opacity(hovering ? 1 : 0)
-            .help("New agent in \(name)")
-            .accessibilityLabel("New agent in \(name)")
+            .help("New Agent in \(name)")
+            .accessibilityLabel("New Agent in \(name)")
         }
         .foregroundStyle(theme[.textSecondary])
         .contentShape(.rect)

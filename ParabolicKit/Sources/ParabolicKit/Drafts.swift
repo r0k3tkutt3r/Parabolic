@@ -25,6 +25,49 @@ public struct QuestionDraft: Equatable, Sendable {
     public init() {}
 }
 
+/// What a new chat has picked but not yet sent with. nil, or false, means not picked.
+public struct NewChatPicks: Equatable, Sendable {
+    public private(set) var folder: URL?
+    /// The picked project, once it went away: while something is typed, no other stands in for it.
+    public private(set) var lostFolder: URL?
+    public var harness: HarnessKind?
+    public var model: String?
+    public var effort: String?
+    public var fastMode = false
+    public var mode: PermissionMode?
+
+    public init() {}
+
+    public static func isFolder(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    public mutating func choose(_ folder: URL) {
+        self.folder = folder
+        lostFolder = nil
+    }
+
+    /// The choices that belong to one harness go with it.
+    public mutating func switchHarness(to harness: HarnessKind) {
+        self.harness = harness
+        model = nil
+        effort = nil
+        fastMode = false
+        mode = nil
+    }
+
+    /// Drops a project that is gone, and fills an open choice with the first fallback that exists.
+    public mutating func settle(fallbacks: [URL?], hasDraft: Bool, exists: (URL) -> Bool = isFolder) {
+        if let folder, !exists(folder) {
+            lostFolder = folder
+            self.folder = nil
+        }
+        guard folder == nil, lostFolder == nil || !hasDraft else { return }
+        if let fallback = fallbacks.lazy.compactMap({ $0 }).first(where: exists) { choose(fallback) }
+    }
+}
+
 /// What was pushed out of the message box, so one click can bring it back.
 public struct SetAside: Equatable, Sendable {
     public let input: DraftInput
@@ -44,6 +87,8 @@ public final class DraftBox {
     /// Bumped to ask the message box for the keyboard.
     public private(set) var focusRequests = 0
     public private(set) var answers: [ApprovalID: QuestionDraft] = [:]
+    /// Only a new chat's box holds any.
+    public var picks = NewChatPicks()
     /// Everything pushed out of the box and not yet brought back, the latest last.
     private var aside: [SetAside] = []
     /// What the last `put` left in the box. Unedited, it's a message already sent, not a draft.
@@ -135,6 +180,15 @@ public final class DraftStore {
     }
 
     public func discard(agent: AgentID) { boxes[.agent(agent)] = nil }
+
+    /// Keeps up with the panes: a closed one takes its new chat along, and a pane that starts
+    /// showing a new chat for a project has that project picked.
+    public func follow(_ old: [PaneLayout.Pane], to new: [PaneLayout.Pane]) {
+        keepNewChats(in: Set(new.map(\.id)))
+        for pane in new where !old.contains(where: { $0.id == pane.id && $0.content == pane.content }) {
+            if case .newChat(let folder?) = pane.content { box(for: .newChat(pane: pane.id)).picks.choose(folder) }
+        }
+    }
 
     /// Closing a pane takes the new chat in it along.
     public func keepNewChats(in panes: Set<UUID>) {

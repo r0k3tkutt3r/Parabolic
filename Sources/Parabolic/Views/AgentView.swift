@@ -31,7 +31,9 @@ struct AgentView: View {
         let pending = pending
         Group {
             if items.isEmpty && session.status != .working {
-                AgentWelcome(session: session, folder: workspace?.name)
+                AgentWelcome(session: session, folder: workspace.map {
+                    ProjectLabel.labels(for: store.workspaces.map(\.folder))[$0.folder] ?? $0.name
+                })
             } else {
                 TranscriptView(items: items, showsRawOutput: showsRawOutput, status: session.status, activity: session.transcript.activity,
                                verb: session.activityVerb(enabled: settings.showsClaudeVerbs),
@@ -198,6 +200,7 @@ private struct SetAsideBar: View {
 private struct AgentWelcome: View {
     let session: AgentSession
     let folder: String?
+    @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
@@ -209,21 +212,28 @@ private struct AgentWelcome: View {
     ]
 
     var body: some View {
-        // A small pane has no room for the suggestions.
+        // A split or short pane drops the large avatar first, then the suggestions.
         ViewThatFits(in: .vertical) {
-            VStack(spacing: 24) {
-                header
-                suggestions
-            }
-            header
+            page(showsAvatar: store.layout.panes.count == 1, showsSuggestions: true).padding(32)
+            page(showsAvatar: false, showsSuggestions: true).padding(12)
+            page(showsAvatar: false, showsSuggestions: false).padding(12)
+            ScrollView { page(showsAvatar: false, showsSuggestions: false).padding(12) }
         }
-        .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var header: some View {
+    private func page(showsAvatar: Bool, showsSuggestions: Bool) -> some View {
+        VStack(spacing: 24) {
+            header(showsAvatar: showsAvatar)
+            if showsSuggestions { suggestions }
+        }
+    }
+
+    private func header(showsAvatar: Bool) -> some View {
         VStack(spacing: 12) {
-            AgentAvatar(harness: session.record.harness, state: session.displayState(), size: 48)
+            if showsAvatar {
+                AgentAvatar(harness: session.record.harness, state: session.displayState(), size: 48)
+            }
             Text(session.record.name)
                 .font(type.heading(1))
                 .foregroundStyle(theme[.textPrimary])
@@ -231,6 +241,7 @@ private struct AgentWelcome: View {
                 .font(type.secondary)
                 .foregroundStyle(theme[.textSecondary])
         }
+        .multilineTextAlignment(.center)
     }
 
     private var suggestions: some View {

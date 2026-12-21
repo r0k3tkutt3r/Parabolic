@@ -3,6 +3,8 @@ import Foundation
 /// What a command needs from the composer it was typed in.
 public enum ComposerRequest: Sendable {
     case pickModel
+    /// Nothing was sent, so what's typed stays.
+    case keepDraft
 }
 
 extension AgentSession {

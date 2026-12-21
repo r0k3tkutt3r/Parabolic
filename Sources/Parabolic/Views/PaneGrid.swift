@@ -27,7 +27,7 @@ extension AgentStore {
     func title(of content: PaneLayout.Content) -> String {
         switch content {
         case .agent(let id): session(id)?.record.name ?? ""
-        case .newChat: "New chat"
+        case .newChat: "New Agent"
         case .diff: "Changes"
         case .browser(let id): session(id).map { "\($0.record.name)’s browser" } ?? "Browser"
         case .terminal(let id): session(id).map { "\($0.record.name)’s terminal" } ?? "Terminal"

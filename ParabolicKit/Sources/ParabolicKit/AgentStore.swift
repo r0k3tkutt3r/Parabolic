@@ -589,8 +589,8 @@ public final class AgentStore {
         var updated = layout
         change(&updated)
         guard updated != layout else { return }
+        drafts.follow(layout.panes, to: updated.panes)
         layout = updated
-        drafts.keepNewChats(in: Set(layout.panes.map(\.id)))
         if let focused = layout.focusedAgent { session(focused)?.hasUnseenResult = false }
         save()
     }

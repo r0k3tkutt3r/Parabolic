@@ -23,6 +23,7 @@ enum SuggestionKey {
 // waits, show the request. Nothing typed here ever answers one.
 final class SendingTextView: NSTextView {
     var onSend: (() -> Void)?
+    var onBacktab: (() -> Void)?
     var onAttach: (([URL]) -> Bool)?
     var onFileDrag: ((Bool) -> Void)?
     var onWidthChange: (() -> Void)?
@@ -75,6 +76,10 @@ final class SendingTextView: NSTextView {
             case .leaveToTextView, nil: super.keyDown(with: event)
             }
         }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if let onBacktab { onBacktab() } else { super.insertBacktab(sender) }
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {

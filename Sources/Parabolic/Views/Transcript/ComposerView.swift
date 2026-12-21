@@ -17,8 +17,12 @@ struct ComposerView: View {
     var onInput: () -> Void = {}
     var placeholder: String?
     var canSend = true
+    /// Why `canSend` is false, for the send button's help and hint.
+    var blockedReason: String?
     /// Set for a chat that has no agent yet: the harness chip then switches harness on click.
     var onSwitchHarness: (() -> Void)?
+    /// What ⇧⇥ goes to.
+    var onBacktab: (() -> Void)?
     var folder: URL?
     let onSend: (String, [Attachment]) -> ComposerRequest?
     let onStop: () -> Void
@@ -153,7 +157,7 @@ struct ComposerView: View {
             }
             ComposerTextView(text: Binding(get: { draft.text }, set: { draft.text = $0 }), font: type.transcript.nsFont(monospaced: false),
                              textColor: NSColor(theme[.textPrimary]), returnSends: sendKey == .returnKey,
-                             onSend: send, reviewRequest: attachments.isEmpty ? reviewRequest : nil,
+                             onSend: send, onBacktab: onBacktab, reviewRequest: attachments.isEmpty ? reviewRequest : nil,
                              onSuggestionKey: selection.map { index in { press($0, in: suggestions, at: index) } },
                              onAttach: attach, onFileDrag: { isTextDropTarget = $0 },
                              onCaret: { draft.caret = $0 }, caretRequest: draft.caretRequest,
@@ -290,7 +294,8 @@ struct ComposerView: View {
             }
             .buttonStyle(.plain)
             .disabled(!hasInput || !canSend)
-            .help(isWorking ? "Steer (\(sendKey.glyph))" : "Send (\(sendKey.glyph))")
+            .help(blockedReason ?? (isWorking ? "Steer (\(sendKey.glyph))" : "Send (\(sendKey.glyph))"))
+            .accessibilityHint(blockedReason ?? "")
             .transition(.scale.combined(with: .opacity))
         }
     }
@@ -298,7 +303,7 @@ struct ComposerView: View {
     private func send() {
         guard hasInput, canSend else { return }
         let request = onSend(trimmed, attachments)
-        draft.clearInput()
+        if request != .keepDraft { draft.clearInput() }
         if request == .pickModel { isPickingModel = true }
     }
 
