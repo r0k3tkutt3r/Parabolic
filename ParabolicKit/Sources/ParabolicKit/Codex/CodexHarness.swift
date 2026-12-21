@@ -159,7 +159,7 @@ actor CodexHarness: Harness {
         switch pending.form {
         case .question:
             try await server.respond(to: pending.request, UserInputResponse(answers: [:]))
-        case .decision:
+        case .command, .fileChange:
             let answer = switch decision {
             case .allowOnce: "accept"
             case .allowForSession: "acceptForSession"

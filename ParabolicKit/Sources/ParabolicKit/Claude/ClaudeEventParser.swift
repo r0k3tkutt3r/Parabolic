@@ -141,12 +141,11 @@ public struct ClaudeEventParser: Sendable {
         case "ExitPlanMode": return [.planProposed(ProposedPlan(id: id, text: input["plan"]?.string ?? "", reply: .request))]
         default: break
         }
-        let detail = [request.description, ToolSummary.overflow(tool: tool, input: input)]
-            .compactMap { $0?.isEmpty == false ? $0 : nil }
-            .joined(separator: "\n\n")
         return [.approvalRequested(Approval(id: ApprovalID(id), tool: ToolSummary.mcpTitle(tool) ?? request.displayName ?? tool,
                                             summary: ToolSummary.line(tool: tool, input: input, cwd: cwd),
-                                            detail: detail.isEmpty ? nil : detail))]
+                                            detail: ToolSummary.overflow(tool: tool, input: input),
+                                            note: request.description.flatMap { $0.isEmpty ? nil : $0 },
+                                            grant: ClaudeControl.grant(for: request.permissionSuggestions ?? [])))]
     }
 
     /// Each question is keyed by its text, which is how the CLI takes the answers back.

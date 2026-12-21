@@ -136,14 +136,18 @@ public struct ApprovalID: Hashable, Codable, Sendable {
 }
 
 /// A request to run something the harness won't run unasked. `summary` is one line (a command, a
-/// path); `detail` is the full input when it carries more than the summary shows.
+/// path); `detail` is the full input when it carries more than the summary shows; `note` is the
+/// agent's own description or the harness's reason.
 public struct Approval: Hashable, Codable, Sendable {
     public let id: ApprovalID
     public let tool: String
     public let summary: String
     public let detail: String?
-    public init(id: ApprovalID, tool: String, summary: String, detail: String? = nil) {
-        self.id = id; self.tool = tool; self.summary = summary; self.detail = detail
+    public let note: String?
+    /// What allowing for the session would grant; nil when the harness has no such answer.
+    public internal(set) var grant: Grant?
+    public init(id: ApprovalID, tool: String, summary: String, detail: String? = nil, note: String? = nil, grant: Grant? = nil) {
+        self.id = id; self.tool = tool; self.summary = summary; self.detail = detail; self.note = note; self.grant = grant
     }
 }
 

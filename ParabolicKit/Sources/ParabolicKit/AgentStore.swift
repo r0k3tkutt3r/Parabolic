@@ -194,6 +194,8 @@ public final class AgentSession: Identifiable {
     }
 
     public func respond(to approval: ApprovalID, _ decision: ApprovalDecision) {
+        // Without a grant the harness sends a plain allow, so that is what the record says.
+        let decision = decision == .allowForSession && transcript.approval(approval)?.offersSession == false ? .allowOnce : decision
         ingest(.approvalResolved(id: approval, decision: decision))
         guard let connection else { return }
         enqueue(on: connection) { try await connection.harness.respond(to: approval, decision) }

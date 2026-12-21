@@ -122,7 +122,7 @@ enum CodexFixture {
         {"method":"item/commandExecution/requestApproval","id":7,"params":{"threadId":"t","turnId":"u","itemId":"exec-1","command":"/bin/zsh -lc 'cd sub && make'","cwd":"/w","reason":"Build needs the network","commandActions":[{"type":"unknown","command":"cd sub"},{"type":"unknown","command":"make"}]}}
         """#))
         let approval = Approval(id: ApprovalID("exec-1"), tool: "Shell", summary: "cd sub && make",
-                                detail: "Build needs the network")
+                                note: "Build needs the network", grant: Grant([.sameCommand], lasts: .codexSession))
         #expect(parser.parse(line) == [.approvalRequested(approval)])
         #expect(parser.answer(approval.id)?.request == .int(7))
         #expect(parser.answer(ApprovalID("exec-2")) == nil, "only a pending request can be answered")

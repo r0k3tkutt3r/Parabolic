@@ -236,6 +236,10 @@ public struct Transcript: Sendable {
         return true
     }
 
+    func approval(_ id: ApprovalID) -> Approval? {
+        if case .approval(let card)? = row("approval-\(id.raw)") { card.approval } else { nil }
+    }
+
     private func row(_ id: String) -> TranscriptItem? {
         positions[id].map { items[$0] }
     }

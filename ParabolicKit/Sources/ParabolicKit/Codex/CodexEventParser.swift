@@ -20,11 +20,24 @@ struct CodexEventParser: Sendable {
     /// A request Codex is waiting on, and how its answer is worded.
     struct PendingApproval: Equatable {
         enum Form: Equatable {
-            case decision
+            /// `host` when the question is about a network connection the command wants.
+            case command(host: String? = nil)
+            /// `root` when Codex asks to write anywhere under a folder.
+            case fileChange(root: String? = nil)
             /// The tool's qualified name.
             case elicitation(tool: String)
             /// Questions for the user rather than a decision.
             case question
+
+            /// What `allowForSession` does for this request, which `CodexHarness.respond` carries out.
+            var grant: Grant? {
+                switch self {
+                case .command(let host): Grant([host.map(Grant.Scope.host) ?? .sameCommand], lasts: .codexSession)
+                case .fileChange(let root): Grant([root.map(Grant.Scope.folder) ?? .sameFiles], lasts: .codexSession)
+                case .elicitation(let tool): Grant([.tool(ToolSummary.mcpTitle(tool) ?? tool)])
+                case .question: nil
+                }
+            }
         }
         let request: RPCID
         let form: Form
@@ -273,24 +286,28 @@ struct CodexEventParser: Sendable {
             approvals[question.id] = PendingApproval(request: id, form: .question)
             return [.questionAsked(question)]
         }
-        let approval: Approval
-        var form = PendingApproval.Form.decision
+        var approval: Approval
+        let form: PendingApproval.Form
         switch method {
         case "item/commandExecution/requestApproval":
             guard let p = line.params(CommandApprovalRequest.self) else { return nil }
-            let summary = Self.commandSummary(p.command, actions: p.commandActions)
+            let host = p.networkApprovalContext?.host
+            let typed = Self.commandSummary(p.command, actions: p.commandActions)
+            let summary = typed.isEmpty ? host.map { "Connect to \($0)" } ?? typed : typed
             let command = p.command.map(Self.unwrapShell)
-            let detail = [p.reason, command == summary ? nil : command].compactMap(\.self).joined(separator: "\n\n")
             approval = Approval(id: ApprovalID(p.approvalId ?? p.itemId), tool: "Shell", summary: summary,
-                                detail: detail.isEmpty ? nil : detail)
+                                detail: command == summary ? nil : command,
+                                note: p.reason ?? host.map { "Needs network access to \($0)" })
+            form = .command(host: host)
         case "item/fileChange/requestApproval":
             guard let p = line.params(FileChangeApprovalRequest.self) else { return nil }
             let item = items[p.itemId]
             let diffs = (item?.changes ?? []).map { "\(relative($0.path))\n\($0.diff ?? "")" }
-            let detail = ([p.reason].compactMap(\.self) + diffs).joined(separator: "\n\n")
+            let detail = diffs.joined(separator: "\n\n")
             approval = Approval(id: ApprovalID(p.itemId), tool: "Edit",
                                 summary: item.flatMap(toolCall)?.summary ?? "Change files",
-                                detail: detail.isEmpty ? nil : detail)
+                                detail: detail.isEmpty ? nil : detail, note: p.reason)
+            form = .fileChange(root: p.grantRoot)
         case "mcpServer/elicitation/request":
             guard let p = line.params(ElicitationRequest.self), let tool = p.approvedTool else { return nil }
             let input = p.meta?.toolParams ?? .object([:])
@@ -302,6 +319,7 @@ struct CodexEventParser: Sendable {
         default:
             return nil
         }
+        approval.grant = form.grant
         approvals[approval.id] = PendingApproval(request: id, form: form)
         return [.approvalRequested(approval)]
     }

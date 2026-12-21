@@ -382,11 +382,15 @@ struct CommandApprovalRequest: Decodable {
     let cwd: String?
     let reason: String?
     let commandActions: [ThreadItem.CommandAction]?
+    let networkApprovalContext: NetworkApprovalContext?
+
+    struct NetworkApprovalContext: Decodable { let host: String }
 }
 
 struct FileChangeApprovalRequest: Decodable {
     let itemId: String
     let reason: String?
+    let grantRoot: String?
 }
 
 /// An MCP server's question to the user. Codex asks its own this way too, when a tool needs approval;

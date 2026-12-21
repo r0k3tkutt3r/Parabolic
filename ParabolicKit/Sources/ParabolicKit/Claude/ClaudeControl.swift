@@ -62,8 +62,11 @@ struct ClaudeControl {
             case .allowOnce:
                 ["behavior": "allow", "updatedInput": request.input]
             case .allowForSession:
-                ["behavior": "allow", "updatedInput": request.input,
-                 "updatedPermissions": .array(request.suggestions.compactMap(Self.sessionScoped))]
+                // With nothing to keep this is a plain allow, as the card would have said.
+                Self.sessionRules(request.suggestions).isEmpty
+                    ? ["behavior": "allow", "updatedInput": request.input]
+                    : ["behavior": "allow", "updatedInput": request.input,
+                       "updatedPermissions": .array(Self.sessionRules(request.suggestions))]
             case .deny:
                 ["behavior": "deny", "message": "The user denied this action."]
             }
@@ -102,12 +105,45 @@ struct ClaudeControl {
         }
     }
 
-    /// The CLI suggests writing rules to the user's settings files; "for session" keeps them in
-    /// memory. `setMode` is dropped because it would widen one command into every edit.
-    private static func sessionScoped(_ suggestion: JSONValue) -> JSONValue? {
-        guard case .object(var fields) = suggestion, fields["type"] != "setMode" else { return nil }
-        fields["destination"] = "session"
-        return .object(fields)
+    /// What "allow for session" sends back, and what `grant(for:)` describes: one list, so the card
+    /// cannot promise something else. The CLI suggests writing rules to the user's settings files;
+    /// "for session" keeps them in memory.
+    static func sessionRules(_ suggestions: [JSONValue]) -> [JSONValue] {
+        suggestions.compactMap { suggestion in
+            guard case .object(var fields) = suggestion, scopes(of: suggestion) != nil else { return nil }
+            fields["destination"] = "session"
+            return .object(fields)
+        }
+    }
+
+    /// nil when no suggestion survives, which is when the session button has nothing to offer.
+    static func grant(for suggestions: [JSONValue]) -> Grant? {
+        let scopes = sessionRules(suggestions).flatMap { scopes(of: $0) ?? [] }
+        return scopes.isEmpty ? nil : Grant(scopes)
+    }
+
+    /// What a suggestion would allow; nil for one that is never sent. That is anything we can't put
+    /// into words, and `setMode`, which would widen one command into every edit.
+    private static func scopes(of suggestion: JSONValue) -> [Grant.Scope]? {
+        switch suggestion["type"]?.string {
+        case "addRules" where suggestion["behavior"]?.string == "allow":
+            guard case .array(let rules)? = suggestion["rules"], !rules.isEmpty else { return nil }
+            let scopes = rules.compactMap(scope)
+            return scopes.count == rules.count ? scopes : nil
+        case "addDirectories":
+            guard case .array(let paths)? = suggestion["directories"], !paths.isEmpty else { return nil }
+            let folders = paths.compactMap { $0.string.map(Grant.Scope.folder) }
+            return folders.count == paths.count ? folders : nil
+        default:
+            return nil
+        }
+    }
+
+    private static func scope(of rule: JSONValue) -> Grant.Scope? {
+        guard let tool = rule["toolName"]?.string else { return nil }
+        let name = ToolSummary.mcpTitle(tool) ?? tool
+        guard let pattern = rule["ruleContent"]?.string, !pattern.isEmpty, pattern != "*" else { return .tool(name) }
+        return .rule(tool: name, pattern: pattern)
     }
 
     static func request(id: String, _ request: JSONValue) -> JSONValue {

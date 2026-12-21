@@ -15,7 +15,7 @@ import Testing
             "turnCompleted interrupted=false done",
             "status idle",
         ])
-        #expect(approvals(events).first?.detail == "Create empty file once.txt in working directory")
+        #expect(approvals(events).first?.note == "Create empty file once.txt in working directory")
     }
 
     @Test func allowForSessionFixturePromptsOnlyTheFirstTime() throws {
@@ -91,7 +91,8 @@ import Testing
         let line = #"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"set -e\nmake build"},"description":"Build it"}}"#
         let approval = approvals(parser.parse(line: line)).first
         #expect(approval?.summary == "set -e")
-        #expect(approval?.detail == "Build it\n\nset -e\nmake build")
+        #expect(approval?.detail == "set -e\nmake build")
+        #expect(approval?.note == "Build it")
     }
 
     // MARK: Answering

@@ -331,6 +331,25 @@ func temporaryRoot() throws -> URL {
         #expect(card.state == .decided(.allowOnce))
     }
 
+    /// The record has to say what was sent, and with no grant that is a single allow.
+    @Test(arguments: [(Grant?.none, ApprovalDecision.allowOnce), (Grant([.sameCommand]), .allowForSession)])
+    func allowForSessionIsRecordedOnlyWhenThereIsAGrant(grant: Grant?, recorded: ApprovalDecision) async throws {
+        let root = try temporaryRoot()
+        let approval = Approval(id: ApprovalID("req-1"), tool: "Bash", summary: "touch made.txt", grant: grant)
+        let fakes = FakeHarnesses(FakeBehavior(turn: { _, session in
+            [.status(.working), .sessionStarted(SessionRef(id: session), model: "m"), .approvalRequested(approval)]
+        }))
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        agent.send("make a file")
+        await eventually({ agent.status == .awaitingApproval }, "the request reaches the transcript")
+
+        agent.respond(to: approval.id, .allowForSession)
+        #expect(agent.transcript.items.last == .approval(ApprovalCard(approval: approval, state: .decided(recorded))))
+        await eventually({ fakes.all.first?.calls.withLock { $0.responses[approval.id] } == recorded },
+                         "the harness hears what the record says")
+    }
+
     @Test func quittingWhileAnApprovalWaitsExpiresIt() throws {
         let root = try temporaryRoot()
         let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
