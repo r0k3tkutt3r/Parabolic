@@ -491,7 +491,7 @@ func temporaryRoot() throws -> URL {
         agent.send("hi")
         await eventually({ !alerts.isEmpty }, "the failure alerts")
         #expect(alerts.map(\.kind) == [.failed])
-        #expect(alerts.first?.body == "Stopped: \(ClaudeHarness.Failure.cliNotFound.description)")
+        #expect(alerts.first?.body == "Failed: \(ClaudeHarness.Failure.cliNotFound.description)")
     }
 
     @Test func aStopReportedTwiceAlertsOnce() async throws {
@@ -506,7 +506,7 @@ func temporaryRoot() throws -> URL {
         let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
         agent.send("go")
         await eventually({ agent.status == .idle }, "the turn ends")
-        #expect(alerts.map(\.body) == ["Stopped: Claude exited"])
+        #expect(alerts.map(\.body) == ["Failed: Claude exited"])
     }
 
     @Test func anApprovalRequestAlerts() async throws {
@@ -522,7 +522,7 @@ func temporaryRoot() throws -> URL {
         agent.send("make a file")
         await eventually({ !alerts.isEmpty }, "the approval alerts")
         #expect(alerts.map(\.kind) == [.approval])
-        #expect(alerts.first?.body == "Needs approval: touch made.txt")
+        #expect(alerts.first?.body == "Review permission: touch made.txt")
     }
 
     @Test func aTurnCutShortByQuittingDoesNotAlertOnRelaunch() throws {

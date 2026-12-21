@@ -5,7 +5,7 @@ import ParabolicKit
 struct UsageMeter: View {
     let readings: [HarnessKind: UsageReading]
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
 
     var body: some View {
         // Ages and resets pass without a new reading.
@@ -28,11 +28,11 @@ struct UsageMeter: View {
     private func header(_ kind: HarnessKind, now: Date) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Label(kind.displayName, systemImage: kind.symbol)
-                .font(type.caption.weight(.semibold))
+                .font(chrome.caption.weight(.semibold))
                 .foregroundStyle(theme[.textSecondary])
             Spacer(minLength: 0)
             Text(readings[kind].map { age(of: $0, now: now) } ?? "No reading yet")
-                .font(type.caption)
+                .font(chrome.caption)
                 .foregroundStyle(theme[.textTertiary])
                 .help(readings[kind].map { "Last reported \($0.readAt.formatted(date: .abbreviated, time: .shortened))" }
                       ?? "Shows once \(kind.displayName) reports this account's limits.")
@@ -51,13 +51,12 @@ private struct WindowRow: View {
     let window: RateLimitWindow
     let now: Date
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
     @Environment(\.motion) private var motion
 
     var body: some View {
-        let used = window.hasReset(by: now) ? 0 : window.utilization
-        let percent = used.formatted(.percent.precision(.fractionLength(0)))
-        let isHigh = used >= 0.8
+        let used = window.used(at: now)
+        let isHigh = window.isNearLimit(at: now)
         VStack(spacing: 3) {
             HStack(spacing: 6) {
                 Text(window.title)
@@ -65,11 +64,12 @@ private struct WindowRow: View {
                 Text(resets)
                     .foregroundStyle(theme[.textTertiary])
                 Spacer(minLength: 0)
-                Text(percent)
+                if isHigh { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(theme[.statusAwaiting]) }
+                Text(used.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? window.usageText(at: now))
                     .fontWeight(.medium)
-                    .foregroundStyle(theme[isHigh ? .statusAwaiting : .textPrimary])
+                    .foregroundStyle(theme[used == nil ? .textSecondary : isHigh ? .statusAwaiting : .textPrimary])
             }
-            .font(type.caption.monospacedDigit())
+            .font(chrome.caption.monospacedDigit())
             .lineLimit(1)
             Capsule()
                 .fill(theme[.cardStroke])
@@ -77,7 +77,7 @@ private struct WindowRow: View {
                     GeometryReader { bar in
                         Capsule()
                             .fill(theme[isHigh ? .statusAwaiting : .accent])
-                            .frame(width: bar.size.width * min(max(used, 0), 1))
+                            .frame(width: bar.size.width * min(max(used ?? 0, 0), 1))
                     }
                 }
                 .frame(height: 3)
@@ -86,12 +86,11 @@ private struct WindowRow: View {
         .help(window.resetsAt.map { "Resets \($0.formatted(date: .complete, time: .shortened))" } ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(window.title) limit")
-        .accessibilityValue("\(percent) used, \(resets)")
+        .accessibilityValue([window.usageText(at: now), resets].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     private var resets: String {
-        guard let date = window.resetsAt else { return "" }
-        if window.hasReset(by: now) { return "has reset" }
+        guard let date = window.resetsAt, !window.hasReset(by: now) else { return "" }
         if Calendar.current.isDate(date, inSameDayAs: now) { return "resets \(date.formatted(date: .omitted, time: .shortened))" }
         // Within a week, a weekday names one day.
         if date.timeIntervalSince(now) < 6 * 24 * 3600 {

@@ -34,6 +34,34 @@ import Testing
         ])
     }
 
+    @Test func aResetWindowSaysItAwaitsAnUpdateRatherThanZero() {
+        let reset = Date(timeIntervalSince1970: 10_000)
+        let stale = window(0.46, resetsAt: reset)
+        #expect(stale.used(at: reset - 3600) == 0.46, "an old reading still holds until the reset")
+        #expect(stale.usageText(at: reset - 3600) == "46% used")
+        #expect(stale.used(at: reset) == nil)
+        #expect(stale.usageText(at: reset) == "Reset, awaiting update")
+        #expect(window(0.01, resetsAt: reset + 5 * 3600).usageText(at: reset + 1) == "1% used", "a fresh reading")
+    }
+
+    @Test func theFoldedSummaryWarnsNearALimit() {
+        let now = Date(timeIntervalSince1970: 10_000)
+        func summary(_ claude: [RateLimitWindow], _ codex: [RateLimitWindow] = [], tokens: Int = 0) -> UsageSummary {
+            var readings: [HarnessKind: UsageReading] = [:]
+            if !claude.isEmpty { readings[.claude] = UsageReading(windows: claude, readAt: now) }
+            if !codex.isEmpty { readings[.codex] = UsageReading(windows: codex, readAt: now) }
+            return UsageSummary(readings: readings, tokensToday: tokens, now: now)
+        }
+        #expect(summary([]).text == "No usage yet")
+        #expect(summary([], tokens: 1200).text == "1.2K tokens today")
+        #expect(summary([window(0.2), window(0.46)], [window(0.12)]).text == "Claude 46% · Codex 12%")
+        #expect(!summary([window(0.79)]).isWarning)
+        #expect(summary([window(0.8)], [window(0.95)]).text == "Codex 5-hour at 95%")
+        #expect(summary([window(0.8)]).isWarning)
+        #expect(summary([window(0.99, resetsAt: now - 1)]) == summary([window(0, resetsAt: now)]))
+        #expect(summary([window(0.99, resetsAt: now - 1)]).text == "Claude reset")
+    }
+
     @Test func aWindowResetsAtItsTime() {
         let reset = Date(timeIntervalSince1970: 1000)
         #expect(!window(0.5, resetsAt: reset).hasReset(by: reset.addingTimeInterval(-1)))

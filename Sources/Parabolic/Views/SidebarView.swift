@@ -34,7 +34,13 @@ struct SidebarView: View {
         .environment(\.sidebarRowSize, rowSize)
         .scrollContentBackground(glass == .solid ? .hidden : .automatic)
         .background { if glass == .solid { theme[.sidebar].ignoresSafeArea() } }
-        .safeAreaInset(edge: .top, spacing: 0) { filterBar }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                brandBar
+                filterBar
+            }
+            .background { if glass == .solid { theme[.sidebar] } }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .overlay {
             if store.workspaces.isEmpty {
@@ -43,7 +49,7 @@ struct SidebarView: View {
                         .font(.system(size: 22, weight: .light))
                         .foregroundStyle(theme[.textTertiary])
                     Text("Agents appear here, grouped by project folder.")
-                        .font(.callout)
+                        .font(chrome.status)
                         .foregroundStyle(theme[.textSecondary])
                         .multilineTextAlignment(.center)
                 }
@@ -62,12 +68,6 @@ struct SidebarView: View {
         .onChange(of: store.agentsNeedingInput) { _, count in
             if count == 0 { filter.needsInputOnly = false }
         }
-        .toolbar {
-            ToolbarItem {
-                Button("New Agent", systemImage: "square.and.pencil") { onNewAgent(nil) }
-                    .help("New Agent (⌘N)")
-            }
-        }
         .confirmationDialog("Remove \(pendingRemoval?.record.name ?? "agent")?", isPresented: removalBinding,
                             presenting: pendingRemoval) { session in
             Button("Remove \(session.record.name)", role: .destructive) { store.removeAgent(session.id) }
@@ -76,48 +76,56 @@ struct SidebarView: View {
         }
     }
 
-    private var footer: some View {
-        VStack(spacing: 0) {
-            UsageMeter(readings: store.usage.readings)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 8)
-            TokenBurnCard()
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
-            brandBar
-        }
-    }
-
     private var brandBar: some View {
         HStack(spacing: 8) {
             BrandMark(size: 18)
             Text("Parabolic")
-                .font(.callout.weight(.semibold))
+                .font(chrome.groupTitle)
                 .foregroundStyle(theme[.textPrimary])
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button("New Agent", systemImage: "square.and.pencil") { onNewAgent(nil) }
+                .controlSize(.small)
+                .help("New Agent (⌘N)")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            UsageSection(readings: store.usage.readings)
+                .padding(.horizontal, 10)
+            settingsBar
+        }
+        .background { if glass == .solid { theme[.sidebar] } }
+        .overlay(alignment: .top) { Rectangle().fill(theme[.divider]).frame(height: 1) }
+    }
+
+    private var settingsBar: some View {
+        HStack(spacing: 8) {
+            SettingsLink {
+                Label("Settings", systemImage: "gearshape")
+                    .font(chrome.status)
+                    .foregroundStyle(theme[.textSecondary])
+                    .frame(height: 28)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Settings (⌘,)")
             Spacer(minLength: 0)
             if keepAwake.isHeld {
                 Label("Awake", systemImage: "cup.and.saucer.fill")
-                    .font(.caption)
+                    .font(chrome.caption)
                     .foregroundStyle(theme[.textSecondary])
                     .help("Your Mac won't idle to sleep while agents work. Turn this off in Settings > Agents.")
                     .accessibilityLabel("Keeping your Mac awake")
                     .transition(.opacity)
             }
-            SettingsLink {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 14))
-                    .foregroundStyle(theme[.textSecondary])
-                    .frame(width: 28, height: 28)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .help("Settings (⌘,)")
-            .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 6)
         .animation(motion.spring, value: keepAwake.isHeld)
-        .overlay(alignment: .top) { Rectangle().fill(theme[.divider]).frame(height: 1) }
     }
 
     @ViewBuilder private var filterBar: some View {
@@ -200,16 +208,17 @@ private struct WorkspaceHeader: View {
     let onAdd: () -> Void
     @State private var hovering = false
     @Environment(\.theme) private var theme
+    @Environment(\.chrome) private var chrome
 
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "folder")
                 .font(.system(size: 11, weight: .medium))
             Text(name)
-                .font(.subheadline.weight(.semibold))
+                .font(chrome.groupTitle)
                 .lineLimit(1)
             Text("\(count)")
-                .font(.caption.weight(.medium))
+                .font(chrome.caption)
                 .monospacedDigit()
                 .foregroundStyle(theme[.textTertiary])
             Spacer(minLength: 0)
