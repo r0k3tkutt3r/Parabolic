@@ -11,8 +11,12 @@ public struct PendingRequest: Identifiable, Hashable, Sendable {
 
 extension Transcript {
     /// Every request still holding the turn, oldest first.
+    public var pendingRequests: [PendingRequest] { items.pendingRequests }
+}
+
+extension [TranscriptItem] {
     public var pendingRequests: [PendingRequest] {
-        items.compactMap { item in
+        compactMap { item in
             switch item {
             case .approval(let card) where card.state == .pending: PendingRequest(id: item.id, kind: .permission)
             case .question(let card) where card.state == .pending: PendingRequest(id: item.id, kind: .question)

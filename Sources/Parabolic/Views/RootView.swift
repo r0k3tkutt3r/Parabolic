@@ -14,11 +14,12 @@ struct RootView: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260)
         } detail: {
             let isSplit = store.layout.panes.count > 1
-            ZStack {
-                theme[isSplit ? .sidebar : .surface].ignoresSafeArea()
+            // Window-wide notices go above the panes.
+            VStack(spacing: 0) {
                 PaneGrid(node: store.layout.root)
                     .padding(isSplit ? PaneGrid.gap : 0)
             }
+            .background { theme[isSplit ? .sidebar : .surface].ignoresSafeArea() }
             .inspector(isPresented: Binding(get: { store.shownPanel != nil }, set: { if !$0 { store.show(nil) } })) {
                 SidePanelView()
                     .inspectorColumnWidth(min: 280, ideal: 320, max: 1000)
@@ -27,13 +28,13 @@ struct RootView: View {
             .navigationSubtitle(store.panelFolder?.lastPathComponent ?? "")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if let focused {
-                        ContextMeter(session: focused)
-                        StatusPill(status: focused.status, activity: focused.transcript.activity,
-                                   verb: focused.activityVerb(enabled: settings.showsClaudeVerbs))
-                    }
                     // Split panes each carry their own.
-                    if let focused, !isSplit { ChainChips(agent: focused.id) }
+                    if let focused, !isSplit {
+                        ContextMeter(session: focused)
+                        StatusPill(state: focused.displayState(verb: focused.activityVerb(enabled: settings.showsClaudeVerbs)),
+                                   agent: focused.id)
+                        ChainChips(agent: focused.id)
+                    }
                     Button(store.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel", systemImage: "sidebar.trailing") {
                         store.show(store.shownPanel == nil ? .tools : nil)
                     }

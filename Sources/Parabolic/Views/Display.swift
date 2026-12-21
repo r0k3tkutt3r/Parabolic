@@ -207,26 +207,14 @@ extension HarnessKind {
         """.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
 }
 
-extension AgentStatus {
-    var label: String {
-        switch self {
-        case .idle: "Idle"
-        case .working: "Working"
-        case .awaitingApproval: "Awaiting approval"
-        case .finished: "Finished"
-        case .error: "Error"
-        case .waitingForReset: "Waiting for reset"
-        }
-    }
-
+extension AgentDisplayState {
     var colorToken: ColorToken {
         switch self {
         case .idle: .statusIdle
-        case .working: .statusWorking
-        case .awaitingApproval: .statusAwaiting
+        case .working, .waitingForReset: .statusWorking
+        case .needs: .statusAwaiting
         case .finished: .statusFinished
-        case .error: .statusError
-        case .waitingForReset: .statusWorking
+        case .failed: .statusError
         }
     }
 }
@@ -244,30 +232,6 @@ extension AgentActivity {
         case .tool(.delegating), .tool(.planning): .weaving
         case .tool(.compacting): .breathing
         case .tool(.other): .connecting
-        }
-    }
-
-    /// The words for this activity: the turn's verb when there is one, except that waiting on the user stays plain.
-    func label(verb: String?) -> String {
-        guard let verb, self != .awaitingApproval else { return label }
-        return verb
-    }
-
-    var label: String {
-        switch self {
-        case .thinking: "Thinking"
-        case .reasoning: "Reasoning"
-        case .writing: "Writing"
-        case .awaitingApproval: "Waiting for you"
-        case .tool(.reading): "Reading"
-        case .tool(.searching): "Searching"
-        case .tool(.browsing): "Searching the web"
-        case .tool(.editing): "Editing"
-        case .tool(.running): "Running a command"
-        case .tool(.delegating): "Running a subagent"
-        case .tool(.planning): "Planning"
-        case .tool(.compacting): "Compacting"
-        case .tool(.other): "Calling a tool"
         }
     }
 }

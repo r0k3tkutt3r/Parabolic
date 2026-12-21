@@ -443,7 +443,7 @@ public final class AgentSession: Identifiable {
             recordChanged()
         }
         guard notify, let news = AgentAlert(event: event, agentID: id, agentName: record.name,
-                                            folder: folder.lastPathComponent) else { return }
+                                            folder: folder.lastPathComponent, pending: transcript.pendingRequests) else { return }
         // One end-of-turn alert per sent turn: a harness can report the same stop twice, and a
         // process dying under an idle agent is no turn ending.
         if news.kind != .approval {

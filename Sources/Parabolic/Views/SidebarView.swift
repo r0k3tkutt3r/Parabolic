@@ -8,33 +8,25 @@ struct SidebarView: View {
     @Binding var selection: AgentID?
     let onNewAgent: (URL?) -> Void
     @State private var pendingRemoval: AgentSession?
+    @State private var filter = AgentFilter()
     @Environment(\.theme) private var theme
     @Environment(\.glass) private var glass
     @Environment(\.motion) private var motion
+    @Environment(\.chrome) private var chrome
     @Environment(AppSettings.self) private var settings
     @Environment(KeepAwake.self) private var keepAwake
 
     var body: some View {
         List(selection: $selection) {
             ForEach(store.workspaces) { workspace in
-                let agents = store.agents(in: workspace)
-                Section {
-                    ForEach(agents) { session in
-                        AgentRow(name: session.record.name, harness: session.record.harness,
-                                 status: session.status, attention: Attention(session),
-                                 detail: detail(for: session))
-                            .tag(session.id)
-                            .contextMenu {
-                                SessionControlButtons(session: session)
-                                Divider()
-                                Button("Remove Agent", systemImage: "trash", role: .destructive) {
-                                    pendingRemoval = session
-                                }
-                            }
-                    }
-                } header: {
-                    WorkspaceHeader(name: workspace.name, folder: workspace.folder, count: agents.count) {
-                        onNewAgent(workspace.folder)
+                let agents = store.agents(in: workspace, matching: filter)
+                if !filter.isActive || !agents.isEmpty {
+                    Section {
+                        ForEach(agents) { session in row(session) }
+                    } header: {
+                        WorkspaceHeader(name: workspace.name, folder: workspace.folder, count: agents.count) {
+                            onNewAgent(workspace.folder)
+                        }
                     }
                 }
             }
@@ -42,6 +34,7 @@ struct SidebarView: View {
         .environment(\.sidebarRowSize, rowSize)
         .scrollContentBackground(glass == .solid ? .hidden : .automatic)
         .background { if glass == .solid { theme[.sidebar].ignoresSafeArea() } }
+        .safeAreaInset(edge: .top, spacing: 0) { filterBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .overlay {
             if store.workspaces.isEmpty {
@@ -55,7 +48,19 @@ struct SidebarView: View {
                         .multilineTextAlignment(.center)
                 }
                 .padding(24)
+            } else if filter.isActive, store.workspaces.allSatisfy({ store.agents(in: $0, matching: filter).isEmpty }) {
+                VStack(spacing: 8) {
+                    Text("No agents match.")
+                        .font(chrome.status)
+                        .foregroundStyle(theme[.textSecondary])
+                    Button("Clear Filter") { filter = AgentFilter() }
+                        .controlSize(.small)
+                }
             }
+        }
+        // Nothing left to filter to, and the toggle that would turn this off is gone.
+        .onChange(of: store.agentsNeedingInput) { _, count in
+            if count == 0 { filter.needsInputOnly = false }
         }
         .toolbar {
             ToolbarItem {
@@ -114,24 +119,64 @@ struct SidebarView: View {
         .overlay(alignment: .top) { Rectangle().fill(theme[.divider]).frame(height: 1) }
     }
 
-    /// What the row's second line says: the state when it needs attention, otherwise the last thing
-    /// the user asked, so agents are told apart by their work rather than their names.
-    private func detail(for session: AgentSession) -> AgentRow.Detail {
-        switch session.status {
-        case .working:
-            return .activity(session.transcript.activity ?? .thinking, verb: session.activityVerb(enabled: settings.showsClaudeVerbs))
-        case .awaitingApproval: return .status("Needs your approval")
-        case .error: return .status("Stopped with an error")
-        case .waitingForReset:
-            let reset = session.record.wait?.until.formatted(.dateTime.weekday(.abbreviated).hour().minute())
-            return .status(reset.map { "Waiting for reset, \($0)" } ?? session.status.label)
-        case .idle, .finished:
-            if session.hasUnseenResult { return .status(Attention.finished.label) }
-            for item in session.transcript.items.reversed() {
-                if case .user(_, let text, _) = item { return .prompt(text) }
+    @ViewBuilder private var filterBar: some View {
+        let waiting = store.agentsNeedingInput
+        // A handful of agents can be taken in at a glance.
+        let showsField = store.sessions.count > 5 || !filter.text.isEmpty
+        if showsField || waiting > 0 {
+            VStack(alignment: .leading, spacing: 6) {
+                if showsField {
+                    TextField("Filter agents", text: $filter.text)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Filter agents by name or project")
+                        .onExitCommand { filter.text = "" }
+                }
+                if waiting > 0 {
+                    Toggle(isOn: $filter.needsInputOnly) {
+                        Label("Needs input · \(waiting)", systemImage: "hand.raised")
+                            .font(chrome.caption.weight(.medium))
+                    }
+                    .toggleStyle(.button)
+                    .controlSize(.small)
+                    .help("Show only agents waiting for you (⌘J goes to the next request)")
+                }
             }
-            return .prompt("\(session.record.model) · no messages yet")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
+    }
+
+    private func row(_ session: AgentSession) -> some View {
+        let isSelected = selection == session.id
+        return AgentRow(name: session.record.name, harness: session.record.harness,
+                        state: session.displayState(verb: session.activityVerb(enabled: settings.showsClaudeVerbs)),
+                        isUnread: session.hasUnreadDot, agent: session.id, prompt: lastPrompt(of: session))
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule().fill(theme[.accent]).frame(width: 3).padding(.vertical, 4).offset(x: -7)
+                        .accessibilityHidden(true)
+                }
+            }
+            .listRowBackground(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isSelected ? theme[.selection] : .clear)
+                .padding(.horizontal, 10))
+            .tag(session.id)
+            .contextMenu {
+                SessionControlButtons(session: session)
+                Divider()
+                Button("Remove Agent", systemImage: "trash", role: .destructive) {
+                    pendingRemoval = session
+                }
+            }
+    }
+
+    /// The last thing the user asked, so agents are told apart by their work rather than their names.
+    private func lastPrompt(of session: AgentSession) -> String {
+        for item in session.transcript.items.reversed() {
+            if case .user(_, let text, _) = item { return text }
+        }
+        return "\(session.record.model) · no messages yet"
     }
 
     private var rowSize: SidebarRowSize {
@@ -192,57 +237,34 @@ private struct WorkspaceHeader: View {
 }
 
 struct AgentRow: View {
-    enum Detail: Equatable {
-        case status(String)
-        case activity(AgentActivity, verb: String? = nil)
-        case prompt(String)
-    }
-
     let name: String
     let harness: HarnessKind
-    let status: AgentStatus
-    var attention: Attention? = nil
-    let detail: Detail
+    let state: AgentDisplayState
+    var isUnread = false
+    let agent: AgentID
+    /// What the second line says while the agent is idle.
+    let prompt: String
     @Environment(\.theme) private var theme
-    @Environment(\.motion) private var motion
+    @Environment(\.chrome) private var chrome
 
     var body: some View {
         HStack(spacing: 10) {
-            AgentAvatar(harness: harness, status: status, attention: attention, size: 26)
+            AgentAvatar(harness: harness, state: state, isUnread: isUnread, size: 26)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
-                    .font(.body.weight(.medium))
+                    .font(chrome.name)
                     .foregroundStyle(theme[.textPrimary])
                     .lineLimit(1)
-                switch detail {
-                case .status(let text):
-                    Text(text)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(theme[attention?.token ?? status.colorToken])
-                        .lineLimit(1)
-                case .activity(let activity, let verb):
-                    ThinkingOrbLabel(activity.label(verb: verb) + "…", design: activity.orb, size: .small, diameter: 12,
-                                     isPaused: motion.reduced)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(theme[status.colorToken])
-                case .prompt(let text):
-                    Text(text)
-                        .font(.caption)
+                if state == .idle {
+                    Text(prompt)
+                        .font(chrome.status)
                         .foregroundStyle(theme[.textSecondary])
                         .lineLimit(1)
+                } else {
+                    StateText(state: state, agent: agent)
                 }
             }
         }
         .padding(.vertical, 3)
     }
-}
-
-#Preview("Rows") {
-    List {
-        AgentRow(name: "Refactor parser", harness: .claude, status: .working, detail: .activity(.tool(.searching)))
-        AgentRow(name: "Fix flaky test", harness: .codex, status: .idle, detail: .prompt("Why does the second test fail on CI?"))
-        AgentRow(name: "Upgrade deps", harness: .claude, status: .error, detail: .status("Stopped with an error"))
-        AgentRow(name: "Write docs", harness: .codex, status: .awaitingApproval, detail: .status("Needs your approval"))
-    }
-    .frame(width: 260, height: 240)
 }

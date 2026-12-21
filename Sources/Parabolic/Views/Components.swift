@@ -36,57 +36,100 @@ struct IconTile: View {
     }
 }
 
-/// An agent's harness tile with its status as a badge in the corner.
+/// A state's symbol in its color. Working is an animated ring, held still under Reduce Motion.
+struct StateSymbol: View {
+    let state: AgentDisplayState
+    var size: CGFloat = 12
+    @Environment(\.theme) private var theme
+    @Environment(\.motion) private var motion
+
+    var body: some View {
+        Group {
+            if case .working(let activity, _) = state {
+                ThinkingOrb(activity.orb, size: .small, diameter: size, isPaused: motion.reduced)
+            } else {
+                Image(systemName: state.symbol).font(.system(size: size * 0.85, weight: .semibold))
+            }
+        }
+        .foregroundStyle(theme[state.colorToken])
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// An agent's harness tile with its state's symbol in one corner, and a dot in the other while a
+/// turn that ended is unread.
 struct AgentAvatar: View {
     let harness: HarnessKind
-    let status: AgentStatus
-    /// Overrides the status colour, so an agent waiting on a look reads the same here as on its pane.
-    var attention: Attention? = nil
+    let state: AgentDisplayState
+    var isUnread = false
     var size: CGFloat = 28
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
 
     var body: some View {
+        let badge = max(size * 0.42, 9)
         IconTile(symbol: harness.symbol, size: size)
             .overlay(alignment: .bottomTrailing) {
-                Circle()
-                    .fill(theme[attention?.token ?? status.colorToken])
-                    .frame(width: size * 0.32, height: size * 0.32)
-                    .overlay(Circle().strokeBorder(theme[.sidebar], lineWidth: 2))
-                    .offset(x: size * 0.08, y: size * 0.08)
-                    .symbolEffect(.pulse, isActive: status == .working && !motion.reduced)
+                StateSymbol(state: state, size: badge)
+                    .padding(1.5)
+                    .background(theme[.sidebar], in: .circle)
+                    .offset(x: badge * 0.35, y: badge * 0.35)
             }
-            .help(attention?.label ?? status.label)
+            .overlay(alignment: .topTrailing) {
+                if isUnread {
+                    Circle()
+                        .fill(theme[state.colorToken])
+                        .frame(width: 7, height: 7)
+                        .overlay(Circle().strokeBorder(theme[.sidebar], lineWidth: 1))
+                        .offset(x: 2.5, y: -2.5)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .animation(motion.spring, value: state.symbol)
+            .animation(motion.spring, value: isUnread)
+            .help(state.label)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(isUnread ? "\(state.label), unread" : state.label)
     }
 }
 
-/// The agent's state in words, tinted by status.
-struct StatusPill: View {
-    let status: AgentStatus
-    var activity: AgentActivity? = nil
-    /// The turn's spinner verb, in place of "Working".
-    var verb: String? = nil
+/// The state in words. While cards wait, it is a button that scrolls to the oldest, deciding nothing.
+struct StateText: View {
+    let state: AgentDisplayState
+    let agent: AgentID
+    @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
-    @Environment(\.motion) private var motion
+    @Environment(\.chrome) private var chrome
 
-    private var text: String {
-        guard status == .working, let activity, let verb, activity != .awaitingApproval else { return status.label }
-        return verb + "…"
+    var body: some View {
+        if state.needsInput {
+            Button { store.showRequest(of: agent) } label: { text.contentShape(.rect) }
+                .buttonStyle(.plain)
+                .help("Show what it's waiting for")
+                .accessibilityHint("Shows the request without answering it")
+        } else {
+            text.help(state.label)
+        }
     }
+
+    private var text: some View {
+        Text(state.label)
+            .font(chrome.status)
+            .foregroundStyle(theme[state == .idle ? .textTertiary : state.colorToken])
+            .lineLimit(1)
+    }
+}
+
+/// The focused agent's state in the toolbar.
+struct StatusPill: View {
+    let state: AgentDisplayState
+    let agent: AgentID
 
     var body: some View {
         HStack(spacing: 6) {
-            if status == .working, let activity {
-                ThinkingOrb(activity.orb, size: .small, diameter: 14, isPaused: motion.reduced)
-                    .accessibilityHidden(true)
-            } else {
-                Circle()
-                    .fill(theme[status.colorToken])
-                    .frame(width: 7, height: 7)
-            }
-            Text(text)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(theme[.textSecondary])
+            StateSymbol(state: state, size: 14)
+            StateText(state: state, agent: agent)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)

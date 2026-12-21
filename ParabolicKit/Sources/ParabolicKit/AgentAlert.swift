@@ -14,8 +14,8 @@ public struct AgentAlert: Hashable, Sendable {
 
     static let maxBodyLength = 120
 
-    /// nil for events that never alert.
-    public init?(event: AgentEvent, agentID: AgentID, agentName: String, folder: String) {
+    /// nil for events that never alert. `pending` is what the agent waits on once the event is in.
+    public init?(event: AgentEvent, agentID: AgentID, agentName: String, folder: String, pending: [PendingRequest] = []) {
         let kind: Kind
         let body: String
         switch event {
@@ -27,16 +27,16 @@ public struct AgentAlert: Hashable, Sendable {
             body = Self.status("Finished", Self.firstLine(of: summary.finalText))
         case .turnFailed(let message), .limitReached(let message):
             kind = .failed
-            body = Self.status("Stopped", Self.firstLine(of: message))
+            body = Self.status("Failed", Self.firstLine(of: message))
         case .approvalRequested(let approval):
             kind = .approval
-            body = Self.status("Needs approval", Self.firstLine(of: approval.summary) ?? approval.tool)
+            body = Self.status(PendingRequest.Kind.permission.title, Self.firstLine(of: approval.summary) ?? approval.tool)
         case .questionAsked(let question):
             kind = .approval
-            body = Self.status("Has a question", question.items.first.flatMap { Self.firstLine(of: $0.prompt) })
+            body = Self.status(PendingRequest.Kind.question.title, question.items.first.flatMap { Self.firstLine(of: $0.prompt) })
         case .planProposed(let plan) where plan.reply == .request:
             kind = .approval
-            body = Self.status("Plan ready", Self.firstLine(of: plan.text))
+            body = Self.status(PendingRequest.Kind.plan.title, Self.firstLine(of: plan.text))
         default:
             return nil
         }
@@ -44,7 +44,12 @@ public struct AgentAlert: Hashable, Sendable {
         self.kind = kind
         self.title = agentName
         self.folder = folder
-        self.body = Self.clamped(body)
+        // With several waiting, say the same as the sidebar does, which names the oldest.
+        if kind == .approval, let first = pending.first, pending.count > 1 {
+            self.body = AgentDisplayState.needs(first.kind, count: pending.count).label
+        } else {
+            self.body = Self.clamped(body)
+        }
     }
 
     private static func status(_ label: String, _ detail: String?) -> String {
@@ -52,7 +57,7 @@ public struct AgentAlert: Hashable, Sendable {
     }
 
     /// The first line with words in it, without the markdown that would show up as stray symbols.
-    private static func firstLine(of text: String) -> String? {
+    static func firstLine(of text: String) -> String? {
         text.split(whereSeparator: \.isNewline).lazy
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }
             .map(plain).first { !$0.isEmpty }

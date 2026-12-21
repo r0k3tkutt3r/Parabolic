@@ -83,9 +83,11 @@ struct TranscriptView: View {
         .onChange(of: items.count) { follow() }
         .onChange(of: status) { follow() }
         .onChange(of: reveal) {
-            guard let reveal else { return }
-            isNearBottom = reveal.row == items.last?.id
-            withAnimation(motion.spring) { position.scrollTo(id: reveal.row, anchor: .center) }
+            if let reveal { show(reveal) }
+        }
+        // Asked for before this view existed, as when the agent wasn't on screen.
+        .onAppear {
+            if let reveal, items.pendingRequests.contains(where: { $0.id == reveal.row }) { show(reveal) }
         }
         .onChange(of: items.last?.id) {
             if case .user = items.last {
@@ -93,6 +95,11 @@ struct TranscriptView: View {
                 follow()
             }
         }
+    }
+
+    private func show(_ reveal: RowReveal) {
+        isNearBottom = reveal.row == items.last?.id
+        withAnimation(motion.spring) { position.scrollTo(id: reveal.row, anchor: .center) }
     }
 
     private func follow() {

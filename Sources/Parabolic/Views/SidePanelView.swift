@@ -85,7 +85,7 @@ private struct ToolList: View {
     /// The agent in focus, else the project of the focused pane. nil in a chat with neither.
     private var subject: PanelSubject? {
         if let agent = store.panelAgent {
-            return .agent(name: agent.record.name, harness: agent.record.harness, status: agent.status,
+            return .agent(name: agent.record.name, harness: agent.record.harness, state: agent.displayState(),
                           folder: agent.folder)
         }
         return store.panelFolder.map(PanelSubject.project)
@@ -171,7 +171,7 @@ private struct ToolList: View {
 
 /// What the panel is about: the agent in focus, or a project with no agent.
 private enum PanelSubject {
-    case agent(name: String, harness: HarnessKind, status: AgentStatus, folder: URL)
+    case agent(name: String, harness: HarnessKind, state: AgentDisplayState, folder: URL)
     case project(URL)
 }
 
@@ -183,7 +183,7 @@ private struct SubjectHeader: View {
     var body: some View {
         HStack(spacing: 10) {
             switch subject {
-            case .agent(_, let harness, let status, _): AgentAvatar(harness: harness, status: status, size: 32)
+            case .agent(_, let harness, let state, _): AgentAvatar(harness: harness, state: state, size: 32)
             case .project: IconTile(symbol: "folder", size: 32)
             }
             VStack(alignment: .leading, spacing: 1) {

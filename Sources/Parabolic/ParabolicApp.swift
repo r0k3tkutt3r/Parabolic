@@ -159,6 +159,10 @@ private struct PaneCommands: View {
         Button("Fork Agent") { if let agent = store?.layout.focusedAgent { store?.forkAndOpen(agent) } }
             .disabled(store?.availability(of: .fork).isAvailable != true)
         Divider()
+        Button("Next Request") { store?.showNextRequest() }
+            .keyboardShortcut("j")
+            .disabled((store?.agentsNeedingInput ?? 0) == 0)
+        Divider()
         Button("Split Right") { store?.split(.row) }
             .keyboardShortcut("d")
             .disabled(store?.layout.canSplit != true)

@@ -8,31 +8,6 @@ extension EnvironmentValues {
     @Entry var isFocusedPane = true
 }
 
-/// Why an agent wants a look: a turn ended out of sight, or it waits on an approval.
-enum Attention: Equatable {
-    case finished, approval
-
-    init?(_ session: AgentSession) {
-        if session.status == .awaitingApproval { self = .approval }
-        else if session.hasUnseenResult { self = .finished }
-        else { return nil }
-    }
-
-    var token: ColorToken {
-        switch self {
-        case .finished: .accent
-        case .approval: .statusAwaiting
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .finished: "Finished"
-        case .approval: "Needs your approval"
-        }
-    }
-}
-
 extension AgentStore {
     /// A new pane opens as a new chat in the focused agent's project.
     func split(_ axis: PaneLayout.Axis) {
@@ -93,13 +68,10 @@ private struct PaneView: View {
     @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
-    @State private var glows = 0
 
     private var isSplit: Bool { store.layout.panes.count > 1 }
     private var isFocused: Bool { store.layout.focusedID == pane.id }
     private var session: AgentSession? { pane.agent.flatMap(store.session) }
-    /// Shown only off focus: the focused pane is already being looked at.
-    private var attention: Attention? { isFocused ? nil : session.flatMap(Attention.init) }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: isSplit ? 10 : 0, style: .continuous)
@@ -114,37 +86,17 @@ private struct PaneView: View {
         .environment(\.isFocusedPane, isFocused)
         .background(theme[.surface])
         .clipShape(shape)
-        // The ring animates on its own: an animation on the whole pane would also animate the
-        // transcript's scroll to its last row, which then stops short of the end.
-        .overlay { if isSplit { ring(shape) } }
+        // The outline means focus and nothing else; what wants attention says so in the header. It
+        // animates on its own: an animation on the whole pane would also animate the transcript's
+        // scroll to its last row, which then stops short of the end.
+        .overlay {
+            if isSplit {
+                shape.strokeBorder(theme[isFocused ? .accent : .cardStroke], lineWidth: isFocused ? 2 : 1)
+                    .allowsHitTesting(false)
+                    .animation(motion.spring, value: isFocused)
+            }
+        }
         .background(PaneClickMonitor { store.arrange { $0.focus(pane.id) } })
-        .onChange(of: attention) { old, new in
-            if new != nil, new != old, !motion.reduced { glows += 1 }
-        }
-    }
-
-    private func ring(_ shape: RoundedRectangle) -> some View {
-        let glowColor = theme[attention?.token ?? .accent]
-        return ZStack {
-            shape.strokeBorder(ringColor, lineWidth: attention == nil ? 1 : 2)
-            shape.stroke(glowColor, lineWidth: 3)
-                .shadow(color: glowColor, radius: 14)
-                .keyframeAnimator(initialValue: 0.0, trigger: glows) { glow, opacity in
-                    glow.opacity(opacity)
-                } keyframes: { _ in
-                    CubicKeyframe(1, duration: 0.22)
-                    CubicKeyframe(1, duration: 0.25)
-                    CubicKeyframe(0, duration: 0.9)
-                }
-        }
-        .allowsHitTesting(false)
-        .animation(motion.spring, value: attention)
-        .animation(motion.spring, value: isFocused)
-    }
-
-    private var ringColor: Color {
-        if let attention { return theme[attention.token] }
-        return isFocused ? theme[.accent].opacity(0.45) : theme[.cardStroke]
     }
 
     @ViewBuilder private var content: some View {
@@ -171,13 +123,13 @@ private struct PaneHeader: View {
     @Environment(AgentStore.self) private var store
     @Environment(AppSettings.self) private var settings
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
     @State private var hovering = false
 
     private var number: Int? { store.layout.panes.firstIndex { $0.id == pane.id }.map { $0 + 1 } }
 
     var body: some View {
-        // As the pane narrows, chains lose their names, then the state its words: the avatar's badge still shows it.
+        // As the pane narrows, chains lose their names, then the state its words: the avatar's symbol still shows it.
         ViewThatFits(in: .horizontal) {
             row(showsState: true, showsChainNames: true)
             row(showsState: true, showsChainNames: false)
@@ -185,7 +137,13 @@ private struct PaneHeader: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 32)
-        .background(theme[.surface])
+        .background(theme[isFocused ? .selection : .surface])
+        .overlay(alignment: .leading) {
+            if isFocused {
+                Capsule().fill(theme[.accent]).frame(width: 3, height: 16).padding(.leading, 4)
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .bottom) { Rectangle().fill(theme[.divider]).frame(height: 1) }
         .onHover { hovering = $0 }
     }
@@ -193,15 +151,10 @@ private struct PaneHeader: View {
     private func row(showsState: Bool, showsChainNames: Bool) -> some View {
         HStack(spacing: 8) {
             if let session {
-                AgentAvatar(harness: session.record.harness, status: session.status,
-                            attention: isFocused ? nil : Attention(session), size: 18)
+                let state = session.displayState(verb: session.activityVerb(enabled: settings.showsClaudeVerbs))
+                AgentAvatar(harness: session.record.harness, state: state, isUnread: session.hasUnreadDot, size: 18)
                 title(session.record.name)
-                if showsState {
-                    Text(stateLabel(session))
-                        .font(type.caption)
-                        .foregroundStyle(theme[stateToken(session)])
-                        .lineLimit(1)
-                }
+                if showsState { StateText(state: state, agent: session.id) }
             } else {
                 mark
                 title(store.title(of: pane.content))
@@ -214,7 +167,7 @@ private struct PaneHeader: View {
                 }
                 if let number, number <= 9 {
                     Text("⌘\(number)")
-                        .font(type.caption.monospacedDigit())
+                        .font(chrome.caption.monospacedDigit())
                         .foregroundStyle(theme[.textTertiary])
                         .fixedSize()
                 }
@@ -237,9 +190,10 @@ private struct PaneHeader: View {
 
     private func title(_ text: String) -> some View {
         Text(text)
-            .font(type.secondary.weight(.semibold))
+            .font(chrome.name.weight(isFocused ? .semibold : .medium))
             .foregroundStyle(theme[isFocused ? .textPrimary : .textSecondary])
             .lineLimit(1)
+            .accessibilityLabel(isFocused ? "\(text), focused pane" : text)
     }
 
     @ViewBuilder private var mark: some View {
@@ -249,19 +203,6 @@ private struct PaneHeader: View {
         case .browser: IconTile(symbol: "globe", size: 18)
         case .terminal: IconTile(symbol: "terminal", size: 18)
         }
-    }
-
-    private func stateLabel(_ session: AgentSession) -> String {
-        if !isFocused, let attention = Attention(session) { return attention.label }
-        if session.status == .working, let activity = session.transcript.activity {
-            return activity.label(verb: session.activityVerb(enabled: settings.showsClaudeVerbs)) + "…"
-        }
-        return session.status.label
-    }
-
-    private func stateToken(_ session: AgentSession) -> ColorToken {
-        if !isFocused, let attention = Attention(session) { return attention.token }
-        return session.status == .idle ? .textTertiary : session.status.colorToken
     }
 }
 

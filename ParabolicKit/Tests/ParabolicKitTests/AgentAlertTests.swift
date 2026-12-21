@@ -22,9 +22,9 @@ import Testing
     @Test func aQuestionOrAPlanTheAgentWaitsOnAlertsLikeAnApproval() {
         let question = Question(id: ApprovalID("q"), items: [Question.Item(id: "Which?", header: "", prompt: "Which file?", options: [])])
         #expect(alert(.questionAsked(question))?.kind == .approval)
-        #expect(alert(.questionAsked(question))?.body == "Has a question: Which file?")
+        #expect(alert(.questionAsked(question))?.body == "Answer question: Which file?")
         let plan = ProposedPlan(id: "p", text: "# Add plan.txt\n\n1. Write it", reply: .request)
-        #expect(alert(.planProposed(plan))?.body == "Plan ready: Add plan.txt")
+        #expect(alert(.planProposed(plan))?.body == "Review plan: Add plan.txt")
         let afterTurn = ProposedPlan(id: "p", text: "# Add plan.txt", reply: .message("Implement the plan."))
         #expect(alert(.planProposed(afterTurn)) == nil, "the turn's end alerts instead")
     }
@@ -63,17 +63,25 @@ import Testing
     @Test func aFailedTurnShowsTheFirstLineOfItsMessage() {
         let result = alert(.turnFailed("Rate limited\nretry in 5s"))
         #expect(result?.kind == .failed)
-        #expect(result?.body == "Stopped: Rate limited")
-        #expect(alert(.turnFailed("  "))?.body == "Stopped")
+        #expect(result?.body == "Failed: Rate limited")
+        #expect(alert(.turnFailed("  "))?.body == "Failed")
     }
 
     @Test func anApprovalShowsWhatItAsksFor() {
         let approval = Approval(id: ApprovalID("a"), tool: "Bash", summary: "rm -rf build")
         let result = alert(.approvalRequested(approval))
         #expect(result?.kind == .approval)
-        #expect(result?.body == "Needs approval: rm -rf build")
+        #expect(result?.body == "Review permission: rm -rf build")
         let bare = Approval(id: ApprovalID("b"), tool: "Bash", summary: "")
-        #expect(alert(.approvalRequested(bare))?.body == "Needs approval: Bash")
+        #expect(alert(.approvalRequested(bare))?.body == "Review permission: Bash")
+    }
+
+    @Test func severalWaitingRequestsReadAsTheyDoInTheSidebar() {
+        let approval = Approval(id: ApprovalID("b"), tool: "Bash", summary: "swift test")
+        let pending = [PendingRequest(id: "question-a", kind: .question), PendingRequest(id: "approval-b", kind: .permission)]
+        let result = AgentAlert(event: .approvalRequested(approval), agentID: id, agentName: "Claude 1",
+                                folder: "scratch", pending: pending)
+        #expect(result?.body == "2 requests · Answer question")
     }
 
     @Test func aLongBodyIsClampedWithAnEllipsis() throws {

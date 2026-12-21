@@ -10,6 +10,32 @@ public enum AgentActivity: Hashable, Sendable {
     case thinking, reasoning, writing, tool(ToolActivity), awaitingApproval
 }
 
+extension AgentActivity {
+    /// The words for this activity: the turn's verb when there is one, except that waiting on the user stays plain.
+    public func label(verb: String?) -> String {
+        guard let verb, self != .awaitingApproval else { return label }
+        return verb
+    }
+
+    public var label: String {
+        switch self {
+        case .thinking: "Thinking"
+        case .reasoning: "Reasoning"
+        case .writing: "Writing"
+        case .awaitingApproval: "Waiting for you"
+        case .tool(.reading): "Reading"
+        case .tool(.searching): "Searching"
+        case .tool(.browsing): "Searching the web"
+        case .tool(.editing): "Editing"
+        case .tool(.running): "Running a command"
+        case .tool(.delegating): "Running a subagent"
+        case .tool(.planning): "Planning"
+        case .tool(.compacting): "Compacting"
+        case .tool(.other): "Calling a tool"
+        }
+    }
+}
+
 extension ToolCall {
     public var activity: ToolActivity {
         switch name.lowercased() {

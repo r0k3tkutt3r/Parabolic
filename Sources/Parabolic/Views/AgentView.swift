@@ -222,7 +222,7 @@ private struct AgentWelcome: View {
 
     private var header: some View {
         VStack(spacing: 12) {
-            AgentAvatar(harness: session.record.harness, status: session.status, size: 48)
+            AgentAvatar(harness: session.record.harness, state: session.displayState(), size: 48)
             Text(session.record.name)
                 .font(type.heading(1))
                 .foregroundStyle(theme[.textPrimary])
