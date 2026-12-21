@@ -118,6 +118,6 @@ struct TranscriptView: View {
 
 #Preview("Approvals") {
     TranscriptView(items: PreviewData.approvalItems, status: .awaitingApproval,
-                   keyTargetID: PreviewData.approvalItems.newestPendingApproval?.id)
+                   keyTargetID: "approval-f")
         .frame(width: 800, height: 700)
 }

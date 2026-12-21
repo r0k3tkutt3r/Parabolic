@@ -461,6 +461,8 @@ public final class AgentStore {
     public private(set) var workspaces: [Workspace] = []
     public private(set) var sessions: [AgentSession] = []
     public private(set) var layout = PaneLayout()
+    /// Unsent input of every agent and new chat. Memory only.
+    public let drafts = DraftStore()
     /// What the right-hand panel was last asked to show; nil while it's closed. See `shownPanel`.
     var panel: SidePanel? { didSet { if panel != oldValue { save() } } }
     /// The file the diff for its folder should scroll to.
@@ -586,6 +588,7 @@ public final class AgentStore {
         change(&updated)
         guard updated != layout else { return }
         layout = updated
+        drafts.keepNewChats(in: Set(layout.panes.map(\.id)))
         if let focused = layout.focusedAgent { session(focused)?.hasUnseenResult = false }
         save()
     }
@@ -673,6 +676,7 @@ public final class AgentStore {
         sessions.removeAll { $0.id == id }
         layout.keepAgents { $0 != id }
         router.keepAgents { $0 != id }
+        drafts.discard(agent: id)
         save()
         onRemove?(id)
         Task {
