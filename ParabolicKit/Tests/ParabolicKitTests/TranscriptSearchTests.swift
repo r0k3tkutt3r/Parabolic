@@ -82,6 +82,18 @@ import Testing
         #expect(find.summary == "")
     }
 
+    @Test func aChangedQueryStartsAtItsNewestMatch() {
+        let find = open()
+        find.apply(found("a", "b"), for: "q")
+        let navigations = find.navigations
+
+        find.query = "new"
+        find.apply(found("b", "c"), for: "new")
+
+        #expect(find.current?.row == "c")
+        #expect(find.navigations == navigations + 1)
+    }
+
     @Test func streamingOutputDoesNotMoveTheCurrentMatch() {
         let find = open()
         find.apply(found("a", "b", "c"), for: "q")

@@ -139,7 +139,7 @@ public final class TranscriptFind {
     /// match, where a long session's reader most likely is.
     public func apply(_ found: [SearchMatch], for searched: String) {
         guard searched == query, isOpen else { return }
-        let previous = current
+        let previous = answered == searched ? current : nil
         matches = found
         answered = searched
         if let previous, let kept = found.firstIndex(where: { $0.row == previous.row }) {
