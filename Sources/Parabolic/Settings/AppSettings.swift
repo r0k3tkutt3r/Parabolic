@@ -119,6 +119,7 @@ struct ChromeFonts: Equatable {
     var groupTitle: Font { .system(size: 13 + step, weight: .semibold) }
     var status: Font { .system(size: 12 + step) }
     var caption: Font { .system(size: 11 + step) }
+    var resultTitle: Font { .system(size: 18 + step, weight: .semibold) }
 }
 
 /// The house spring, or nothing when motion is reduced.

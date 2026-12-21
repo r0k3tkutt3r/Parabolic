@@ -213,14 +213,12 @@ private struct WorkspaceHeader: View {
     let folder: URL
     let count: Int
     let onAdd: () -> Void
-    @State private var hovering = false
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "folder")
-                .font(.system(size: 11, weight: .medium))
+        HStack(spacing: Layout.iconSpacing) {
+            InterfaceSymbol(symbol: "folder")
             Text(name)
                 .font(chrome.groupTitle)
                 .fixedSize(horizontal: false, vertical: true)
@@ -232,17 +230,15 @@ private struct WorkspaceHeader: View {
             Button(action: onAdd) {
                 Image(systemName: "plus")
                     .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 20, height: 20)
+                    .frame(width: Layout.compactHitTarget, height: Layout.compactHitTarget)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .opacity(hovering ? 1 : 0)
             .help("New Agent in \(name)")
             .accessibilityLabel("New Agent in \(name)")
         }
         .foregroundStyle(theme[.textSecondary])
         .contentShape(.rect)
-        .onHover { hovering = $0 }
         .help(folder.path(percentEncoded: false))
         .contextMenu {
             Button("Show in Finder", systemImage: "folder") {
@@ -267,7 +263,7 @@ struct AgentRow: View {
     var body: some View {
         HStack(spacing: 10) {
             AgentAvatar(harness: harness, state: state, isUnread: isUnread, size: 26)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Layout.metadataSpacing) {
                 Text(name)
                     .font(chrome.name)
                     .foregroundStyle(theme[.textPrimary])

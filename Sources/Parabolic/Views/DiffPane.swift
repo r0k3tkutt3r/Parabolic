@@ -199,7 +199,7 @@ private struct ScopeStrip: View {
 
     private var totals: some View {
         HStack(spacing: 6) {
-            Text(files.count == 1 ? "1 file" : "\(files.count) files")
+            Text(files.count == 1 ? "1 file" : "\(files.count) files").monospacedDigit()
             LineCounts(additions: files.reduce(0) { $0 + ($1.additions ?? 0) },
                        deletions: files.reduce(0) { $0 + ($1.deletions ?? 0) })
         }
@@ -211,12 +211,14 @@ private struct ScopeStrip: View {
 private struct FailureView: View {
     let failure: WorkingTreeDiff.Failure
     let retry: () -> Void
+    @Environment(\.chrome) private var chrome
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
     var body: some View {
         ContentUnavailableView {
             Label(failure.title, systemImage: symbol)
+                .font(chrome.resultTitle)
                 .foregroundStyle(theme[.textPrimary])
         } description: {
             Text(failure.explanation)
@@ -254,16 +256,17 @@ struct PaneBar<Content: View>: View {
     var spacing: CGFloat = 10
     @ViewBuilder let content: Content
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
 
     var body: some View {
         HStack(spacing: spacing) { content }
-            .font(type.secondary)
+            .font(chrome.status)
             .foregroundStyle(theme[.textSecondary])
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .frame(height: 32)
+            .padding(.horizontal, Layout.rowInset)
+            .padding(.vertical, Layout.metadataSpacing)
+            .frame(minHeight: 32)
             .overlay(alignment: .bottom) { Rectangle().fill(theme[.divider]).frame(height: 1) }
     }
 }

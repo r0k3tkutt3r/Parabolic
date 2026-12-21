@@ -266,8 +266,8 @@ private struct Reason: View {
             .foregroundStyle(theme[.textSecondary])
             .fixedSize(horizontal: false, vertical: true)
             // Under the title, past the symbol column.
-            .padding(.leading, 40)
-            .padding(.trailing, 10)
+            .padding(.leading, Layout.rowInset + Layout.symbolColumn + Layout.iconSpacing)
+            .padding(.trailing, Layout.rowInset)
             .padding(.bottom, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             // The row's hint already says it.
@@ -311,11 +311,8 @@ private struct ToolRow: View {
     @Environment(\.chrome) private var chrome
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .regular))
-                .frame(width: 20)
-                .accessibilityHidden(true)
+        HStack(spacing: Layout.iconSpacing) {
+            InterfaceSymbol(symbol: symbol)
             Text(title).font(chrome.name).lineLimit(1)
             Spacer(minLength: 8)
             // One trailing column, so shortcuts and the menu arrow share a right edge.
@@ -331,7 +328,7 @@ private struct ToolRow: View {
             .accessibilityHidden(true)
         }
         .foregroundStyle(theme[.textPrimary])
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Layout.rowInset)
         .frame(minHeight: 34)
     }
 }

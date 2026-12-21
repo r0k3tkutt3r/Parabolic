@@ -10,7 +10,7 @@ struct AttachmentChip: View {
     var onRemove: (() -> Void)?
     @State private var thumbnail: NSImage?
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
 
     private static let side: CGFloat = 24
 
@@ -19,7 +19,7 @@ struct AttachmentChip: View {
         HStack(spacing: 6) {
             icon
             Text(attachment.url.lastPathComponent)
-                .font(type.caption.weight(.medium))
+                .font(chrome.caption.weight(.medium))
                 .foregroundStyle(theme[.textPrimary])
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -29,7 +29,7 @@ struct AttachmentChip: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(theme[.textSecondary])
-                        .frame(width: 16, height: 16)
+                        .frame(width: Layout.compactHitTarget, height: Layout.compactHitTarget)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -43,7 +43,7 @@ struct AttachmentChip: View {
         .background(theme[.cardFill], in: shape)
         .overlay(shape.strokeBorder(theme[.cardStroke]))
         .help(attachment.url.path(percentEncoded: false))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: onRemove == nil ? .combine : .contain)
         .task(id: attachment.url) {
             guard attachment.isImage else { return }
             thumbnail = await Self.thumbnail(of: attachment.url, side: Self.side * 2)

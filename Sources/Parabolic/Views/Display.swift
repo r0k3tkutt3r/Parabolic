@@ -261,6 +261,13 @@ extension ToolCall {
 }
 
 enum Layout {
+    static let metadataSpacing: CGFloat = 4
+    static let iconSpacing: CGFloat = 8
+    static let rowInset: CGFloat = 12
+    static let cardPadding: CGFloat = 16
+    static let turnSpacing: CGFloat = 28
+    static let symbolColumn: CGFloat = 20
+    static let compactHitTarget: CGFloat = 24
     static let columnWidth: CGFloat = 760
     static let columnPadding: CGFloat = 28
 

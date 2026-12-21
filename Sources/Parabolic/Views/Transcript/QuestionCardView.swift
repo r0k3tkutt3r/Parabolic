@@ -86,10 +86,15 @@ private struct PendingQuestionCard: View {
             DecisionActions {
                 Button("Skip") { respond.answer(question.id, nil) }
                     .help("Decline to answer")
-                Button("Submit") { respond.answer(question.id, answers) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(theme[.accent])
-                    .disabled(!isComplete)
+                Button {
+                    respond.answer(question.id, answers)
+                } label: {
+                    Text("Submit")
+                        .foregroundStyle(theme[isComplete ? .onAccent : .textSecondary])
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(theme[.accent])
+                .disabled(!isComplete)
             }
         }
     }

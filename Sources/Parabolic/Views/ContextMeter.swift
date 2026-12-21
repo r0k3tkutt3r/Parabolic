@@ -26,13 +26,13 @@ struct ContextMeter: View {
         self.init(usage: session.transcript.contextUsage, lastTurnCost: session.transcript.items.lastTurnCost)
     }
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
     @Environment(\.motion) private var motion
 
     var body: some View {
         if let usage {
             let fraction = usage.fraction
-            HStack(spacing: 5) {
+            HStack(spacing: Layout.metadataSpacing) {
                 if let fraction {
                     Ring(fraction: fraction, tint: tint(fraction))
                         .frame(width: 13, height: 13)
@@ -41,7 +41,7 @@ struct ContextMeter: View {
                     Text(usage.usedTokens.formatted(.number.notation(.compactName)))
                 }
             }
-            .font(type.caption.weight(.medium).monospacedDigit())
+            .font(chrome.caption.weight(.medium).monospacedDigit())
             .foregroundStyle(theme[fraction.map(tint) ?? .textSecondary])
             .animation(motion.spring, value: fraction)
             .fixedSize()

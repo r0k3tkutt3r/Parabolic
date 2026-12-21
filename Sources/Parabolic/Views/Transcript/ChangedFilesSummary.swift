@@ -16,10 +16,10 @@ struct ChangedFilesSummary: View {
         let files = changes.files
         if let first = files.first {
             let shape = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: Layout.metadataSpacing) {
+                HStack(spacing: Layout.iconSpacing) {
                     Text(files.count == 1 ? "1 file edited this turn" : "\(files.count) files edited this turn")
-                        .font(chrome.name)
+                        .font(chrome.groupTitle.monospacedDigit())
                         .foregroundStyle(theme[.textPrimary])
                     Spacer(minLength: 8)
                     Button("Review") { showChange(first.path) }
@@ -29,11 +29,11 @@ struct ChangedFilesSummary: View {
                 ForEach(files.prefix(Self.limit)) { file in row(file, among: files) }
                 if files.count > Self.limit {
                     Text("and \(files.count - Self.limit) more")
-                        .font(chrome.status)
+                        .font(chrome.status.monospacedDigit())
                         .foregroundStyle(theme[.textSecondary])
                 }
             }
-            .padding(10)
+            .padding(Layout.cardPadding)
             .background(theme[.cardFill], in: shape)
             .overlay(shape.strokeBorder(theme[.cardStroke]))
         }

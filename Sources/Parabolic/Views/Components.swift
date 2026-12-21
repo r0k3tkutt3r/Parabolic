@@ -17,6 +17,18 @@ struct BrandMark: View {
     }
 }
 
+/// A chrome symbol aligned with neighboring action labels and symbols.
+struct InterfaceSymbol: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14))
+            .frame(width: Layout.symbolColumn)
+            .accessibilityHidden(true)
+    }
+}
+
 /// A rounded square holding a symbol: the visual unit for agents, tools and suggestions.
 struct IconTile: View {
     let symbol: String
@@ -127,7 +139,7 @@ struct StatusPill: View {
     let agent: AgentID
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Layout.iconSpacing) {
             StateSymbol(state: state, size: 14)
             StateText(state: state, agent: agent)
         }

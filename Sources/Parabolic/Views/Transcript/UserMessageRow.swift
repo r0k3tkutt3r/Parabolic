@@ -2,44 +2,49 @@ import SwiftUI
 import ParabolicKit
 
 /// The user's message: its attachments as chips over a bubble, and, while the agent is between
-/// turns, a "Rewind to here" button on hover.
+/// turns, an action to rewind to that message.
 struct UserMessageRow: View {
     let id: String
     let text: String
     let attachments: [Attachment]
-    @State private var hovering = false
     @Environment(\.rewind) private var rewind
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
-    @Environment(\.motion) private var motion
 
     var body: some View {
-        TrailingShare(fraction: PromptShape.widthFraction(of: text), gutter: 36) {
-            VStack(alignment: .trailing, spacing: 6) {
-                if !attachments.isEmpty { AttachmentRow(attachments: attachments, alignment: .trailing) }
-                if !text.isEmpty {
-                    Text(text)
-                        .font(type.body)
-                        .lineSpacing(type.bodyLineSpacing)
-                        .foregroundStyle(theme[.userBubbleText])
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(theme[.userBubble], in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                if hovering, rewind.isEnabled {
-                    // Beside the bubble, outside its frame, so appearing never moves the text.
+        TrailingShare(fraction: PromptShape.widthFraction(of: text), gutter: rewindSize + Layout.iconSpacing) {
+            HStack(alignment: .top, spacing: Layout.iconSpacing) {
+                if rewind.isEnabled {
                     rewindButton
-                        .alignmentGuide(.leading) { $0[.trailing] + 10 }
-                        .transition(.opacity)
+                } else {
+                    Color.clear.frame(width: rewindSize, height: rewindSize)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .trailing, spacing: Layout.metadataSpacing) {
+                    if !attachments.isEmpty { AttachmentRow(attachments: attachments, alignment: .trailing) }
+                    if !text.isEmpty {
+                        Text(text)
+                            .font(type.body)
+                            .lineSpacing(type.bodyLineSpacing)
+                            .foregroundStyle(theme[.userBubbleText])
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(theme[.userBubble], in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
                 }
             }
         }
-        .contentShape(.rect)
-        .onHover { hovering = $0 }
-        .animation(motion.spring, value: hovering)
+    }
+
+    private let rewindSize: CGFloat = 26
+
+    private var messageLabel: String {
+        let excerpt = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if excerpt.isEmpty {
+            return attachments.first?.url.lastPathComponent ?? "Message"
+        }
+        return excerpt.count > 60 ? String(excerpt.prefix(60)) + "…" : excerpt
     }
 
     private var rewindButton: some View {
@@ -49,19 +54,18 @@ struct UserMessageRow: View {
             Image(systemName: "arrow.uturn.backward")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(theme[.textSecondary])
-                .frame(width: 26, height: 26)
+                .frame(width: rewindSize, height: rewindSize)
                 .background(theme[.cardFill], in: Circle())
                 .overlay(Circle().strokeBorder(theme[.cardStroke]))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .help("Rewind to here: go back to before this message and put it in the message box")
-        .accessibilityLabel("Rewind to here")
+        .accessibilityLabel("Rewind to before message: \(messageLabel)")
     }
 }
 
-/// Offers its one view a share of the row and sets it against the trailing edge, always leaving the
-/// gutter beside it for the rewind button.
+/// Sets the bubble and its rewind gutter against the trailing edge.
 private struct TrailingShare: SwiftUI.Layout {
     let fraction: Double
     let gutter: CGFloat
@@ -76,6 +80,6 @@ private struct TrailingShare: SwiftUI.Layout {
     }
 
     private func offer(_ width: CGFloat?) -> ProposedViewSize {
-        ProposedViewSize(width: width.map { max(0, min($0 * fraction, $0 - gutter)) }, height: nil)
+        ProposedViewSize(width: width.map { min($0, $0 * fraction + gutter) }, height: nil)
     }
 }

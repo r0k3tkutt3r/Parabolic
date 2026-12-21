@@ -9,10 +9,10 @@ struct DecisionCard<Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Layout.rowInset) {
             content
         }
-        .padding(14)
+        .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme[.cardFill], in: shape)
         .overlay(alignment: .leading) {
@@ -35,9 +35,9 @@ struct DecisionHeader: View {
     @Environment(\.chrome) private var chrome
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: Layout.iconSpacing) {
             IconTile(symbol: symbol, tint: .approvalTint)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Layout.metadataSpacing) {
                 Text(title)
                     .font(chrome.groupTitle)
                     .foregroundStyle(theme[.approvalTint])
@@ -58,7 +58,7 @@ struct DecisionActions<Buttons: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { buttons.fixedSize() }
+            HStack(spacing: Layout.iconSpacing) { buttons.fixedSize() }
             VStack(alignment: .trailing, spacing: 8) { buttons }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

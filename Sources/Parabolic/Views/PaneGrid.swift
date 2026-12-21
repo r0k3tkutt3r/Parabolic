@@ -163,7 +163,6 @@ private struct PaneHeader: View {
     @Environment(AppSettings.self) private var settings
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
-    @State private var hovering = false
 
     private var number: Int? { store.layout.panes.firstIndex { $0.id == pane.id }.map { $0 + 1 } }
 
@@ -174,8 +173,9 @@ private struct PaneHeader: View {
             row(showsState: true, showsChainNames: false)
             row(showsState: false, showsChainNames: false)
         }
-        .padding(.horizontal, 12)
-        .frame(height: 32)
+        .padding(.horizontal, Layout.rowInset)
+        .padding(.vertical, Layout.metadataSpacing)
+        .frame(minHeight: 32)
         .background(theme[isFocused ? .selection : .surface])
         .overlay(alignment: .leading) {
             if isFocused {
@@ -184,11 +184,10 @@ private struct PaneHeader: View {
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(theme[.divider]).frame(height: 1) }
-        .onHover { hovering = $0 }
     }
 
     private func row(showsState: Bool, showsChainNames: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Layout.iconSpacing) {
             if let session {
                 let state = session.displayState(verb: session.activityVerb(enabled: settings.showsClaudeVerbs))
                 AgentAvatar(harness: session.record.harness, state: state, isUnread: session.hasUnreadDot, size: 18)
@@ -201,7 +200,7 @@ private struct PaneHeader: View {
                 title(store.title(of: pane.content))
             }
             Spacer(minLength: 4)
-            HStack(spacing: 4) {
+            HStack(spacing: Layout.metadataSpacing) {
                 if let session {
                     ContextMeter(session: session)
                     ChainChips(agent: session.id, showsNames: showsChainNames)
@@ -217,14 +216,13 @@ private struct PaneHeader: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
-                        .frame(width: 18, height: 18)
+                        .frame(width: Layout.compactHitTarget, height: Layout.compactHitTarget)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(theme[.textSecondary])
-                .opacity(hovering || isFocused ? 1 : 0.4)
                 .help(isFocused ? "Close Pane (⌘W)" : "Close Pane")
-                .accessibilityLabel("Close pane")
+                .accessibilityLabel("Close pane: \(store.title(of: pane.content))")
             }
         }
     }
@@ -240,9 +238,9 @@ private struct PaneHeader: View {
     @ViewBuilder private var mark: some View {
         switch pane.content {
         case .agent, .newChat: BrandMark(size: 14)
-        case .diff: IconTile(symbol: "plus.forwardslash.minus", size: 18)
-        case .browser: IconTile(symbol: "globe", size: 18)
-        case .terminal: IconTile(symbol: "terminal", size: 18)
+        case .diff: InterfaceSymbol(symbol: "plus.forwardslash.minus")
+        case .browser: InterfaceSymbol(symbol: "globe")
+        case .terminal: InterfaceSymbol(symbol: "terminal")
         }
     }
 }

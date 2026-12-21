@@ -81,10 +81,10 @@ struct RowContext: Equatable {
             var context = RowContext()
             context.spacingAbove = switch (previous, kind) {
             case (nil, _): 0
-            case (_, .user): 28
-            case (.user, _): 12
-            case (.step, .step): 6
-            default: 10
+            case (_, .user): Layout.turnSpacing
+            case (.user, _): Layout.rowInset
+            case (.step, .step): Layout.metadataSpacing
+            default: Layout.rowInset
             }
             context.startsReply = (previous == .user || previous == .handoff) && kind != .user && kind != .end && kind != .notice
             context.linkUp = kind == .step && previous == .step

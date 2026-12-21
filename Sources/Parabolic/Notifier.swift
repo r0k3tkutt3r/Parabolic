@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import UserNotifications
 import ParabolicKit
@@ -32,7 +33,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func post(_ alert: AgentAlert) {
-        guard !NSApp.isActive, settings.notifyOn.contains(alert.kind) else { return }
+        if NSApp.isActive {
+            // Agent alerts arrive on requests and turn endings, independent of transcript updates.
+            AccessibilityNotification.Announcement("\(alert.title). \(alert.body)").post()
+            return
+        }
+        guard settings.notifyOn.contains(alert.kind) else { return }
         let id = alert.agentID.raw.uuidString
         let content = UNMutableNotificationContent()
         content.title = alert.title
