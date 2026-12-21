@@ -183,10 +183,11 @@ import Testing
 
     @Test func theWaitMovesToWhicheverResetsFirst() async throws {
         let pair = try Pair()
-        pair.store.usage.block(.codex, until: .now + 0.3)
         let agent = pair.agent()
         agent.send("go")
         await eventually({ agent.record.sessionID == "held" }, "Claude works")
+        // Only now, so a slow start can't use up the wait.
+        pair.store.usage.block(.codex, until: .now + 0.3)
         pair.store.injectLimit(on: .claude, until: .now + 60)
         #expect(agent.status == .waitingForReset, "Codex hasn't reset yet, so no switch")
         await eventually({ sends(pair.codex).count == 1 }, "Codex reset first")
