@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The window's panes: a tree of row and column splits whose leaves are panes, one of them focused.
@@ -5,6 +6,12 @@ import Foundation
 /// the width equally instead of nesting halves.
 public struct PaneLayout: Codable, Equatable, Sendable {
     public static let maxPanes = 4
+    /// The least room a pane is useful in: its header, a few lines of transcript, the message box and
+    /// its controls with the permission scope in words.
+    public static let minPaneSize = CGSize(width: 270, height: 220)
+    /// Between panes, and around them when there are several.
+    public static let gap: CGFloat = 6
+    public static let minSidePanelWidth: CGFloat = 280
 
     public enum Axis: String, Codable, Sendable {
         /// Side by side.
@@ -178,7 +185,105 @@ public struct PaneLayout: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: Fitting the window
+
+extension PaneLayout {
+    public enum SplitRefusal: Equatable, Sendable { case paneLimit, noRoom }
+
+    /// What the saved arrangement takes with every pane at its minimum.
+    public var minimumSize: CGSize { root.minimumSize }
+
+    /// Where each pane goes in a grid of `size`: as saved when every pane gets its minimum. Otherwise
+    /// side-by-side splits that don't fit are stacked, and if that's too tall, the panes are regrouped
+    /// into columns in reading order. The saved layout is never changed, so more room brings it back.
+    public func frames(in size: CGSize) -> [UUID: CGRect] {
+        let bounds = CGRect(origin: .zero, size: size)
+        var best = root.frames(in: bounds, stacking: false)
+        var bestFit = Self.fit(best)
+        let ids = panes.map(\.id)
+        let others = [root.frames(in: bounds, stacking: true)]
+            + (1...ids.count).reversed().map { Self.columns(ids, count: $0, in: bounds) }
+        for candidate in others where bestFit < 1 {
+            let fit = Self.fit(candidate)
+            if fit > bestFit { (best, bestFit) = (candidate, fit) }
+        }
+        return best
+    }
+
+    /// Why the focused pane can't be split that way in a grid of `size`, or nil if it can. The result has
+    /// to fit as asked: a split to the right that would only fit stacked is refused. nil size is unknown.
+    public func splitRefusal(_ axis: Axis, in size: CGSize?) -> SplitRefusal? {
+        guard canSplit else { return .paneLimit }
+        guard let size else { return nil }
+        var split = self
+        split.split(axis, content: .newChat(folder: nil))
+        let needed = split.minimumSize
+        return needed.width <= size.width && needed.height <= size.height ? nil : .noRoom
+    }
+
+    /// Whether the side panel gives up its place so side-by-side panes keep their width. `detailWidth`
+    /// is the panes and the panel together. A few points of play stop it flickering at the boundary.
+    public func hidesSidePanel(detailWidth: CGFloat, isHidden: Bool) -> Bool {
+        let padding = panes.count > 1 ? 2 * Self.gap : 0
+        let needed = minimumSize.width + padding + Self.minSidePanelWidth
+        return detailWidth < (isHidden ? needed : needed - 8)
+    }
+
+    /// 1 when every pane has its minimum, less by how far the tightest one falls short.
+    private static func fit(_ frames: [UUID: CGRect]) -> CGFloat {
+        frames.values.map { min($0.width / minPaneSize.width, $0.height / minPaneSize.height, 1) }.min() ?? 1
+    }
+
+    /// The panes in `count` columns, filled in order, the later columns taking any extra.
+    private static func columns(_ ids: [UUID], count: Int, in bounds: CGRect) -> [UUID: CGRect] {
+        var frames: [UUID: CGRect] = [:]
+        var rest = ids[...]
+        for (index, column) in bounds.divided(along: .row, into: count).enumerated() {
+            let taken = rest.prefix(rest.count / (count - index))
+            rest = rest.dropFirst(taken.count)
+            for (id, frame) in zip(taken, column.divided(along: .column, into: taken.count)) { frames[id] = frame }
+        }
+        return frames
+    }
+}
+
+extension CGRect {
+    /// Equal parts side by side or stacked, a gap between each.
+    fileprivate func divided(along axis: PaneLayout.Axis, into count: Int) -> [CGRect] {
+        let gaps = PaneLayout.gap * CGFloat(count - 1)
+        let part = ((axis == .row ? width : height) - gaps) / CGFloat(count)
+        return (0..<count).map { index in
+            let offset = CGFloat(index) * (part + PaneLayout.gap)
+            return axis == .row ? CGRect(x: minX + offset, y: minY, width: part, height: height)
+                                : CGRect(x: minX, y: minY + offset, width: width, height: part)
+        }
+    }
+}
+
 extension PaneLayout.Node {
+    /// Children share a split equally, so each needs as much as the neediest.
+    fileprivate var minimumSize: CGSize {
+        guard case .split(let axis, let children) = self else { return PaneLayout.minPaneSize }
+        let sizes = children.map(\.minimumSize)
+        let width = sizes.map(\.width).max() ?? 0, height = sizes.map(\.height).max() ?? 0
+        let count = CGFloat(children.count), gaps = PaneLayout.gap * (count - 1)
+        return axis == .row ? CGSize(width: width * count + gaps, height: height)
+                            : CGSize(width: width, height: height * count + gaps)
+    }
+
+    /// With `stacking`, a row split too narrow for its children is stacked instead.
+    fileprivate func frames(in rect: CGRect, stacking: Bool) -> [UUID: CGRect] {
+        switch self {
+        case .pane(let pane):
+            return [pane.id: rect]
+        case .split(let own, let children):
+            let axis: PaneLayout.Axis = stacking && rect.width < minimumSize.width ? .column : own
+            return zip(children, rect.divided(along: axis, into: children.count)).reduce(into: [:]) { frames, child in
+                frames.merge(child.0.frames(in: child.1, stacking: stacking)) { $1 }
+            }
+        }
+    }
+
     fileprivate func inserting(_ new: PaneLayout.Pane, after id: UUID, along axis: PaneLayout.Axis) -> Self {
         switch self {
         case .pane(let pane):

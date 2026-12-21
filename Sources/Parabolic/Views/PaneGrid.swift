@@ -6,11 +6,32 @@ extension EnvironmentValues {
     /// The pane this view sits in is the focused one: its composer holds the keyboard and its
     /// shortcuts are live.
     @Entry var isFocusedPane = true
+    /// The height of the pane's content, so what floats over it or sits under it can fit.
+    @Entry var paneHeight = CGFloat.infinity
+}
+
+/// The coordinate space of a pane's content.
+let paneSpace = "pane"
+
+/// The room the panes have on screen, kept so a split that wouldn't fit is refused before it happens.
+@Observable @MainActor final class PaneRoom {
+    static let shared = PaneRoom()
+    var grid: CGSize?
 }
 
 extension AgentStore {
+    /// Why the focused pane can't be split that way, in words for its menu item; nil if it can.
+    func splitRefusal(_ axis: PaneLayout.Axis) -> String? {
+        switch layout.splitRefusal(axis, in: PaneRoom.shared.grid) {
+        case .paneLimit: "\(PaneLayout.maxPanes) pane limit"
+        case .noRoom: shownPanel == nil ? "no room" : "no room beside the side panel"
+        case nil: nil
+        }
+    }
+
     /// A new pane opens as a new chat in the focused agent's project.
     func split(_ axis: PaneLayout.Axis) {
+        guard splitRefusal(axis) == nil else { return }
         arrange { $0.split(axis, content: .newChat(folder: folder(of: $0.focused.content))) }
     }
 
@@ -35,25 +56,37 @@ extension AgentStore {
     }
 }
 
-/// The panes, split as the layout says.
+/// The panes, split as the layout says, rearranged while the window is too small for that. They are one
+/// flat list placed by frame, so no rearranging recreates a pane and its message box.
 struct PaneGrid: View {
-    let node: PaneLayout.Node
-    static let gap: CGFloat = 6
+    let layout: PaneLayout
 
     var body: some View {
-        switch node {
-        case .pane(let pane):
-            PaneView(pane: pane)
-        case .split(let axis, let children):
-            let stack = axis == .row ? AnyLayout(HStackLayout(spacing: Self.gap))
-                                     : AnyLayout(VStackLayout(spacing: Self.gap))
-            stack {
-                ForEach(children) { child in
-                    // Zero minimums: panes share the space equally and clip, whatever their content asks for.
-                    PaneGrid(node: child)
-                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                }
+        PaneFrames(layout: layout) {
+            ForEach(layout.panes) { pane in
+                PaneView(pane: pane).layoutValue(key: PaneKey.self, value: pane.id)
             }
+        }
+    }
+}
+
+private nonisolated struct PaneKey: LayoutValueKey {
+    static let defaultValue: UUID? = nil
+}
+
+private struct PaneFrames: SwiftUI.Layout {
+    let layout: PaneLayout
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: SwiftUI.LayoutSubviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: SwiftUI.LayoutSubviews, cache: inout ()) {
+        let frames = layout.frames(in: bounds.size)
+        for subview in subviews {
+            guard let frame = subview[PaneKey.self].flatMap({ frames[$0] }) else { continue }
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
         }
     }
 }
@@ -72,6 +105,7 @@ private struct PaneView: View {
     private var isSplit: Bool { store.layout.panes.count > 1 }
     private var isFocused: Bool { store.layout.focusedID == pane.id }
     private var session: AgentSession? { pane.agent.flatMap(store.session) }
+    @State private var contentHeight = CGFloat.infinity
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: isSplit ? 10 : 0, style: .continuous)
@@ -81,8 +115,13 @@ private struct PaneView: View {
                 // Not the whole pane: switching to raw output keeps the transcript's place and the draft.
                 .id(PaneIdentity(pane: pane.id, content: pane.content))
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .coordinateSpace(.named(paneSpace))
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                .environment(\.paneHeight, contentHeight)
                 .clipped()
         }
+        // Zero minimums: a pane takes the frame it is given and clips, whatever its content asks for.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .environment(\.isFocusedPane, isFocused)
         .background(theme[.surface])
         .clipShape(shape)
@@ -153,6 +192,8 @@ private struct PaneHeader: View {
             if let session {
                 let state = session.displayState(verb: session.activityVerb(enabled: settings.showsClaudeVerbs))
                 AgentAvatar(harness: session.record.harness, state: state, isUnread: session.hasUnreadDot, size: 18)
+                    // A transcript below already animates the same work; one moving indicator is enough.
+                    .transformEnvironment(\.motion) { if pane.agent != nil { $0.reduced = true } }
                 title(session.record.name)
                 if showsState { StateText(state: state, agent: session.id) }
             } else {

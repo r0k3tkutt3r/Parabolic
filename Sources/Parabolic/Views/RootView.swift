@@ -7,23 +7,36 @@ struct RootView: View {
     @Environment(\.theme) private var theme
     @Environment(AppSettings.self) private var settings
     @State private var rename = RenameDraft()
+    @State private var columns = NavigationSplitViewVisibility.all
+    @State private var windowWidth: CGFloat = 0
+    @State private var sidebarWidth: CGFloat = 0
+    /// The panes are too wide for the side panel to sit beside them. It stays asked for and returns with room.
+    @State private var panelYields = false
+    @State private var explainsPanel = false
+
+    /// The panes and the side panel together. Measured from outside them, so hiding the panel can't change it.
+    private var detailWidth: CGFloat { windowWidth - (columns == .detailOnly ? 0 : sidebarWidth) }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             SidebarView(selection: selection) { startNewChat(in: $0) }
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarWidth = $0 }
         } detail: {
             let isSplit = store.layout.panes.count > 1
             // Window-wide notices go above the panes.
             VStack(spacing: 0) {
-                PaneGrid(node: store.layout.root)
-                    .padding(isSplit ? PaneGrid.gap : 0)
+                PaneGrid(layout: store.layout)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { PaneRoom.shared.grid = $0 }
+                    .padding(isSplit ? PaneLayout.gap : 0)
                     .safeAreaInset(edge: .top, spacing: 0) { NotificationPrompt() }
             }
             .background { theme[isSplit ? .sidebar : .surface].ignoresSafeArea() }
-            .inspector(isPresented: Binding(get: { store.shownPanel != nil }, set: { if !$0 { store.show(nil) } })) {
+            // Hiding it to make room isn't the user closing it.
+            .inspector(isPresented: Binding(get: { store.shownPanel != nil && !panelYields },
+                                            set: { if !$0 && !panelYields { store.show(nil) } })) {
                 SidePanelView()
-                    .inspectorColumnWidth(min: 280, ideal: 320, max: 1000)
+                    .inspectorColumnWidth(min: PaneLayout.minSidePanelWidth, ideal: 320, max: 1000)
             }
             .navigationTitle(store.title(of: store.layout.focused.content))
             .navigationSubtitle(store.panelFolder?.lastPathComponent ?? "")
@@ -40,16 +53,33 @@ struct RootView: View {
                         store.show(store.shownPanel == nil ? .tools : nil)
                     }
                     .help("\(store.shownPanel == nil ? "Show" : "Hide") Side Panel (\(KeyboardShortcut.sidePanel.symbols))")
+                    .popover(isPresented: $explainsPanel, arrowEdge: .bottom) {
+                        Text("No room for the side panel beside these panes. It appears when you widen the window or close a pane.")
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(12)
+                            .frame(width: 260)
+                    }
                 }
             }
         }
         // With the side panel open, still room for a conversation beside it.
         .frame(minWidth: store.shownPanel == nil ? 820 : 960, minHeight: 520)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .onChange(of: detailWidth) { fitSidePanel() }
+        .onChange(of: store.layout) { fitSidePanel() }
+        // Asked for while there's no room, by the button, a menu or a change card: say so.
+        .onChange(of: store.shownPanel) { old, new in explainsPanel = old == nil && new != nil && panelYields }
         .environment(\.requestRename, RenameRequest { startRename($0) })
         .renameAlert($rename)
         .focusedSceneValue(\.renameAgent, RenameAgentAction { id in if let session = store.session(id) { startRename(session) } })
         .focusedSceneValue(\.newAgent, NewAgentAction { startNewChat(in: nil) })
         .focusedSceneValue(store)
+    }
+
+    private func fitSidePanel() {
+        guard detailWidth > 0 else { return }
+        panelYields = store.layout.hidesSidePanel(detailWidth: detailWidth, isHidden: panelYields)
+        if !panelYields { explainsPanel = false }
     }
 
     private var focused: AgentSession? { store.layout.focusedAgent.flatMap(store.session) }

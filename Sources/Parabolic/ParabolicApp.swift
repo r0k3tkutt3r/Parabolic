@@ -165,12 +165,10 @@ private struct PaneCommands: View {
             .keyboardShortcut("j")
             .disabled((store?.agentsNeedingInput ?? 0) == 0)
         Divider()
-        Button("Split Right") { store?.split(.row) }
+        splitButton("Split Right", .row)
             .keyboardShortcut("d")
-            .disabled(store?.layout.canSplit != true)
-        Button("Split Down") { store?.split(.column) }
+        splitButton("Split Down", .column)
             .keyboardShortcut("d", modifiers: [.command, .shift])
-            .disabled(store?.layout.canSplit != true)
         Button("Close Pane") { closePane() }
             .keyboardShortcut("w")
         Divider()
@@ -198,6 +196,13 @@ private struct PaneCommands: View {
             if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
         }
         .disabled(store?.availability(of: .sendOutput).isAvailable != true)
+    }
+
+    /// A split that isn't possible says why in its title.
+    private func splitButton(_ title: String, _ axis: PaneLayout.Axis) -> some View {
+        let refusal = store?.splitRefusal(axis)
+        return Button(refusal.map { "\(title) (\($0))" } ?? title) { store?.split(axis) }
+            .disabled(store == nil || refusal != nil)
     }
 
     /// The last pane closes the window, as ⌘W does everywhere else.
