@@ -29,16 +29,18 @@ public struct TurnChanges: Equatable, Sendable {
             if card.activity == .editing, card.result?.isError == false { edits.append(card) }
             card.children.forEach(collect)
         }
-        for entry in entries {
+        func visit(_ entry: TranscriptEntry) {
             switch entry {
             case .item(.tool(let card)): collect(card)
             case .toolGroup(let cards), .planUpdates(let cards): cards.forEach(collect)
+            case .steps(let steps): steps.entries.forEach(visit)
             case .item(.turnEnd), .item(.failure):
                 if !edits.isEmpty { turns[entry.id] = TurnChanges(edits: edits) }
                 edits = []
             default: break
             }
         }
+        entries.forEach(visit)
         return turns
     }
 

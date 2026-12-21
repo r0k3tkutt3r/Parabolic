@@ -45,6 +45,19 @@ import Testing
         #expect(turns["t"]?.files.map(\.path) == ["/p/a", "/p/b", "/p/c"])
     }
 
+    @Test func completedTurnListsEditsEvenWhenStepsAreFolded() throws {
+        let steps = try #require(StepRun([
+            edit("1", "/p/a"),
+            .toolGroup([
+                ToolCard(call: ToolCall(id: "2", name: "Edit",
+                                        inputJSON: #"{"file_path":"/p/b"}"#, summary: ""),
+                         result: ToolResult(output: "", isError: false)),
+            ]),
+        ]))
+        let turns = TurnChanges.byEndRow(of: [.steps(steps), end("t")])
+        #expect(turns["t"]?.files.map(\.path) == ["/p/a", "/p/b"])
+    }
+
     @Test func countsComeFromTheDiffsThatCameWithTheEdits() {
         let turns = TurnChanges.byEndRow(of: [
             patch("1", [("/p/new", "add", "one\ntwo\n"), ("/p/old", "delete", "gone\n")]),
