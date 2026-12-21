@@ -10,6 +10,8 @@ struct SuggestionList: View {
     let rows: [SuggestionRow]
     let selectedID: String?
     let label: String
+    /// The room there is for it; it scrolls within that, and always shows at least one row.
+    var maxHeight = CGFloat.infinity
     let onPick: (SuggestionRow) -> Void
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
@@ -26,7 +28,8 @@ struct SuggestionList: View {
             ScrollView { rowList }
                 .onChange(of: selectedID) { if let selectedID { proxy.scrollTo(selectedID) } }
         }
-        .frame(height: CGFloat(min(rows.count, Self.maxRows)) * rowHeight + 2 * Self.inset)
+        .frame(height: max(min(CGFloat(min(rows.count, Self.maxRows)) * rowHeight + 2 * Self.inset, maxHeight),
+                           rowHeight + 2 * Self.inset))
         .background(theme[.composer], in: shape)
         .overlay(shape.strokeBorder(theme[.cardStroke]))
         .clipShape(shape)
@@ -53,7 +56,7 @@ struct SuggestionList: View {
                     .padding(.horizontal, 10)
                     .frame(height: rowHeight)
                     .background(theme[.userBubble].opacity(isSelected ? 1 : 0),
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

@@ -143,7 +143,10 @@ final class SendingTextView: NSTextView {
 
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
-    @State private var measuredHeight: CGFloat?
+    /// The box's height as last measured, held by the composer so it can animate the change.
+    @Binding var height: CGFloat?
+    /// Where the box stops growing and scrolls.
+    var maxHeight: CGFloat = 220
     let font: NSFont
     let textColor: NSColor
     let returnSends: Bool
@@ -163,7 +166,6 @@ struct ComposerTextView: NSViewRepresentable {
 
     static let horizontalInset: CGFloat = 4
     static let verticalInset: CGFloat = 6
-    private static let maxHeight: CGFloat = 220
 
     private var minimumHeight: CGFloat {
         ceil(font.ascender - font.descender + font.leading) + 2 * Self.verticalInset
@@ -232,6 +234,10 @@ struct ComposerTextView: NSViewRepresentable {
         textView.reviewRequest = reviewRequest
         textView.onSuggestionKey = onSuggestionKey
         textView.returnSends = returnSends
+        if coordinator.appliedMaxHeight != maxHeight {
+            coordinator.appliedMaxHeight = maxHeight
+            coordinator.scheduleHeightUpdate(for: textView)
+        }
         let gainedFocus = wantsFocus && !textView.wantsFocus
         textView.wantsFocus = wantsFocus
         if gainedFocus || requestsFocus { textView.takeFocus() }
@@ -260,13 +266,14 @@ struct ComposerTextView: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 400
-        return CGSize(width: width, height: measuredHeight ?? min(minimumHeight, Self.maxHeight))
+        return CGSize(width: width, height: height ?? min(minimumHeight, maxHeight))
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerTextView
         var isUpdating = false
         var appliedCaretID: UUID?
+        var appliedMaxHeight: CGFloat?
         private var heightUpdateScheduled = false
 
         init(_ parent: ComposerTextView) { self.parent = parent }
@@ -285,12 +292,12 @@ struct ComposerTextView: NSViewRepresentable {
                 layout.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout, .ensuresExtraLineFragment]) { fragment in
                     let bottom = fragment.layoutFragmentFrame.maxY + 2 * ComposerTextView.verticalInset
                     contentHeight = max(contentHeight, ceil(bottom))
-                    return contentHeight <= ComposerTextView.maxHeight
+                    return contentHeight <= parent.maxHeight
                 }
-                let overflows = contentHeight > ComposerTextView.maxHeight
+                let overflows = contentHeight > parent.maxHeight
                 if scrollView.hasVerticalScroller != overflows { scrollView.hasVerticalScroller = overflows }
-                let height = min(contentHeight, ComposerTextView.maxHeight)
-                if parent.measuredHeight != height { parent.measuredHeight = height }
+                let height = min(contentHeight, parent.maxHeight)
+                if parent.height != height { parent.height = height }
             }
         }
 

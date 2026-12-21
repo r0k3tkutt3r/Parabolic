@@ -4,18 +4,21 @@ import ParabolicKit
 /// The agent's own checklist, pinned above the message box while it has work left.
 struct TodoChecklist: View {
     let todos: [TodoItem]
-    @State private var isExpanded = true
+    /// nil until the user chooses: open where the pane has room for it.
+    @State private var chosenExpanded: Bool?
+    @Environment(\.paneHeight) private var paneHeight
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
     @Environment(\.motion) private var motion
 
+    private var isExpanded: Bool { chosenExpanded ?? (paneHeight >= 420) }
     private var done: Int { todos.count { $0.status == .completed } }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(motion.spring) { isExpanded.toggle() }
+                withAnimation(motion.ease) { chosenExpanded = !isExpanded }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "checklist")
@@ -43,13 +46,12 @@ struct TodoChecklist: View {
                     .transition(.opacity)
             }
         }
-        .background(theme[.cardFill], in: shape)
+        // Opaque, as the transcript scrolls under it; the hairline alone marks its edge.
+        .background(theme[.surface], in: shape)
         .overlay(shape.strokeBorder(theme[.cardStroke]))
         .clipShape(shape)
-        .padding(.horizontal, Layout.columnPadding - 8)
         .padding(.top, 6)
-        .frame(maxWidth: Layout.columnWidth)
-        .frame(maxWidth: .infinity)
+        .composerColumn()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Checklist")
     }
@@ -61,10 +63,13 @@ struct TodoChecklist: View {
             }
         }
         .padding(6)
+        // In a short pane the list gets what the message box leaves, down to a row or two.
+        let height = min(180, max(40, paneHeight - 260))
         return ViewThatFits(in: .vertical) {
             rows
-            ScrollView { rows }.frame(maxHeight: 180)
+            ScrollView { rows }
         }
+        .frame(maxHeight: height)
     }
 }
 
@@ -88,7 +93,7 @@ private struct TodoRow: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .background(theme[.accent].opacity(item.status == .inProgress ? 0.12 : 0),
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityValue(item.status == .completed ? "Done" : item.status == .inProgress ? "In progress" : "To do")
     }

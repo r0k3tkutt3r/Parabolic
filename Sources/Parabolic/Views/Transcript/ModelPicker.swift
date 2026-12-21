@@ -38,8 +38,9 @@ struct ModelPickerButton: View {
     let choice: ModelChoice
     let isDisabled: Bool
     @Binding var isPresented: Bool
+    @State private var isHovered = false
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.motion) private var motion
     @Environment(\.isFocusedPane) private var isFocusedPane
 
     private static let anchorWidth: CGFloat = 56
@@ -48,27 +49,24 @@ struct ModelPickerButton: View {
         Button {
             isPresented.toggle()
         } label: {
-            HStack(spacing: 4) {
+            ComposerControlLabel(isHighlighted: isPresented || isHovered) {
                 if choice.fastMode {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(theme[.approvalTint])
+                        .accessibilityLabel("Fast mode")
                 }
-                Text(choice.summary)
-                    .font(type.caption.weight(.medium))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
+                Text(choice.summary).lineLimit(1)
+                ComposerDisclosure()
             }
-            .foregroundStyle(theme[.textSecondary])
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(theme[isPresented ? .userBubble : .cardFill].opacity(isPresented ? 1 : 0), in: Capsule())
-            .contentShape(Capsule())
         }
+        .onHover { isHovered = $0 }
+        .animation(motion.ease, value: isHovered)
+        .accessibilityLabel("Model: \(choice.summary)\(choice.fastMode ? ", fast mode" : "")")
         .buttonStyle(.plain)
         .keyboardShortcut(isFocusedPane ? KeyboardShortcut("i", modifiers: .command) : nil)
         .disabled(isDisabled)
-        .help(isDisabled ? "Change the model once this turn ends" : "Model, effort and fast mode (⌘I)")
+        .help(isDisabled ? "\(choice.summary). Change the model once this turn ends" : "\(choice.summary). Model, effort and fast mode (⌘I)")
         // Anchored to a fixed strip at the leading edge: the label widens as the effort changes,
         // and a popover on the whole button would slide with its center.
         .background(alignment: .leading) {
@@ -330,7 +328,7 @@ struct PickerRow<Label: View, Trailing: View>: View {
             .font(.body)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(theme[.userBubble].opacity(hovering ? 1 : 0), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(theme[.userBubble].opacity(hovering ? 1 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(.rect)
             .padding(.horizontal, 4)
         }

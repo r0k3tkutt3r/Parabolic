@@ -14,29 +14,27 @@ struct PermissionChoice {
 struct PermissionPickerButton: View {
     let choice: PermissionChoice
     @State private var isPresented = false
+    @State private var isHovered = false
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.motion) private var motion
     @Environment(\.isFocusedPane) private var isFocusedPane
 
     var body: some View {
         Button {
             isPresented.toggle()
         } label: {
-            HStack(spacing: 4) {
+            ComposerControlLabel(isHighlighted: isPresented || isHovered) {
                 Image(systemName: choice.current.symbol)
                     .font(.system(size: 10, weight: .semibold))
+                // A mode that asks less reads stronger; its symbol and words say which.
                 Text(choice.harness.label(for: choice.current))
-                    .font(type.caption.weight(.medium))
                     .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(theme[choice.current == .default ? .textSecondary : .textPrimary])
+                ComposerDisclosure()
             }
-            .foregroundStyle(theme[choice.current == .default ? .textSecondary : .accent])
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(theme[.userBubble].opacity(isPresented ? 1 : 0), in: Capsule())
-            .contentShape(Capsule())
         }
+        .onHover { isHovered = $0 }
+        .animation(motion.ease, value: isHovered)
         .buttonStyle(.plain)
         .keyboardShortcut(isFocusedPane ? KeyboardShortcut("m", modifiers: [.command, .shift]) : nil)
         .disabled(choice.isLocked)

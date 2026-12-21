@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import ParabolicKit
 
 struct ComposerView: View {
@@ -38,14 +39,22 @@ struct ComposerView: View {
     /// Escape hides the suggestions until the text changes.
     @State private var hidesSuggestions = false
     @State private var hasRoomForHint = true
+    @State private var isAttaching = false
+    @State private var editorHeight: CGFloat?
+    /// The room above the box in its pane, which the suggestions have to fit in.
+    @State private var roomAbove = CGFloat.infinity
     @Environment(AppSettings.self) private var settings
     @Environment(CommandLibrary.self) private var commands
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
     @Environment(\.glass) private var glass
     @Environment(\.sendKey) private var sendKey
     @Environment(\.motion) private var motion
     @Environment(\.isFocusedPane) private var isFocusedPane
+    @Environment(\.paneHeight) private var paneHeight
+
+    private static let inset: CGFloat = 16
 
     private var text: String {
         get { draft.text }
@@ -145,17 +154,17 @@ struct ComposerView: View {
         return commandRows + skillRows
     }
 
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let suggestions = suggestions
-        let rows = suggestions.map(\.row)
-        let selection = rows.firstIndex { $0.id == highlighted } ?? rows.indices.first
+    /// The prompt and its controls, inside the composer's surface.
+    private func box(_ suggestions: [Suggestion], selection: Int?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if !attachments.isEmpty {
                 AttachmentRow(attachments: attachments) { attachment in attachments.removeAll { $0 == attachment } }
-                    .padding(.horizontal, ComposerTextView.horizontalInset)
+                    .padding(.horizontal, Self.inset)
             }
-            ComposerTextView(text: Binding(get: { draft.text }, set: { draft.text = $0 }), font: type.transcript.nsFont(monospaced: false),
+            ComposerTextView(text: Binding(get: { draft.text }, set: { draft.text = $0 }), height: $editorHeight,
+                             // A short pane keeps most of itself for the transcript.
+                             maxHeight: max(32, min(220, paneHeight * 0.3)),
+                             font: type.transcript.nsFont(monospaced: false),
                              textColor: NSColor(theme[.textPrimary]), returnSends: sendKey == .returnKey,
                              onSend: send, onBacktab: onBacktab, reviewRequest: attachments.isEmpty ? reviewRequest : nil,
                              onSuggestionKey: selection.map { index in { press($0, in: suggestions, at: index) } },
@@ -173,36 +182,31 @@ struct ComposerView: View {
                             .allowsHitTesting(false)
                     }
                 }
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    if let harness {
-                        if let onSwitchHarness {
-                            Button(action: onSwitchHarness) { HarnessBadge(kind: harness, isSwitchable: true) }
-                                .buttonStyle(.plain)
-                                .help("Switch to \(harness.next.displayName)")
-                        } else {
-                            HarnessBadge(kind: harness)
-                        }
-                    }
-                    if let model { ModelPickerButton(choice: model, isDisabled: isWorking, isPresented: $isPickingModel) }
-                    if let permission { PermissionPickerButton(choice: permission) }
+            // The text view and its line padding supply the rest of the inset.
+            .padding(.horizontal, Self.inset - ComposerTextView.horizontalInset - 5)
+            ComposerControls {
+                configuration
+                Group {
+                    if let permission { PermissionPickerButton(choice: permission) } else { Color.clear.frame(width: 0, height: 0) }
                 }
-                .lineLimit(1)
-                Spacer(minLength: 0)
-                if hasInput, hasRoomForHint {
-                    Text("\(sendKey.glyph) to \(isWorking ? "steer" : "send")")
-                        .font(type.caption)
-                        .foregroundStyle(theme[.textTertiary])
-                        .transition(.opacity)
-                }
-                actionButtons
+                actions
             }
-            .animation(motion.spring, value: isWorking)
-            .animation(motion.spring, value: hasInput)
+            // The buttons pad their own labels, so their text starts at the inset too.
+            .padding(.leading, Self.inset - controlPadding)
+            .padding(.trailing, Self.inset)
         }
-        .padding(.horizontal, 10)
         .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.bottom, 10)
+    }
+
+    var body: some View {
+        let suggestions = suggestions
+        let rows = suggestions.map(\.row)
+        let selection = rows.firstIndex { $0.id == highlighted } ?? rows.indices.first
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        box(suggestions, selection: selection)
+            .animation(motion.ease, value: editorHeight)
+        .animation(motion.ease, value: attachments)
         .composerSurface(glass, shape: shape, theme: theme)
         .overlay {
             shape.strokeBorder(theme[.accent], lineWidth: 2)
@@ -210,14 +214,18 @@ struct ComposerView: View {
                 .allowsHitTesting(false)
         }
         .dropDestination(for: URL.self) { urls, _ in attach(urls) } isTargeted: { isDropTarget = $0 }
+        .fileImporter(isPresented: $isAttaching, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { attach(urls) }
+        }
         // A narrow pane has room for the controls only.
         .onGeometryChange(for: Bool.self) { [size = type.transcript.size] in $0.size.width > size * 36 } action: { hasRoomForHint = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(paneSpace)).minY } action: { roomAbove = $0 }
         .overlay(alignment: .top) {
             // Zero height at the top edge, so the list grows up from there.
             Color.clear.frame(height: 0).overlay(alignment: .bottom) {
                 if let selection {
                     SuggestionList(rows: rows, selectedID: rows[selection].id,
-                                   label: suggestionLabel) { row in
+                                   label: suggestionLabel, maxHeight: paneHeight.isFinite ? roomAbove - 16 : .infinity) { row in
                         if let index = rows.firstIndex(where: { $0.id == row.id }) { pick(suggestions[index]) }
                     }
                     .padding(.bottom, 8)
@@ -253,11 +261,9 @@ struct ComposerView: View {
             highlighted = nil
             hidesSuggestions = false
         }
-        .padding(.horizontal, Layout.columnPadding - 8)
-        .padding(.bottom, 14)
         .padding(.top, 6)
-        .frame(maxWidth: Layout.columnWidth)
-        .frame(maxWidth: .infinity)
+        .padding(.bottom, paneHeight < 360 ? 8 : 14)
+        .composerColumn()
     }
 
     private var suggestionLabel: String {
@@ -271,33 +277,77 @@ struct ComposerView: View {
         return isWorking ? "Steer the current task" : "Message"
     }
 
-    @ViewBuilder private var actionButtons: some View {
-        if isWorking {
-            Button(action: onStop) {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 11, weight: .bold))
-                    .frame(width: 28, height: 28)
-                    .foregroundStyle(theme[.textPrimary])
-                    .background(theme[.cardStroke], in: Circle())
+    /// Attach, the harness and the model, which lead the controls.
+    private var configuration: some View {
+        HStack(spacing: 4) {
+            Button { isAttaching = true } label: {
+                ComposerControlLabel { Image(systemName: "paperclip") }
             }
             .buttonStyle(.plain)
-            .help("Stop")
-            .transition(.scale.combined(with: .opacity))
+            .help("Attach files")
+            .accessibilityLabel("Attach files")
+            if let harness {
+                Group {
+                    if let onSwitchHarness {
+                        Button(action: onSwitchHarness) { HarnessBadge(kind: harness, isSwitchable: true) }
+                            .buttonStyle(.plain)
+                            .help("Switch to \(harness.next.displayName)")
+                    } else {
+                        HarnessBadge(kind: harness)
+                    }
+                }
+                // The model's name gives way first.
+                .layoutPriority(1)
+            }
+            if let model { ModelPickerButton(choice: model, isDisabled: isWorking, isPresented: $isPickingModel) }
         }
-        if !isWorking || hasInput {
+        .lineLimit(1)
+    }
+
+    /// Stop and Send at the trailing edge. Stop's place and the hint's are held while they're away, so
+    /// nothing moves as a turn starts or typing begins.
+    private var actions: some View {
+        let isEnabled = hasInput && canSend
+        return HStack(spacing: 8) {
+            if hasRoomForHint {
+                Text("\(sendKey.glyph) to \(isWorking ? "steer" : "send")")
+                    .font(chrome.caption)
+                    .foregroundStyle(theme[.textTertiary])
+                    .opacity(hasInput ? 1 : 0)
+                    .accessibilityHidden(!hasInput)
+            }
+            if isWorking {
+                Button(action: onStop) {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .frame(width: 28, height: 28)
+                        .foregroundStyle(theme[.textPrimary])
+                        .background(theme[.cardStroke], in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Stop")
+                .accessibilityLabel("Stop")
+            } else {
+                Color.clear.frame(width: 28, height: 28)
+            }
             Button(action: send) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 13, weight: .bold))
                     .frame(width: 28, height: 28)
-                    .foregroundStyle(theme[.composer])
-                    .background(theme[!hasInput || !canSend ? .textTertiary : .accent], in: Circle())
+                    .foregroundStyle(theme[isEnabled ? .onAccent : .textTertiary])
+                    .background(theme[.accent].opacity(isEnabled ? 1 : 0), in: Circle())
+                    .overlay(Circle().strokeBorder(theme[.cardStroke], lineWidth: isEnabled ? 0 : 1.5))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .disabled(!hasInput || !canSend)
+            .disabled(!isEnabled)
             .help(blockedReason ?? (isWorking ? "Steer (\(sendKey.glyph))" : "Send (\(sendKey.glyph))"))
+            .accessibilityLabel(isWorking ? "Steer" : "Send")
             .accessibilityHint(blockedReason ?? "")
-            .transition(.scale.combined(with: .opacity))
         }
+        .lineLimit(1)
+        .animation(motion.ease, value: isEnabled)
     }
 
     private func send() {
@@ -365,32 +415,117 @@ struct ComposerView: View {
     }
 }
 
-/// Which harness runs the agent: a display label only.
+/// Which harness runs the agent. Switchable before the chat starts.
 struct HarnessBadge: View {
     let kind: HarnessKind
     var isSwitchable = false
     @State private var isHovered = false
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
+    @Environment(\.motion) private var motion
 
     var body: some View {
-        HStack(spacing: 5) {
-            Label(kind.displayName, systemImage: kind.symbol)
+        ComposerControlLabel(isHighlighted: isSwitchable && isHovered) {
+            Image(systemName: kind.symbol)
+            Text(kind.displayName).lineLimit(1)
             if isSwitchable {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(theme[.textTertiary])
             }
         }
-        .font(type.caption.weight(.medium))
-        .foregroundStyle(theme[isSwitchable && isHovered ? .textPrimary : .textSecondary])
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(theme[isSwitchable && isHovered ? .userBubble : .cardFill], in: Capsule())
-        .overlay(Capsule().strokeBorder(theme[.cardStroke]))
-        .contentShape(Capsule())
         .onHover { if isSwitchable { isHovered = $0 } }
+        .animation(motion.ease, value: isHovered)
     }
+}
+
+/// Inside a control, around its label.
+private let controlPadding: CGFloat = 6
+
+/// A control under the message box: a plain label, with a background only while pointed at or open.
+struct ComposerControlLabel<Content: View>: View {
+    var isHighlighted = false
+    @ViewBuilder var content: Content
+    @Environment(\.theme) private var theme
+    @Environment(\.chrome) private var chrome
+
+    var body: some View {
+        HStack(spacing: 4) { content }
+            .font(chrome.caption.weight(.medium))
+            .foregroundStyle(theme[isHighlighted ? .textPrimary : .textSecondary])
+            .padding(.horizontal, controlPadding)
+            .frame(minHeight: 24)
+            .background(theme[.userBubble].opacity(isHighlighted ? 1 : 0),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(.rect)
+    }
+}
+
+/// The disclosure mark of every control here that opens something.
+struct ComposerDisclosure: View {
+    var body: some View {
+        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+    }
+}
+
+/// The controls under the message box: one line while they fit, else the configuration above and the
+/// permission scope with Stop and Send below it. One set of views either way, so nothing is recreated.
+private nonisolated struct ComposerControls: SwiftUI.Layout {
+    /// Sets the permission scope apart from the configuration.
+    private let scopeSpacing: CGFloat = 16
+    private let spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: SwiftUI.LayoutSubviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 400
+        return CGSize(width: width, height: frames(width, subviews).map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: SwiftUI.LayoutSubviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, frames(bounds.width, subviews)) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.midY), anchor: .leading,
+                          proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    /// The configuration, the permission scope and the actions, in that order.
+    private func frames(_ width: CGFloat, _ subviews: SwiftUI.LayoutSubviews) -> [CGRect] {
+        guard subviews.count == 3 else { return [] }
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let actions = ideal[2]
+        if ideal[0].width + scopeSpacing + ideal[1].width + spacing + actions.width <= width {
+            let height = ideal.map(\.height).max() ?? 0
+            let x = [0, ideal[0].width + scopeSpacing, width - actions.width]
+            return ideal.indices.map { CGRect(x: x[$0], y: (height - ideal[$0].height) / 2, width: ideal[$0].width, height: ideal[$0].height) }
+        }
+        let first = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let scope = subviews[1].sizeThatFits(ProposedViewSize(width: max(width - actions.width - spacing, 0), height: nil))
+        let line = max(scope.height, actions.height), top = first.height + 2
+        return [CGRect(x: 0, y: 0, width: min(first.width, width), height: first.height),
+                CGRect(x: 0, y: top + (line - scope.height) / 2, width: scope.width, height: scope.height),
+                CGRect(x: width - actions.width, y: top + (line - actions.height) / 2, width: actions.width, height: actions.height)]
+    }
+}
+
+/// The message box's column, also that of what stacks on it.
+private struct ComposerColumn: ViewModifier {
+    @State private var width = Layout.columnWidth
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, Layout.columnPadding(for: width))
+            .frame(maxWidth: Layout.columnWidth)
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+extension View {
+    func composerColumn() -> some View { modifier(ComposerColumn()) }
+}
+
+extension Motion {
+    /// Hover, disclosure and the message box changing height: short, and nothing under Reduce Motion.
+    var ease: Animation? { reduced ? nil : .easeOut(duration: 0.15) }
 }
 
 private extension View {
@@ -402,7 +537,7 @@ private extension View {
         case .solid:
             background(theme[.composer], in: shape)
                 .overlay(shape.stroke(theme[.cardStroke]))
-                .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
+                .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
         }
     }
 }

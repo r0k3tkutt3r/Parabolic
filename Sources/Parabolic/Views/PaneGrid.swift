@@ -11,7 +11,7 @@ extension EnvironmentValues {
 }
 
 /// The coordinate space of a pane's content.
-let paneSpace = "pane"
+nonisolated let paneSpace = "pane"
 
 /// The room the panes have on screen, kept so a split that wouldn't fit is refused before it happens.
 @Observable @MainActor final class PaneRoom {

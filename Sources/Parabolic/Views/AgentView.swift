@@ -188,11 +188,9 @@ private struct SetAsideBar: View {
         .font(chrome.status)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(theme[.cardFill], in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme[.cardStroke]))
-        .padding(.horizontal, Layout.columnPadding - 8)
-        .frame(maxWidth: Layout.columnWidth)
-        .frame(maxWidth: .infinity)
+        .background(theme[.surface], in: RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).strokeBorder(theme[.cardStroke]))
+        .composerColumn()
     }
 }
 
