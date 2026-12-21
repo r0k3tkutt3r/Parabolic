@@ -13,13 +13,17 @@ import Testing
     @Test func thePickedProjectSurvivesSwitchingAway() {
         box.picks.settle(fallbacks: [site], hasDraft: false) { _ in true }
         box.picks.choose(app)
+        box.picks.harness = .claude
+        box.picks.model = "opus"
+        box.picks.mode = .plan
+        let selected = box.picks
         box.text = "fix the bug"
         store.follow([.init(id: pane, content: .newChat(folder: nil))],
                      to: [.init(id: pane, content: .agent(AgentID()))])
         store.follow([.init(id: pane, content: .agent(AgentID()))],
                      to: [.init(id: pane, content: .newChat(folder: nil))])
         box.picks.settle(fallbacks: [site], hasDraft: box.hasInput) { _ in true }
-        #expect(box.picks.folder == app)
+        #expect(box.picks == selected)
         #expect(box.text == "fix the bug")
     }
 
@@ -41,6 +45,12 @@ import Testing
         box.picks.choose(site)
         #expect(box.picks.folder == site)
         #expect(box.picks.lostFolder == nil)
+    }
+
+    @Test func aFallbackDoesNotChooseAProjectForAnExistingDraft() {
+        box.text = "typed before choosing a project"
+        box.picks.settle(fallbacks: [site], hasDraft: box.hasInput) { _ in true }
+        #expect(box.picks.folder == nil)
     }
 
     @Test func withNothingTypedARemovedProjectGivesWayToTheNext() {
@@ -172,9 +182,21 @@ import Testing
     @Test func anEmptyListIsUnavailableUntilReloadedAndIsNotAskedForAgainByItself() async {
         let answers = Answers()
         let catalog = catalog(answers)
-        _ = catalog.availability(for: .codex)
+        let draft = DraftBox()
+        draft.picks.choose(URL(filePath: "/work/app"))
+        draft.picks.harness = .codex
+        draft.text = "keep my draft"
+
+        func blocker() -> NewChatBlocker? {
+            NewChatReadiness(folder: draft.picks.folder, lostFolder: draft.picks.lostFolder,
+                             harness: .codex, models: catalog.availability(for: .codex),
+                             model: catalog.options(for: .codex).first?.id ?? "").blocker
+        }
+
+        #expect(blocker() == .loadingModels(.codex))
         await answers.give(.success([]))
         await settled(catalog, .codex, .unavailable(.empty))
+        #expect(blocker() == .modelsUnavailable(.codex, .empty))
         _ = catalog.options(for: .codex)
         await Task.yield()
         #expect(answers.calls == 1)
@@ -183,6 +205,8 @@ import Testing
         #expect(catalog.availability(for: .codex) == .loading)
         await answers.give(.success([gpt]))
         await settled(catalog, .codex, .ready)
+        #expect(blocker() == nil)
+        #expect(draft.text == "keep my draft")
     }
 
     @Test func aFailureSaysWhy() async {

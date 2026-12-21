@@ -78,7 +78,7 @@ struct NewChatView: View {
     private func page(_ readiness: NewChatReadiness, showsMark: Bool) -> some View {
         let isFirstProject = store.workspaces.isEmpty && folder == nil
         return VStack(spacing: 14) {
-            if showsMark { BrandMark(size: 42) }
+            if showsMark && isFirstProject { BrandMark(size: 42) }
             if isFirstProject {
                 welcome
             } else {
@@ -91,7 +91,7 @@ struct NewChatView: View {
                     .foregroundStyle(theme[.textSecondary])
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let blocker = readiness.modelBlocker { modelNotice(blocker) }
+            if folder != nil, let blocker = readiness.modelBlocker { modelNotice(blocker) }
         }
         .frame(maxWidth: 380)
     }
@@ -102,7 +102,7 @@ struct NewChatView: View {
                 .font(chrome.pageTitle)
                 .foregroundStyle(theme[.textPrimary])
                 .accessibilityAddTraits(.isHeader)
-            Text("Choose the folder it works in; it starts when you send your first message.")
+            Text("Choose a folder for the agent to work in when you send your first message.")
                 .font(chrome.name.weight(.regular))
                 .foregroundStyle(theme[.textSecondary])
             Button("Choose Folder…", action: chooseFolder)
@@ -312,8 +312,7 @@ private struct ProjectPicker: View {
                     Text(title)
                         .font(chrome.name)
                         .foregroundStyle(theme[.textPrimary])
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     if isChosen {
                         Image(systemName: "checkmark")

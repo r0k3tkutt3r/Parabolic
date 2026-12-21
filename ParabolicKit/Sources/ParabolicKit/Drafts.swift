@@ -57,13 +57,13 @@ public struct NewChatPicks: Equatable, Sendable {
         mode = nil
     }
 
-    /// Drops a project that is gone, and fills an open choice with the first fallback that exists.
+    /// Drops a project that is gone and fills an open choice only before the user starts a draft.
     public mutating func settle(fallbacks: [URL?], hasDraft: Bool, exists: (URL) -> Bool = isFolder) {
         if let folder, !exists(folder) {
             lostFolder = folder
             self.folder = nil
         }
-        guard folder == nil, lostFolder == nil || !hasDraft else { return }
+        guard folder == nil, !hasDraft else { return }
         if let fallback = fallbacks.lazy.compactMap({ $0 }).first(where: exists) { choose(fallback) }
     }
 }

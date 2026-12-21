@@ -148,6 +148,7 @@ struct ComposerTextView: NSViewRepresentable {
     let textColor: NSColor
     let returnSends: Bool
     let onSend: () -> Void
+    var onBacktab: (() -> Void)?
     let reviewRequest: (() -> Void)?
     var onSuggestionKey: ((SuggestionKey) -> Void)?
     let onAttach: ([URL]) -> Bool
@@ -173,6 +174,7 @@ struct ComposerTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let textView = SendingTextView(frame: .zero)
         textView.onSend = onSend
+        textView.onBacktab = onBacktab
         textView.onAttach = onAttach
         textView.onFileDrag = onFileDrag
         textView.reviewRequest = reviewRequest
@@ -224,6 +226,7 @@ struct ComposerTextView: NSViewRepresentable {
         coordinator.parent = self
         guard let textView = scrollView.documentView as? SendingTextView else { return }
         textView.onSend = onSend
+        textView.onBacktab = onBacktab
         textView.onAttach = onAttach
         textView.onFileDrag = onFileDrag
         textView.reviewRequest = reviewRequest

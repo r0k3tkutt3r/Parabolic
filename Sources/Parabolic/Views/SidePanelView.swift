@@ -163,7 +163,7 @@ private struct ToolList: View {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        panel.message = "Choose the folder this chat works in."
+        panel.message = "Choose the folder the agent works in."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         store.arrange { $0.set(.newChat(folder: url), in: $0.focusedID) }
     }
