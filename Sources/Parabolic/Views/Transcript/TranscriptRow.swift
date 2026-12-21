@@ -122,6 +122,7 @@ struct TranscriptRow: View, Equatable {
 
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
+    @Environment(\.motion) private var motion
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.entry == rhs.entry && lhs.context == rhs.context && lhs.isKeyTarget == rhs.isKeyTarget
@@ -160,8 +161,9 @@ struct TranscriptRow: View, Equatable {
         switch item {
         case .user(let id, let text, let attachments):
             UserMessageRow(id: id, text: text, attachments: attachments)
-        case .assistant(_, let text, _):
+        case .assistant(_, let text, let isStreaming):
             MarkdownView(text: text)
+                .environment(\.matrixDecodesText, theme.isMatrix && isStreaming && !motion.reduced)
                 .textSelection(.enabled)
         case .reasoning(_, let text, let isStreaming):
             ReasoningRow(text: text, isStreaming: isStreaming)

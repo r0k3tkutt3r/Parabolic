@@ -116,8 +116,48 @@ extension ThemeFile {
         .terminalWhite: ("#8A867B", "#D8D4CA"),
     ])
 
+    public static let matrix: ThemeFile = {
+        let colors: [ColorToken: String] = [
+            .accent: "#00FF41",
+            .onAccent: "#000000",
+            .selection: "#12351C",
+            .surface: "#000000",
+            .sidebar: "#000000",
+            .composer: "#000000",
+            .textPrimary: "#00FF41",
+            .textSecondary: "#70E88A",
+            .textTertiary: "#65B578",
+            .userBubble: "#092211",
+            .userBubbleText: "#A2FFB3",
+            .cardFill: "#000000",
+            .cardStroke: "#255C33",
+            .divider: "#194427",
+            .codeBackground: "#000000",
+            .inlineCode: "#0B2614",
+            .quoteBar: "#469A5A",
+            .approvalTint: "#FFD36D",
+            .errorTint: "#FF818A",
+            .statusIdle: "#65B578",
+            .statusWorking: "#00FF41",
+            .statusAwaiting: "#FFD36D",
+            .statusFinished: "#70E88A",
+            .statusError: "#FF818A",
+            .diffAdd: "#0B2916",
+            .diffRemove: "#301316",
+            .terminalBlack: "#255C33",
+            .terminalRed: "#FF818A",
+            .terminalGreen: "#00FF41",
+            .terminalYellow: "#FFD36D",
+            .terminalBlue: "#7EABF5",
+            .terminalMagenta: "#DA92E9",
+            .terminalCyan: "#69E8D0",
+            .terminalWhite: "#A2FFB3",
+        ]
+        return ThemeFile(name: "Matrix", colors: colors.mapValues { ColorPair(light: $0, dark: $0) })
+    }()
+
     /// In the order Settings lists them.
-    public static let builtIn = [orbit, parabolic, paper]
+    public static let builtIn = [orbit, parabolic, paper, matrix]
     /// Bump when a built-in palette changes, so unedited seeded files are rewritten once, and add the
     /// palette it replaces to `retired`, or those files read as edited.
     public static let builtInVersion = 4

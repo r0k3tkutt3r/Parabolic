@@ -15,7 +15,7 @@ private struct StyledEnvironment: ViewModifier {
             .environment(\.typography, settings.typography)
             .environment(\.chrome, ChromeFonts(size: settings.interfaceSize))
             .environment(\.motion, Motion(reduced: reducesMotion))
-            .environment(\.glass, settings.glass)
+            .environment(\.glass, theme.isMatrix ? .solid : settings.glass)
             .environment(\.sendKey, settings.sendKey)
             .controlSize(controlSize)
             .tint(theme[.accent])

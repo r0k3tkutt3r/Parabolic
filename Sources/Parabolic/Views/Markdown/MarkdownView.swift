@@ -84,7 +84,9 @@ private struct InlineText: View {
     init(_ text: AttributedString) { self.text = text }
 
     var body: some View {
-        Text(styled).fixedSize(horizontal: false, vertical: true)
+        Text(styled)
+            .modifier(MatrixDecode(source: { String(text.characters) }))
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var styled: AttributedString {
@@ -134,6 +136,7 @@ private struct CodeBlockView: View {
             Rectangle().fill(theme[.cardStroke]).frame(height: 1)
             HorizontalOverflow {
                 Text(code)
+                    .modifier(MatrixDecode(source: { code }))
                     .font(type.codeFont)
                     .foregroundStyle(theme[.textPrimary])
                     .lineSpacing(3)

@@ -30,7 +30,7 @@ import Testing
 
     @Test func aFirstLaunchListsTheBuiltInsWithNothingWrong() throws {
         let library = try library()
-        #expect(library.themes.map(\.name) == ["Orbit", "Parabolic", "Paper"])
+        #expect(library.themes.map(\.name) == ["Orbit", "Parabolic", "Paper", "Matrix"])
         #expect(library.problems.isEmpty)
     }
 
@@ -74,7 +74,7 @@ import Testing
         let library = try library()
         try lock(true)
         #expect(library.duplicate("Paper") == nil)
-        #expect(library.themes.count == 3)
+        #expect(library.themes.count == ThemeFile.builtIn.count)
         #expect(library.problems.first?.kind == .saveFailed)
         try lock(false)
     }
@@ -102,7 +102,7 @@ import Testing
         #expect(library.moveToTrash(copy))
         #expect(!library.themes.contains { $0.name == copy })
         #expect(!library.moveToTrash("Paper"))
-        #expect(library.themes.count == 3)
+        #expect(library.themes.count == ThemeFile.builtIn.count)
     }
 
     @Test func aBrokenFileKeepsItsLastGoodCopyAndColorEditsLeaveItAlone() async throws {

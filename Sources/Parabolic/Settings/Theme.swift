@@ -22,6 +22,8 @@ struct Theme: Equatable {
 
     subscript(token: ColorToken) -> Color { colors[token] ?? .primary }
 
+    var isMatrix: Bool { file.name == ThemeFile.matrix.name }
+
     static func == (lhs: Theme, rhs: Theme) -> Bool { lhs.file == rhs.file }
 
     static let standard = Theme(.parabolic)

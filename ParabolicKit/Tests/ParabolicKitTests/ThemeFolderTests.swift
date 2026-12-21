@@ -96,8 +96,9 @@ import Testing
 
     @Test func seedingWritesTheMissingBuiltIns() throws {
         let folder = try folder()
-        #expect(folder.seed(outdated: true).isEmpty)
-        #expect(folder.load().themes.map(\.name) == ["Orbit", "Parabolic", "Paper"])
+        #expect(folder.seed([.orbit, .parabolic, .paper], outdated: false).isEmpty)
+        #expect(folder.seed(outdated: false).isEmpty)
+        #expect(folder.load().themes.map(\.name) == ["Orbit", "Parabolic", "Paper", "Matrix"])
     }
 
     @Test func aNewVersionRewritesAFileThatStillHoldsAnOlderShippedPalette() throws {
@@ -147,8 +148,8 @@ import Testing
         #expect(try String(contentsOf: folder.fileURL(for: "Paper"), encoding: .utf8) == "{ nope")
     }
 
-    @Test func builtInsListOrbitFirstThenParabolicAndPaper() {
-        #expect(ThemeFile.builtIn.map(\.name) == ["Orbit", "Parabolic", "Paper"])
+    @Test func builtInsListOrbitFirstThenParabolicPaperAndMatrix() {
+        #expect(ThemeFile.builtIn.map(\.name) == ["Orbit", "Parabolic", "Paper", "Matrix"])
     }
 }
 
