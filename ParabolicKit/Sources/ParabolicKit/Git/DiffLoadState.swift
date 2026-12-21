@@ -98,6 +98,8 @@ public struct DiffReveal: Equatable, Sendable {
     }
 
     private var pending: (reveal: ChangeReveal, after: Int)?
+    /// The request still waiting for its answer.
+    public var waiting: ChangeReveal? { pending?.reveal }
 
     public init() {}
 
@@ -118,9 +120,6 @@ public struct DiffReveal: Equatable, Sendable {
         self.pending = nil
         return state.diff == nil ? nil : .missing(path: pending.reveal.path)
     }
-
-    /// Whether this request is still waiting for its answer.
-    public func isWaiting(for reveal: ChangeReveal) -> Bool { pending?.reveal == reveal }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.pending?.reveal == rhs.pending?.reveal && lhs.pending?.after == rhs.pending?.after

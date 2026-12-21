@@ -36,6 +36,8 @@ struct RowContext: Equatable {
     var linkDown = false
     /// Who wrote the reply, when the agent has moved to another harness since; nil for the current one.
     var speaker: AgentIdentity?
+    /// What the turn this row ends wrote, when it wrote anything.
+    var changes: TurnChanges?
 
     struct Line: Identifiable {
         let entry: TranscriptEntry
@@ -62,6 +64,7 @@ struct RowContext: Equatable {
     static func lines(for entries: [TranscriptEntry]) -> [Line] {
         let kinds = entries.map(kind)
         let speakers = speakers(of: entries)
+        let changes = TurnChanges.byEndRow(of: entries)
         return entries.indices.map { i in
             let kind = kinds[i]
             let previous = i > 0 ? kinds[i - 1] : nil
@@ -79,6 +82,7 @@ struct RowContext: Equatable {
             context.linkUp = kind == .step && previous == .step
             context.linkDown = kind == .step && next == .step
             if context.startsReply { context.speaker = speakers[i] }
+            context.changes = changes[entries[i].id]
             return Line(entry: entries[i], context: context)
         }
     }
@@ -112,6 +116,7 @@ struct TranscriptRow: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if context.startsReply { ReplyHeader(speaker: context.speaker) }
+            if let changes = context.changes { ChangedFilesSummary(changes: changes) }
             content
         }
         .padding(.top, context.spacingAbove)

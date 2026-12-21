@@ -108,26 +108,28 @@ private struct CodeBlockView: View {
     @State private var copied = false
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(language ?? "code")
-                    .font(type.caption.weight(.medium))
+                    .font(chrome.caption.weight(.semibold))
                     .foregroundStyle(theme[.textSecondary])
                 Spacer(minLength: 0)
                 Button(action: copy) {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(type.caption)
+                        .font(chrome.caption)
                         .foregroundStyle(theme[copied ? .statusFinished : .textSecondary])
+                        .frame(minHeight: 22)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .help("Copy code")
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .padding(.vertical, 2)
             .background(theme[.cardFill])
             Rectangle().fill(theme[.cardStroke]).frame(height: 1)
             HorizontalOverflow {
@@ -193,8 +195,47 @@ private struct HorizontalOverflow<Content: View>: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             content
-            ScrollView(.horizontal) { content }
+            OverflowScroll { content }
         }
+    }
+}
+
+/// Fades the trailing edge while there is more to the right: overlay scrollbars stay hidden until
+/// scrolled, so a cut-off word would be the only sign. Arrow keys scroll it from the keyboard.
+private struct OverflowScroll<Content: View>: View {
+    @ViewBuilder var content: Content
+    @State private var position = ScrollPosition()
+    @State private var reach = Reach()
+
+    private struct Reach: Equatable {
+        var offset: CGFloat = 0
+        var limit: CGFloat = 0
+    }
+
+    var body: some View {
+        ScrollView(.horizontal) { content }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Reach.self) {
+                Reach(offset: $0.contentOffset.x, limit: $0.contentSize.width - $0.containerSize.width)
+            } action: { _, new in
+                reach = new
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: reach.offset < reach.limit - 1 ? 28 : 0)
+                }
+            }
+            // Keyboard focus only, so a click to select text doesn't take focus from the composer.
+            .focusable(interactions: .activate)
+            .onKeyPress(.leftArrow) { scroll(by: -60) }
+            .onKeyPress(.rightArrow) { scroll(by: 60) }
+    }
+
+    private func scroll(by distance: CGFloat) -> KeyPress.Result {
+        position.scrollTo(x: min(max(reach.offset + distance, 0), max(reach.limit, 0)))
+        return .handled
     }
 }
 
