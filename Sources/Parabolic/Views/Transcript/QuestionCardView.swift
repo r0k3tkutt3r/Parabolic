@@ -10,18 +10,49 @@ struct QuestionCardView: View {
         case .pending:
             PendingQuestionCard(question: card.question)
         case .answered(let answers):
-            CardRecordLine(symbol: "checkmark.bubble", label: "Answered", detail: Self.summary(of: answers, in: card.question))
+            RecordedQuestion(question: card.question, answers: answers, symbol: "checkmark.bubble", label: "Answered")
         case .expired:
-            CardRecordLine(symbol: "clock.badge.xmark", label: "Not answered",
-                           detail: card.question.items.map(\.header).joined(separator: ", "))
+            RecordedQuestion(question: card.question, answers: nil, symbol: "clock.badge.xmark", label: "Not answered")
+        }
+    }
+}
+
+private struct RecordedQuestion: View {
+    let question: Question
+    /// nil when the question lapsed or was skipped.
+    let answers: QuestionAnswers?
+    let symbol: String
+    let label: String
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
+
+    var body: some View {
+        let entries = question.answered(answers ?? [:])
+        DecisionRecord(symbol: symbol, label: label, title: title(entries)) {
+            ForEach(entries, id: \.id) { entry in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.header)
+                        .font(chrome.caption.weight(.semibold))
+                        .foregroundStyle(theme[.textSecondary])
+                    Text(entry.prompt)
+                        .font(type.secondary)
+                        .foregroundStyle(theme[.textSecondary])
+                    Text(entry.answer ?? "No answer")
+                        .font(type.secondary.weight(.semibold))
+                        .foregroundStyle(theme[entry.answer == nil ? .textTertiary : .textPrimary])
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            }
         }
     }
 
-    /// "Header: answer" for each question, in the order asked.
-    private static func summary(of answers: QuestionAnswers, in question: Question) -> String {
-        question.items.compactMap { item in
-            guard let given = answers[item.id], !given.isEmpty else { return nil }
-            return question.items.count == 1 ? given.joined(separator: ", ") : "\(item.header): \(given.joined(separator: ", "))"
+    /// The answers in the order asked, or what was asked when there are none.
+    private func title(_ entries: [Question.Answered]) -> String {
+        guard answers != nil else { return entries.map(\.header).joined(separator: ", ") }
+        return entries.compactMap { entry in
+            entry.answer.map { entries.count == 1 ? $0 : "\(entry.header): \($0)" }
         }.joined(separator: "  ·  ")
     }
 }
@@ -34,50 +65,40 @@ private struct PendingQuestionCard: View {
     @Environment(\.respondToCard) private var respond
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
 
     var body: some View {
-        let accent = theme[.accent]
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        VStack(alignment: .leading, spacing: 14) {
+        DecisionCard {
+            DecisionHeader(symbol: "questionmark.bubble.fill",
+                           title: question.items.count == 1 ? "Question for you" : "Questions for you",
+                           line: "This agent waits for your answer.")
             ForEach(question.items, id: \.id) { item in
                 itemView(item)
             }
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
+            Divider().overlay(theme[.divider])
+            DecisionActions {
                 Button("Skip") { respond.answer(question.id, nil) }
-                    .buttonStyle(.bordered)
                     .help("Decline to answer")
                 Button("Submit") { respond.answer(question.id, answers) }
                     .buttonStyle(.borderedProminent)
-                    .tint(accent)
+                    .tint(theme[.accent])
                     .disabled(!isComplete)
             }
         }
-        .padding(14)
-        .background(theme[.cardFill], in: shape)
-        .overlay(alignment: .leading) {
-            UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, style: .continuous)
-                .fill(accent)
-                .frame(width: 3)
-        }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(accent.opacity(0.45)))
-        .accessibilityElement(children: .contain)
     }
 
     private func itemView(_ item: Question.Item) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                IconTile(symbol: "questionmark.bubble.fill", size: 28, tint: .accent)
                 Text(item.header)
-                    .font(type.caption.weight(.semibold))
-                    .foregroundStyle(theme[.accent])
+                    .font(chrome.caption.weight(.semibold))
+                    .foregroundStyle(theme[.textSecondary])
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
-                    .background(theme[.accent].opacity(0.14), in: Capsule())
+                    .overlay(Capsule().strokeBorder(theme[.cardStroke]))
                 if item.multiSelect {
                     Text("Choose any")
-                        .font(type.caption)
+                        .font(chrome.caption)
                         .foregroundStyle(theme[.textTertiary])
                 }
             }

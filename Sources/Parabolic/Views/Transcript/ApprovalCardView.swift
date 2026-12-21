@@ -37,10 +37,11 @@ struct ApprovalCardView: View {
         case .pending:
             PendingApprovalCard(approval: card.approval, isKeyTarget: isKeyTarget)
         case .decided(let decision):
-            CardRecordLine(symbol: decision.symbol, label: decision.recordLabel, detail: card.approval.recordDetail,
-                           tint: decision == .deny ? .errorTint : nil)
+            RecordedApproval(approval: card.approval, symbol: decision.symbol, label: decision.recordLabel,
+                             tint: decision == .deny ? .errorTint : nil,
+                             grant: decision == .allowForSession ? card.approval.grant : nil)
         case .expired:
-            CardRecordLine(symbol: "clock.badge.xmark", label: "Not answered", detail: card.approval.recordDetail)
+            RecordedApproval(approval: card.approval, symbol: "clock.badge.xmark", label: "Not answered")
         }
     }
 }
@@ -51,47 +52,52 @@ private struct PendingApprovalCard: View {
 
     @Environment(\.respondToApproval) private var respond
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
 
     var body: some View {
-        let accent = theme[.approvalTint]
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                IconTile(symbol: "hand.raised.fill", size: 28, tint: .approvalTint)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(approval.tool) needs your permission")
-                        .font(type.body.weight(.semibold))
-                        .foregroundStyle(theme[.textPrimary])
-                    Text("Nothing runs until you answer.")
-                        .font(type.caption)
-                        .foregroundStyle(theme[.textSecondary])
-                }
-            }
-            MonospacedText(text: approval.detail ?? approval.summary, maxHeight: 180)
+        DecisionCard {
+            DecisionHeader(symbol: "hand.raised.fill", title: "\(approval.tool) needs your permission",
+                           line: approval.waitingLine)
+            MonospacedText(text: approval.request, maxHeight: 180)
                 .padding(10)
                 .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme[.cardStroke]))
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
+            if let note = approval.note {
+                ApprovalNote(text: note)
+            }
+            Divider().overlay(theme[.divider])
+            DecisionActions {
                 answerButton(.deny, hint: "⎋")
-                    .buttonStyle(.bordered)
-                answerButton(.allowForSession)
-                    .buttonStyle(.bordered)
                 answerButton(.allowOnce, hint: "↩")
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
+            }
+            if let grant = approval.grant {
+                sessionChoice(grant)
             }
         }
-        .padding(14)
-        .background(theme[.cardFill], in: shape)
-        .overlay(alignment: .leading) {
-            UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, style: .continuous)
-                .fill(accent)
-                .frame(width: 3)
+    }
+
+    /// Kept apart from the one-time answers, with what it would grant right under it.
+    private func sessionChoice(_ grant: Grant) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            answerButton(.allowForSession)
+                .font(chrome.status)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                // Its own width: stretched across the card it would read as the main answer.
+                .fixedSize()
+                .accessibilityHint(grant.words)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                if grant.isBroad {
+                    Image(systemName: "exclamationmark.triangle")
+                        .accessibilityHidden(true)
+                }
+                Text(grant.isBroad ? "Broad grant. \(grant.words)" : grant.words)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .font(chrome.status)
+            .foregroundStyle(theme[.textSecondary])
         }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(accent.opacity(0.45)))
     }
 
     private func answerButton(_ decision: ApprovalDecision, hint: String? = nil) -> some View {
@@ -104,40 +110,51 @@ private struct PendingApprovalCard: View {
                     Text(hint).opacity(0.6)
                 }
             }
+            .frame(maxWidth: .infinity)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .help(isKeyTarget && hint != nil ? "Also answers from the keyboard while the message box is empty" : "")
     }
 }
 
-/// What a card collapses to once it is decided or lapses: a step on the tool timeline.
-struct CardRecordLine: View {
+private struct RecordedApproval: View {
+    let approval: Approval
     let symbol: String
     let label: String
-    var detail = ""
-    /// Only the error tint changes the tile; any other record stays quiet.
     var tint: ColorToken?
+    var grant: Grant?
     @Environment(\.theme) private var theme
-    @Environment(\.typography) private var type
+    @Environment(\.chrome) private var chrome
 
     var body: some View {
-        HStack(spacing: 10) {
-            IconTile(symbol: symbol, size: Timeline.tile, tint: tint)
-            Text(label)
-                .font(type.secondary)
-                .foregroundStyle(theme[.textSecondary])
-            Text(detail)
-                .font(type.codeSmall)
-                .foregroundStyle(theme[.textTertiary])
-                .lineLimit(1)
-                .truncationMode(.middle)
+        DecisionRecord(symbol: symbol, label: label, title: "\(approval.tool)  \(approval.summary)", tint: tint) {
+            MonospacedText(text: approval.request, maxHeight: 360)
+            if let note = approval.note {
+                ApprovalNote(text: note)
+            }
+            if let grant {
+                Text("Granted: \(grant.words)")
+                    .font(chrome.status)
+                    .foregroundStyle(theme[.textPrimary])
+                    .textSelection(.enabled)
+            }
         }
-        .padding(.vertical, Timeline.headerPadding)
-        .accessibilityElement(children: .combine)
     }
 }
 
-private extension Approval {
-    var recordDetail: String { "\(tool)  \(summary)" }
+/// The agent's description of the request, or the harness's reason for asking.
+private struct ApprovalNote: View {
+    let text: String
+    @Environment(\.theme) private var theme
+    @Environment(\.chrome) private var chrome
+
+    var body: some View {
+        Text(text)
+            .font(chrome.status)
+            .foregroundStyle(theme[.textSecondary])
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+    }
 }
 
 private extension ApprovalDecision {

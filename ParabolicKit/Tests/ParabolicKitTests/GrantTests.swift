@@ -130,6 +130,8 @@ import Testing
         #expect(long.request == "set -e\nmake build")
         let cut = Approval(id: ApprovalID("b"), tool: "Bash", summary: "echo abc…", detail: "echo abcdef")
         #expect(cut.request == "echo abcdef")
+        let fields = Approval(id: ApprovalID("c"), tool: "docs: Search", summary: #"{"q":"a"}"#, detail: "q: a")
+        #expect(fields.request == "q: a")
     }
 
     @Test func theWaitingLineIsAboutThisRequest() {

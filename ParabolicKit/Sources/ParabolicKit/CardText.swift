@@ -5,7 +5,9 @@ extension Approval {
     public var request: String {
         guard let detail else { return summary }
         let shown = summary.hasSuffix("…") ? String(summary.dropLast()) : summary
-        return detail.replacing("\n", with: " ").contains(shown) ? detail : summary + "\n\n" + detail
+        // An input shown as JSON repeats nothing its detail doesn't list field by field.
+        let isCovered = summary.hasPrefix("{") || detail.replacing("\n", with: " ").contains(shown)
+        return isCovered ? detail : summary + "\n\n" + detail
     }
 
     /// What the card tells the person is waiting, scoped to this request.

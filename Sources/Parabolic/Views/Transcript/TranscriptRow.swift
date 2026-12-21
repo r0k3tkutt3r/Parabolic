@@ -51,9 +51,7 @@ struct RowContext: Equatable {
         case .user: .user
         case .assistant, .reasoning: .prose
         case .tool: .step
-        case .approval(let card): card.state == .pending ? .other : .step
-        case .question(let card): card.state == .pending ? .other : .step
-        case .plan: .other
+        case .approval, .question, .plan: .other
         case .turnEnd: .end
         case .notice: .notice
         case .handoff: .handoff
@@ -140,10 +138,8 @@ struct TranscriptRow: View, Equatable {
             ToolStep(card: card, linkUp: context.linkUp, linkDown: context.linkDown)
         case .approval(let card):
             ApprovalCardView(card: card, isKeyTarget: isKeyTarget)
-                .timelineRail(up: context.linkUp, down: context.linkDown)
         case .question(let card):
             QuestionCardView(card: card)
-                .timelineRail(up: context.linkUp, down: context.linkDown)
         case .plan(let card):
             PlanCardView(card: card)
         case .turnEnd(_, let summary):
