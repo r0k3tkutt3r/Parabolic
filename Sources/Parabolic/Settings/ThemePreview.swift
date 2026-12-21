@@ -1,10 +1,11 @@
 import SwiftUI
 import ParabolicKit
 
-/// A small stand-in conversation drawn with the current theme, mostly by the views the main window
-/// uses, so a theme can be judged without leaving Settings.
+/// A small stand-in of the main window drawn with the current theme, its conversation by the views
+/// the transcript itself uses, so a theme can be judged without leaving Settings.
 struct ThemePreview: View {
     @Environment(\.theme) private var theme
+    @Environment(\.chrome) private var chrome
     @Environment(AppSettings.self) private var settings
 
     var body: some View {
@@ -29,25 +30,38 @@ struct ThemePreview: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
-            row("Refactor parser", .claude, .working, "Working", selected: true)
-            row("Fix flaky test", .codex, .awaitingApproval, "Needs your approval")
-            row("Write docs", .claude, .idle, "Idle")
-            row("Upgrade deps", .codex, .error, "Stopped with an error")
+            row("Refactor parser", .claude, "Working", .statusWorking, selected: true)
+            row("Fix flaky test", .codex, "Needs your approval", .statusAwaiting)
+            row("Release notes", .claude, "Finished", .statusFinished)
+            row("Upgrade deps", .codex, "Stopped with an error", .statusError)
+            row("Write docs", .claude, "Idle", .statusIdle)
         }
         .padding(6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme[.sidebar])
     }
 
-    private func row(_ name: String, _ harness: HarnessKind, _ status: AgentStatus, _ detail: String,
+    private func row(_ name: String, _ harness: HarnessKind, _ state: String, _ tint: ColorToken,
                      selected: Bool = false) -> some View {
-        AgentRow(name: name, harness: harness, status: status, detail: .status(detail))
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? theme[.selection] : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(alignment: .leading) {
-                if selected { Capsule().fill(theme[.accent]).frame(width: 3).padding(.vertical, 7) }
+        HStack(spacing: 8) {
+            IconTile(symbol: harness.symbol)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(chrome.name)
+                    .foregroundStyle(theme[.textPrimary])
+                Text(state)
+                    .font(chrome.caption)
+                    .foregroundStyle(theme[tint])
             }
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(selected ? theme[.selection] : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(alignment: .leading) {
+            if selected { Capsule().fill(theme[.accent]).frame(width: 3).padding(.vertical, 6) }
+        }
     }
 
     private var conversation: some View {

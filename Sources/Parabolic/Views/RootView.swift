@@ -18,6 +18,7 @@ struct RootView: View {
             VStack(spacing: 0) {
                 PaneGrid(node: store.layout.root)
                     .padding(isSplit ? PaneGrid.gap : 0)
+                    .safeAreaInset(edge: .top, spacing: 0) { NotificationPrompt() }
             }
             .background { theme[isSplit ? .sidebar : .surface].ignoresSafeArea() }
             .inspector(isPresented: Binding(get: { store.shownPanel != nil }, set: { if !$0 { store.show(nil) } })) {
