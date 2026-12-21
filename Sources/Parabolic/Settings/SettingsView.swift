@@ -78,6 +78,11 @@ private struct AppearanceSettings: View {
             .formStyle(.grouped)
         }
         .frame(height: height)
+        // The folder watch misses an editor that writes a file in place.
+        .onAppear { library.reload() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            library.reload()
+        }
     }
 
     private var themeMenu: some View {

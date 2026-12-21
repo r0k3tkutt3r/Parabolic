@@ -24,7 +24,6 @@ struct RootView: View {
                 SidePanelView()
                     .inspectorColumnWidth(min: 280, ideal: 320, max: 1000)
             }
-            .safeAreaInset(edge: .top, spacing: 0) { NotificationPrompt() }
             .navigationTitle(store.title(of: store.layout.focused.content))
             .navigationSubtitle(store.panelFolder?.lastPathComponent ?? "")
             .toolbar {

@@ -118,7 +118,8 @@ extension ThemeFile {
 
     /// In the order Settings lists them.
     public static let builtIn = [orbit, parabolic, paper]
-    /// Bump when a built-in palette changes, so unedited seeded files are rewritten once.
+    /// Bump when a built-in palette changes, so unedited seeded files are rewritten once, and add the
+    /// palette it replaces to `retired`, or those files read as edited.
     public static let builtInVersion = 4
 
     /// Palettes an earlier build wrote to disk. A theme file that still equals one of these was never

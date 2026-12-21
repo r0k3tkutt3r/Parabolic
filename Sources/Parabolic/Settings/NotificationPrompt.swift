@@ -14,7 +14,7 @@ struct NotificationPrompt: View {
     var body: some View {
         // Always present, so the tasks that decide whether to show the strip run while it's hidden.
         VStack(spacing: 0) {
-            if offer.isShowing { strip }
+            if offer.isShowing { strip } else { Color.clear.frame(height: 0) }
         }
         .task { await permission.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
