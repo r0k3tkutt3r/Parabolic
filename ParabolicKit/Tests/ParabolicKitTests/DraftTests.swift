@@ -90,7 +90,10 @@ import Testing
         #expect(box.setAside?.isRewoundMessage == true)
         box.restoreSetAside()
         #expect(box.text == "old message")
+        #expect(box.draftAtRisk == nil)
         #expect(box.setAside?.input.text == "my draft")
+        box.restoreSetAside()
+        #expect(box.setAside?.isRewoundMessage == true)
     }
 
     @Test func puttingIntoAnEmptyBoxSetsNothingAside() {
@@ -139,6 +142,19 @@ import Testing
         box.restoreSetAside()
         #expect(box.text == "my draft")
         #expect(box.setAside == nil)
+    }
+
+    @Test func sendingARestoredDraftKeepsAnEditedRewoundMessage() {
+        let box = DraftBox()
+        box.text = "my draft"
+        box.put("old message")
+        box.attachments = [file]
+        box.restoreSetAside()
+        #expect(box.text == "my draft")
+        box.clearInput()
+        box.restoreSetAside()
+        #expect(box.input == DraftInput(text: "old message", attachments: [file]))
+        #expect(box.draftAtRisk == box.input)
     }
 
     @Test func sendingARestoredDraftDropsTheRewoundMessage() {

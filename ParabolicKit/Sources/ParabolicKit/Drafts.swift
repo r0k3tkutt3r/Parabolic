@@ -71,7 +71,7 @@ public struct NewChatPicks: Equatable, Sendable {
 /// What was pushed out of the message box, so one click can bring it back.
 public struct SetAside: Equatable, Sendable {
     public let input: DraftInput
-    /// A restore swapped out a rewound message, rather than a rewind pushing out the user's own draft.
+    /// The input was an unchanged message from the transcript when it was set aside.
     public let isRewoundMessage: Bool
 }
 
@@ -91,7 +91,7 @@ public final class DraftBox {
     public var picks = NewChatPicks()
     /// Everything pushed out of the box and not yet brought back, the latest last.
     private var aside: [SetAside] = []
-    /// What the last `put` left in the box. Unedited, it's a message already sent, not a draft.
+    /// The original input of a message brought into the box from the transcript.
     private var placed: DraftInput?
 
     public init() {}
@@ -120,8 +120,11 @@ public final class DraftBox {
     /// Swaps what was last set aside with what's in the box.
     public func restoreSetAside() {
         guard let restored = aside.popLast() else { return }
-        if hasInput { aside.append(SetAside(input: input, isRewoundMessage: !restored.isRewoundMessage)) }
-        placed = nil
+        let current = input
+        if !current.isEmpty {
+            aside.append(SetAside(input: current, isRewoundMessage: current == placed))
+        }
+        placed = restored.isRewoundMessage ? restored.input : nil
         replace(with: restored.input)
     }
 
