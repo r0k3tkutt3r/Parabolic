@@ -21,8 +21,11 @@ struct ToolStep: View {
     /// Set when this call is the one being shown.
     private var mark: RevealTarget? { revealed?.target == card.call.id ? revealed : nil }
 
-    /// Set when this call, or one under it, is being shown.
-    private var opens: Int? { revealed.flatMap { card.holds(call: $0.target) ? $0.request : nil } }
+    /// Set when something to show is inside: a call under this one, or a match in its output.
+    private var opens: Int? {
+        guard let revealed, card.holds(call: revealed.target) else { return nil }
+        return revealed.target == card.call.id ? revealed.matchRequest : revealed.request
+    }
 
     /// A file read shows only its length, unless the reader is being shown something in it.
     private var shownOutput: ToolOutput {

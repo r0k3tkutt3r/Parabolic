@@ -8,6 +8,10 @@ struct RevealTarget: Equatable {
     /// Find marks where it is; a row that's only brought into view isn't marked.
     var isMarked = false
 
+    /// Find's requests open cards too. Another request only opens the group a row is folded in, so a
+    /// card answered after being revealed still closes to its one line.
+    var matchRequest: Int? { isMarked ? request : nil }
+
     /// Names the marked view, for scrolling to it inside a tall row.
     var scrollID: String { "revealed-\(target)" }
 }

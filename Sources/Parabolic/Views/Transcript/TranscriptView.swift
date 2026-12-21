@@ -23,7 +23,7 @@ struct TranscriptView: View {
     /// `isNearBottom`.
     @State private var hasMoreBelow = false
     @State private var hasNewOutput = false
-    @State private var width = Layout.columnWidth
+    @State private var sidePadding = Layout.columnPadding
     /// The row last asked for by `reveal`.
     @State private var requested: RevealTarget?
     /// A view inside a row, still to be scrolled to once what's around it has opened.
@@ -67,7 +67,7 @@ struct TranscriptView: View {
             }
             .animation(motion.spring, value: items.count)
             .animation(motion.spring, value: status == .working && activity != .reasoning)
-            .padding(.horizontal, Layout.columnPadding(for: width))
+            .padding(.horizontal, sidePadding)
             .padding(.top, 24)
             .padding(.bottom, 12)
             .frame(maxWidth: Layout.columnWidth)
@@ -75,7 +75,7 @@ struct TranscriptView: View {
         }
         .environment(\.showsRawOutput, showsRawOutput)
         .background(theme[.surface])
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { sidePadding = Layout.columnPadding(for: $0) }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         // Recomputed only when the reader's own scroll ends, never a programmatic one, so content
@@ -140,14 +140,17 @@ struct TranscriptView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if let find, find.isOpen { FindBar(find: find, close: closeFind) }
         }
+        // Animated inside the overlay, so the button coming and going never animates the transcript.
         .overlay(alignment: .bottom) {
-            if !isNearBottom, hasMoreBelow {
-                JumpToLatestButton(hasNewOutput: hasNewOutput, action: jumpToLatest)
-                    .padding(.bottom, 10)
-                    .transition(.opacity)
+            ZStack {
+                if !isNearBottom, hasMoreBelow {
+                    JumpToLatestButton(hasNewOutput: hasNewOutput, action: jumpToLatest)
+                        .padding(.bottom, 10)
+                        .transition(.opacity)
+                }
             }
+            .animation(motion.spring, value: !isNearBottom && hasMoreBelow)
         }
-        .animation(motion.spring, value: !isNearBottom && hasMoreBelow)
         }
     }
 

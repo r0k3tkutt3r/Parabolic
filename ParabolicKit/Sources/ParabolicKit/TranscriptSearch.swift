@@ -144,11 +144,9 @@ public final class TranscriptFind {
         answered = searched
         if let previous, let kept = found.firstIndex(where: { $0.row == previous.row }) {
             currentIndex = kept
-        } else if found.isEmpty {
-            currentIndex = nil
         } else {
-            currentIndex = previous == nil ? found.count - 1 : min(currentIndex ?? 0, found.count - 1)
-            navigations += 1
+            currentIndex = found.indices.last
+            if currentIndex != nil { navigations += 1 }
         }
     }
 }

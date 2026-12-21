@@ -189,7 +189,7 @@ private struct PaneCommands: View {
             .disabled(store?.offers(.browser) != true)
         Button(store?.shownPanel == .changes ? "Hide Changes" : "Show Changes") { store?.togglePanel(.changes) }
             // Find Previous has these keys while the focused pane's Find bar is open.
-            .keyboardShortcut(store?.focusedFind?.isOpen == true ? nil : .changes)
+            .keyboardShortcut(store?.focusedSession?.find.isOpen == true ? nil : .changes)
             .disabled(store?.offers(.changes) != true)
         Button(store?.showsTerminal == true ? "Hide Terminal" : "Show Terminal") { store?.toggleTerminal() }
             .keyboardShortcut(.terminal)
@@ -210,26 +210,31 @@ private struct PaneCommands: View {
 }
 
 extension AgentStore {
-    /// The Find bar of the focused pane, when it shows a transcript.
-    fileprivate var focusedFind: TranscriptFind? { layout.focusedAgent.flatMap { session($0) }?.find }
+    fileprivate var focusedSession: AgentSession? { layout.focusedAgent.flatMap { session($0) } }
 }
 
 private struct FindCommands: View {
     @FocusedValue(AgentStore.self) private var store
 
     var body: some View {
-        let find = store?.focusedFind
+        let session = store?.focusedSession
         Divider()
-        Button("Find…") { find?.open() }
+        Button("Find…") { open(session) }
             .keyboardShortcut("f")
-            .disabled(find == nil)
+            .disabled(session == nil)
         // With the bar closed, these open it on the last search.
-        Button("Find Next") { if find?.isOpen == true { find?.next() } else { find?.open() } }
+        Button("Find Next") { if session?.find.isOpen == true { session?.find.next() } else { open(session) } }
             .keyboardShortcut("g")
-            .disabled(find == nil)
-        Button("Find Previous") { if find?.isOpen == true { find?.previous() } else { find?.open() } }
-            .keyboardShortcut(find?.isOpen == true ? KeyboardShortcut("g", modifiers: [.command, .shift]) : nil)
-            .disabled(find == nil)
+            .disabled(session == nil)
+        Button("Find Previous") { if session?.find.isOpen == true { session?.find.previous() } else { open(session) } }
+            .keyboardShortcut(session?.find.isOpen == true ? KeyboardShortcut("g", modifiers: [.command, .shift]) : nil)
+            .disabled(session == nil)
+    }
+
+    /// An empty chat has no transcript to put the bar on. Opened anyway, it would take the keyboard
+    /// when the first message appeared.
+    private func open(_ session: AgentSession?) {
+        if let session, !session.transcript.items.isEmpty { session.find.open() }
     }
 }
 

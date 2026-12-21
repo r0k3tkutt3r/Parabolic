@@ -256,7 +256,7 @@ private struct FailureRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme[.errorTint].opacity(0.07), in: shape)
         .overlay(shape.strokeBorder(theme[.errorTint].opacity(0.3)))
-        .opensWhenRevealed(revealed?.request, $isExpanded)
+        .opensWhenRevealed(revealed?.matchRequest, $isExpanded)
     }
 
     private var detailsToggle: some View {
@@ -360,7 +360,7 @@ private struct HandoffRow: View {
             }
         }
         .padding(.vertical, 4)
-        .opensWhenRevealed(revealed?.request, $isExpanded)
+        .opensWhenRevealed(revealed?.matchRequest, $isExpanded)
     }
 }
 
@@ -419,7 +419,7 @@ private struct ReasoningRow: View {
         }
         .font(type.secondary)
         .foregroundStyle(theme[.textSecondary])
-        .opensWhenRevealed(revealed?.request, $isExpanded)
+        .opensWhenRevealed(revealed?.matchRequest, $isExpanded)
     }
 }
 
@@ -532,6 +532,6 @@ struct DisclosureCard<Header: View, Content: View>: View {
         .background(tint.map { theme[$0].opacity(0.07) } ?? theme[.cardFill], in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(tint.map { theme[$0].opacity(0.3) } ?? theme[.cardStroke]))
-        .opensWhenRevealed(revealed?.request, $isExpanded)
+        .opensWhenRevealed(revealed?.matchRequest, $isExpanded)
     }
 }
