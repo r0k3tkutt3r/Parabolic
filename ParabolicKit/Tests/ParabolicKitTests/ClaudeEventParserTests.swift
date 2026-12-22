@@ -51,6 +51,27 @@ import Testing
         ])
     }
 
+    /// Both fixtures come from the real CLI talking to a stand-in for the API: see capture-limit.py.
+    @Test func aUsageLimitSaysWhenItResets() throws {
+        #expect(try Fixture.claudeEvents("usage-limit.jsonl").map(label).suffix(2) == [
+            "limitReached You've hit your 5-hour limit · resets Jan 1, 2100 at 12am (UTC) 4102444800", "status idle"])
+        // A CLI that doesn't name the error.
+        var parser = ClaudeEventParser()
+        let unnamed = try Fixture.lines("usage-limit.jsonl").map { $0.replacing(#""api_error": "usage_limit_reached""#, with: #""x": 1"#) }
+        #expect(unnamed.flatMap { parser.parse(line: $0) }.contains { if case .limitReached(_, .some) = $0 { true } else { false } })
+    }
+
+    /// The CLI calls this "rejected" too, only without a reset.
+    @Test func aBusyServerIsNotAUsageLimit() throws {
+        let busy = try Fixture.lines("server-limit.jsonl")
+        var parser = ClaudeEventParser()
+        func fails(_ events: [AgentEvent]) -> Bool { events.contains { if case .turnFailed = $0 { true } else { false } } }
+        #expect(fails(busy.flatMap { parser.parse(line: $0) }))
+        // Nor is it one after a limit that has since cleared.
+        _ = try Fixture.lines("usage-limit.jsonl").map { parser.parse(line: $0) }
+        #expect(fails(busy.flatMap { parser.parse(line: $0) }))
+    }
+
     @Test func interruptFixture() throws {
         let events = try Fixture.claudeEvents("interrupt.jsonl")
         #expect(events.filter { !isIncidental($0) }.map(label) == [

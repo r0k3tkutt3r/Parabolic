@@ -92,6 +92,16 @@ import Testing
         #expect(relaunched.transcript.items == agent.transcript.items, "one transcript, with its divider")
     }
 
+    @Test func aLimitClaudeReportsMovesTheTaskUntilItsReset() async throws {
+        let events = try Fixture.claudeEvents("usage-limit.jsonl")
+        let pair = try Pair(claude: { _ in events }, codex: Pair.finish)
+        let agent = pair.agent()
+        agent.send("go")
+        await eventually({ agent.status == .idle && !handoffs(agent).isEmpty }, "Codex finishes it")
+        #expect(pair.store.usage.blockedUntil(.claude) == Date(timeIntervalSince1970: 4_102_444_800))
+        #expect(!(handoffs(agent).first?.message.contains("hit your 5-hour limit") ?? true), "the limit is not the agent's words")
+    }
+
     @Test func offLeavesTheTurnStopped() async throws {
         let pair = try Pair(claude: Pair.limit)
         pair.policy = .off
@@ -320,8 +330,12 @@ import Testing
         usage.unblock(.claude)
         #expect(usage.blockedUntil(.claude, now: now) == nil)
 
+        usage.limitReached(.claude, resetsAt: Date(timeIntervalSince1970: 2_500), now: now)
+        #expect(usage.blockedUntil(.claude, now: now) == Date(timeIntervalSince1970: 2_500), "the harness knows best")
+        usage.unblock(.claude)
+
         usage.record([window("week", 0.4, 3_000)], from: .claude)
-        usage.limitReached(.claude, now: now)
+        usage.limitReached(.claude, resetsAt: now, now: now)
         #expect(usage.blockedUntil(.claude, now: now) == now + Failover.retryInterval, "no window explains it, so try again later")
     }
 

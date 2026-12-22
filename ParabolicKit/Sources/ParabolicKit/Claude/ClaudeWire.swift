@@ -79,6 +79,13 @@ struct ClaudeLine: Decodable {
     let result: String?
     let errors: [String]?
     let terminalReason: String?
+    /// On the `assistant` and `result` lines of a turn an API error ended: the error's kind, when the
+    /// CLI has a name for it, and its HTTP status.
+    let apiError: String?
+    let apiErrorStatus: Int?
+    let apiErrorParams: ErrorParams?
+    /// On `rate_limit_event` lines.
+    let rateLimitInfo: RateLimitInfo?
     let durationMs: Int?
     let totalCostUSD: Double?
     let usage: Usage?
@@ -110,6 +117,10 @@ struct ClaudeLine: Decodable {
         case parentToolUseID = "parent_tool_use_id"
         case apiMessageID = "api_message_id"
         case isError = "is_error"
+        case apiError = "api_error"
+        case apiErrorStatus = "api_error_status"
+        case apiErrorParams = "api_error_params"
+        case rateLimitInfo = "rate_limit_info"
         case terminalReason = "terminal_reason"
         case durationMs = "duration_ms"
         case totalCostUSD = "total_cost_usd"
@@ -135,6 +146,10 @@ struct ClaudeLine: Decodable {
         result = c.lenient(.result)
         errors = c.lenient(.errors)
         terminalReason = c.lenient(.terminalReason)
+        apiError = c.lenient(.apiError)
+        apiErrorStatus = c.lenient(.apiErrorStatus)
+        apiErrorParams = c.lenient(.apiErrorParams)
+        rateLimitInfo = c.lenient(.rateLimitInfo)
         durationMs = c.lenient(.durationMs)
         totalCostUSD = c.lenient(.totalCostUSD)
         usage = c.lenient(.usage)
@@ -147,6 +162,25 @@ struct ClaudeLine: Decodable {
         compactResult = c.lenient(.compactResult)
         uuid = c.lenient(.uuid)
         isReplay = c.lenient(.isReplay)
+    }
+
+    struct ErrorParams: Decodable {
+        let rateLimitInfo: RateLimitInfo?
+
+        enum CodingKeys: String, CodingKey { case rateLimitInfo = "rate_limit_info" }
+    }
+
+    struct RateLimitInfo: Decodable {
+        let status: String?
+        /// Seconds since 1970. A refusal without it is the server's own load, not the account's usage.
+        let resetsAt: Double?
+        let isUsingOverage: Bool?
+
+        /// When the limit that refused the request resets; nil when none did.
+        var refusedUntil: Date? {
+            guard status == "rejected", isUsingOverage != true else { return nil }
+            return resetsAt.map(Date.init(timeIntervalSince1970:))
+        }
     }
 
     struct ControlResponse: Decodable {

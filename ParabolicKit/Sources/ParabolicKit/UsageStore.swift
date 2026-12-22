@@ -87,13 +87,16 @@ public final class UsageStore {
 
     /// When the harness has room again; nil when it has some now.
     func blockedUntil(_ harness: HarnessKind, now: Date = .now) -> Date? {
-        // Every full window has to reset.
+        // Every full window has to reset, and so does the limit that stopped a turn.
         let full = liveWindows(harness, now: now).filter(\.isLimited).map { $0.resetsAt ?? now + Failover.retryInterval }
-        return full.max() ?? blocks[harness].flatMap { $0 > now ? $0 : nil }
+        let block = blocks[harness].flatMap { $0 > now ? $0 : nil }
+        return (full + [block].compactMap(\.self)).max()
     }
 
-    /// The harness stopped a turn on a limit. The nearly full windows of the last reading say which.
-    func limitReached(_ harness: HarnessKind, now: Date = .now) {
+    /// The harness stopped a turn on a limit. If it didn't say when that resets, the nearly full
+    /// windows of the last reading do.
+    func limitReached(_ harness: HarnessKind, resetsAt reset: Date? = nil, now: Date = .now) {
+        if let reset, reset > now { return block(harness, until: reset) }
         guard blockedUntil(harness, now: now) == nil else { return }
         let nearlyFull = liveWindows(harness, now: now).filter { $0.utilization >= 0.9 }
         let fullest = nearlyFull.max { $0.utilization < $1.utilization }

@@ -45,6 +45,9 @@ public struct ClaudeEventParser: Sendable {
     private var cardTools: Set<String> = []
     private static let cardToolNames: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
     private var todos = ClaudeTodos()
+    /// When the usage limit that refused the last request resets.
+    private var limitResetsAt: Date?
+    private static let usageLimitError = "usage_limit_reached"
     /// The last line of the conversation's chain, which a branch can be cut after.
     private var lastEntry: String?
 
@@ -81,6 +84,7 @@ public struct ClaudeEventParser: Sendable {
         switch line.type {
         case "system": system(line, raw: raw)
         case "stream_event": line.event.map { stream($0, message: line.apiMessageID, raw: raw) } ?? []
+        case "assistant" where line.apiError == Self.usageLimitError: refused(line)
         case "assistant": line.message.map { opening() + assistant($0, raw: raw) } ?? [.unknown(type: line.type, raw: raw)]
         case "user": line.message.map { (line.isReplay == true ? [] : opening()) + user($0) } ?? [.unknown(type: line.type, raw: raw)]
         case "result": result(line)
@@ -88,8 +92,7 @@ public struct ClaudeEventParser: Sendable {
         case "control_response": controlResponse(line)
         case "control_cancel_request":
             line.requestID.map { [.approvalResolved(id: ApprovalID($0), decision: nil)] } ?? [.unknown(type: line.type, raw: raw)]
-        // ClaudeControl asks for the figures themselves.
-        case "rate_limit_event": []
+        case "rate_limit_event": rateLimit(line)
         default: [.unknown(type: line.type, raw: raw)]
         }
     }
@@ -98,6 +101,23 @@ public struct ClaudeEventParser: Sendable {
         guard case .idle = turn else { return [] }
         turn = .open(interrupted: false)
         return [.status(.working)]
+    }
+
+    /// The figures aren't read from here: ClaudeControl asks for them.
+    private mutating func rateLimit(_ line: ClaudeLine) -> [AgentEvent] {
+        limitResetsAt = line.rateLimitInfo?.refusedUntil
+        return []
+    }
+
+    /// The CLI words a usage limit as a message of the agent's; the result line says the same.
+    private mutating func refused(_ line: ClaudeLine) -> [AgentEvent] {
+        limitResetsAt = line.apiErrorParams?.rateLimitInfo?.refusedUntil ?? limitResetsAt
+        return opening()
+    }
+
+    /// A 429 alone can be the server's own load, which passes in moments.
+    private func hitUsageLimit(_ line: ClaudeLine) -> Bool {
+        line.apiError == Self.usageLimitError || (line.apiErrorStatus == 429 && limitResetsAt != nil)
     }
 
     /// A subagent's own words stay inside it; its tool calls nest under the call that started it.
@@ -342,8 +362,9 @@ public struct ClaudeEventParser: Sendable {
         openBlocks = [:]
         guard line.isError != true || interrupted else {
             let message = line.errors?.joined(separator: "\n") ?? line.result ?? line.subtype ?? "error"
-            return [.turnFailed(message), .status(.idle)]
+            return [hitUsageLimit(line) ? .limitReached(message, resetsAt: limitResetsAt) : .turnFailed(message), .status(.idle)]
         }
+        if !interrupted { limitResetsAt = nil }
         let turnCost = line.modelUsageSinceLastResult.map { $0.values.compactMap(\.costUSD).reduce(0, +) }
         return [
             .turnCompleted(TurnSummary(

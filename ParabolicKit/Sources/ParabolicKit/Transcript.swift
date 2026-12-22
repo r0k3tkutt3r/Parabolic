@@ -147,7 +147,7 @@ public struct Transcript: Sendable {
         case .turnCompleted(let summary):
             settleOpenRows()
             upsert(.turnEnd(id: nextID("turn"), summary: summary))
-        case .turnFailed(let message), .limitReached(let message):
+        case .turnFailed(let message), .limitReached(let message, _):
             settleOpenRows()
             upsert(.failure(id: nextID("failure"), message: message))
         case .questionAsked(let question):

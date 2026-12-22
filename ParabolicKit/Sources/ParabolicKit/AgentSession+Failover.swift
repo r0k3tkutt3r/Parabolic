@@ -2,8 +2,8 @@ import Foundation
 
 /// What a session needs to know, from outside its own conversation, to go on past a usage limit.
 struct FailoverContext {
-    /// Notes that the harness is out of usage.
-    let exhausted: @MainActor (HarnessKind) -> Void
+    /// Notes that the harness is out of usage, and until when if it said.
+    let exhausted: @MainActor (HarnessKind, Date?) -> Void
     /// Keeps a harness that can't start out of the running for a while.
     let unavailable: @MainActor (HarnessKind) -> Void
     let step: @MainActor (AgentRecord) -> Failover.Step
@@ -17,14 +17,14 @@ extension AgentSession {
 
     /// A usage limit stopped the turn. Returns whether the task goes on by itself.
     @discardableResult
-    func stoppedOnLimit(_ message: String) -> Bool {
-        context.exhausted(record.harness)
+    func stoppedOnLimit(_ message: String, resetsAt reset: Date? = nil) -> Bool {
+        context.exhausted(record.harness, reset)
         guard context.step(record) != .stop else {
-            ingest(.limitReached(message))
+            ingest(.limitReached(message, resetsAt: reset))
             return false
         }
         // The task isn't over, so there's nothing to alert the user of.
-        ingest(.limitReached(message), notify: false)
+        ingest(.limitReached(message, resetsAt: reset), notify: false)
         dropConnection()
         // From here on the user's messages wait for whoever goes on.
         if held == nil { held = [] }

@@ -25,7 +25,7 @@ public struct AgentAlert: Hashable, Sendable {
         case .turnCompleted(let summary):
             kind = .finished
             body = Self.status("Finished", Self.firstLine(of: summary.finalText))
-        case .turnFailed(let message), .limitReached(let message):
+        case .turnFailed(let message), .limitReached(let message, _):
             kind = .failed
             body = Self.status("Failed", Self.firstLine(of: message))
         case .approvalRequested(let approval):

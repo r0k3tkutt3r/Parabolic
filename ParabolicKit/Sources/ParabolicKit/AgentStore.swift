@@ -364,8 +364,8 @@ public final class AgentSession: Identifiable {
         if case .permissionMode(let mode, let reason) = event { harnessReports(mode, reason) }
         if case .rateLimits(let windows) = event { limitsReported(record.harness, windows) }
         // Between turns there is no task to carry on.
-        if case .limitReached(let message) = event, status.isMidTurn {
-            stoppedOnLimit(message)
+        if case .limitReached(let message, let reset) = event, status.isMidTurn {
+            stoppedOnLimit(message, resetsAt: reset)
             return
         }
         ingest(event)
@@ -752,7 +752,7 @@ public final class AgentStore {
                      turnFinished: { [weak self] in self?.sendOn($1, of: $0) },
                      limitsReported: { [usage] in usage.record($1, from: $0) },
                      failover: FailoverContext(
-                        exhausted: { [usage] in usage.limitReached($0) },
+                        exhausted: { [usage] in usage.limitReached($0, resetsAt: $1) },
                         unavailable: { [usage] in usage.block($0, until: .now + Failover.retryInterval) },
                         step: { [weak self] in self?.failoverStep(for: $0) ?? .stop },
                         defaultModel: { [weak self] in await self?.modelToTakeOver(on: $0) }))

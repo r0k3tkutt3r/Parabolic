@@ -35,7 +35,7 @@ func label(_ event: AgentEvent) -> String {
     case .approvalResolved(let id, let d): "approvalResolved \(id.raw) \(d?.rawValue ?? "expired")"
     case .turnCompleted(let s): "turnCompleted interrupted=\(s.interrupted) \(s.finalText)"
     case .turnFailed(let message): "turnFailed \(message)"
-    case .limitReached(let m): "limitReached \(m)"
+    case .limitReached(let m, let reset): "limitReached \(m) \(reset.map { "\(Int($0.timeIntervalSince1970))" } ?? "undated")"
     case .handedOff(let h): "handedOff \(h.to.rawValue)"
     case .status(let status): "status \(status.rawValue)"
     case .unknown(let type, _): "unknown \(type)"

@@ -158,7 +158,7 @@ import Testing
 
     @Test func everyCaptureParsesWithoutUnknownEvents() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: Fixture.claudeDir.path).filter { $0.hasSuffix(".jsonl") }
-        #expect(names.count == 27)
+        #expect(names.count == 29)
         for name in names {
             let unknown = try Fixture.claudeEvents(name).filter { if case .unknown = $0 { true } else { false } }
             #expect(unknown.isEmpty, "\(name): \(unknown.map(label))")

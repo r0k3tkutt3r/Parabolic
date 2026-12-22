@@ -315,8 +315,8 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     case rewound(toItem: String)
     case turnCompleted(TurnSummary)
     case turnFailed(String)
-    /// The turn failed because the account is out of usage.
-    case limitReached(String)
+    /// The turn failed because the account is out of usage, until `resetsAt` if the harness said.
+    case limitReached(String, resetsAt: Date? = nil)
     /// The rows after this are another harness's.
     case handedOff(Handoff)
     case status(AgentStatus)
