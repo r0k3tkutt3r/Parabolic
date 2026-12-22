@@ -126,6 +126,23 @@ import Testing
                                                         resetsAt: Date(timeIntervalSince1970: 1_797_840_000.5), isLimited: true, coversOneModel: true)])])
     }
 
+    /// Rows as the Agent SDK documents them; the `model_scoped` ones are guesses, since none was ever seen.
+    @Test func limitsListedPerModelShowOnceEach() {
+        let line = #"""
+            {"type":"control_response","response":{"subtype":"success","request_id":"use-1","response":{"rate_limits":{
+            "five_hour":{"utilization":10,"resets_at":null},
+            "limits":[{"kind":"session","percent":10},{"kind":"weekly_scoped","percent":64,"resets_at":"2026-12-21T08:00:00+00:00","scope":{"model":{"display_name":"Opus"}}},
+                      {"kind":"weekly_scoped","percent":5,"scope":{"surface":{"display_name":"Cowork"}}}],
+            "model_scoped":[{"display_name":"Opus","utilization":64},{"model":"Sonnet","utilization":7},{"odd":1},3]}}}}
+            """#
+        #expect(ClaudeLimits.parse(line) == [
+            RateLimitWindow(name: "five_hour", title: "5-hour", utilization: 0.1, resetsAt: nil, isLimited: false),
+            RateLimitWindow(name: "weekly_scoped/Opus", title: "Weekly Opus", utilization: 0.64,
+                            resetsAt: Date(timeIntervalSince1970: 1_797_840_000), isLimited: false, coversOneModel: true),
+            RateLimitWindow(name: "weekly_scoped/Sonnet", title: "Weekly Sonnet", utilization: 0.07, resetsAt: nil, isLimited: false, coversOneModel: true),
+        ])
+    }
+
     /// The captured answer to a context request, under the id Parabolic gives its own.
     @Test func theContextReadingAfterATurnBecomesUsage() throws {
         let line = try #require(Fixture.lines("mid-session.jsonl").first { $0.contains(#""request_id":"ctl-4""#) })

@@ -26,8 +26,23 @@ enum ClaudeModels {
     }
 }
 
+/// The account's limits without an agent, from a CLI that runs no turn, so asking costs nothing.
+enum ClaudeLimits {
+    static func load(ledger: ProcessLedger) async throws -> [RateLimitWindow] {
+        var control = ClaudeControl()
+        return try await ClaudeInitialization.load(in: FileManager.default.homeDirectoryForCurrentUser, ledger: ledger,
+                                                   request: control.usageRequest(), parse: parse) ?? []
+    }
+
+    static func parse(_ line: String) -> [RateLimitWindow]? {
+        guard let response = ClaudeLine(json: line)?.response,
+              response.requestID.hasPrefix(ClaudeControl.usageRequestPrefix) else { return nil }
+        return ClaudeEventParser.windows(response.body?.rateLimits ?? [:])
+    }
+}
+
 enum ClaudeInitialization {
-    private static let requestID = "parabolic-initialize"
+    static let initialize = ClaudeControl.request(id: "parabolic-initialize", ["subtype": "initialize"])
 
     static func decode(_ line: String) -> Envelope.Body? {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(line.utf8)),
@@ -63,7 +78,7 @@ enum ClaudeInitialization {
     }
 
     static func load<Value>(in folder: URL, ledger: ProcessLedger, settings: [String] = [],
-                            parse: (String) -> Value?) async throws -> Value? {
+                            request: JSONValue = initialize, parse: (String) -> Value?) async throws -> Value? {
         guard let executable = LoginEnvironment.which("claude") else { throw ClaudeHarness.Failure.cliNotFound }
         let child = try ChildProcess.spawn(
             executable: executable,
@@ -71,8 +86,7 @@ enum ClaudeInitialization {
             environment: LoginEnvironment.variables, directory: folder)
         ledger.record(child.pid)
         defer { ledger.forget(child.pid) }
-        let request = #"{"type":"control_request","request_id":"\#(requestID)","request":{"subtype":"initialize"}}"#
-        try child.stdin.write(contentsOf: Data((request + "\n").utf8))
+        try child.stdin.write(contentsOf: ClaudeControl.encode(request) + [0x0A])
         let watchdog = Task {
             try await Task.sleep(for: .seconds(20))
             child.signalGroup(SIGKILL)

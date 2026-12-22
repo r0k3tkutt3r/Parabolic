@@ -131,12 +131,28 @@ public struct ClaudeEventParser: Sendable {
     }
 
     /// The windows `/usage` lists. The answer has other, unrelated entries beside them.
-    private static func windows(_ limits: [String: JSONValue]) -> [RateLimitWindow] {
-        limits.keys.filter { $0.hasPrefix("five_hour") || $0.hasPrefix("seven_day") }.sorted().compactMap { name in
+    static func windows(_ limits: [String: JSONValue]) -> [RateLimitWindow] {
+        let named = limits.keys.filter { $0.hasPrefix("five_hour") || $0.hasPrefix("seven_day") }.sorted().compactMap { name -> RateLimitWindow? in
             guard let percent = limits[name]?["utilization"]?.number else { return nil }
             return RateLimitWindow(name: name, title: title(ofWindow: name), utilization: percent / 100,
                                    resetsAt: limits[name]?["resets_at"]?.string.flatMap(date), isLimited: percent >= 100,
                                    coversOneModel: ["five_hour", "seven_day"].contains(name) ? nil : true)
+        }
+        return modelWindows(limits).reduce(into: named) { windows, window in
+            if !windows.contains(where: { $0.title == window.title }) { windows.append(window) }
+        }
+    }
+
+    /// Weekly limits of one model, listed as rows. The `limits` rows are documented. No filled
+    /// `model_scoped` has been seen, so a row there counts only if it reads like one of those.
+    private static func modelWindows(_ limits: [String: JSONValue]) -> [RateLimitWindow] {
+        let rows = limits["limits"]?.array?.filter { $0["kind"]?.string == "weekly_scoped" } ?? []
+        return (rows + (limits["model_scoped"]?.array ?? [])).compactMap { row -> RateLimitWindow? in
+            let model = row["scope"]?["model"] ?? row["model"]
+            guard let label = model?["display_name"]?.string ?? row["display_name"]?.string ?? model?.string,
+                  let percent = row["percent"]?.number ?? row["utilization"]?.number else { return nil }
+            return RateLimitWindow(name: "weekly_scoped/\(label)", title: "Weekly \(label)", utilization: percent / 100,
+                                   resetsAt: row["resets_at"]?.string.flatMap(date), isLimited: percent >= 100, coversOneModel: true)
         }
     }
 

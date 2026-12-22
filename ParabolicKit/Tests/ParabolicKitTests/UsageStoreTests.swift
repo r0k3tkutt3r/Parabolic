@@ -87,6 +87,13 @@ import Testing
         #expect(reads() == settled, "idle agents spend nothing, so nothing is asked")
     }
 
+    @Test func claudesLimitsAreReadAtLaunchBeforeAnyTurn() async throws {
+        let store = AgentStore(root: try temporaryRoot(), makeHarness: FakeHarnesses().make)
+        let windows = [window(0.4)]
+        store.followUsage(codex: try FakeCodex().server) { windows }
+        await eventually({ store.usage.readings[.claude]?.windows == windows }, "read with no agent")
+    }
+
     @Test func aRunningCodexTurnsLimitsAreReadAgain() async throws {
         let fake = try FakeCodex()
         let (harness, _) = try await fake.harness()

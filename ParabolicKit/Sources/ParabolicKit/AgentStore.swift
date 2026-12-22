@@ -568,9 +568,21 @@ public final class AgentStore {
     nonisolated static let codexServer = CodexAppServer(ledger: ProcessLedger(file: defaultRoot.appending(path: "pids")))
 
     /// Keeps `usage` current from launch on.
-    public func followUsage() { followUsage(codex: Self.codexServer) }
+    public func followUsage() {
+        followUsage(codex: Self.codexServer) {
+            try await ClaudeLimits.load(ledger: ProcessLedger(file: Self.defaultRoot.appending(path: "pids")))
+        }
+    }
 
-    func followUsage(codex server: CodexAppServer, pollingEvery interval: Duration = .seconds(30)) {
+    func followUsage(codex server: CodexAppServer, pollingEvery interval: Duration = .seconds(30),
+                     claude claudeLimits: @escaping @Sendable () async throws -> [RateLimitWindow] = { [] }) {
+        // Claude's otherwise come only with an agent's turns.
+        Task { [usage] in
+            let asked = Date.now
+            guard let windows = try? await claudeLimits(), !windows.isEmpty,
+                  usage.readings[.claude].map({ $0.readAt < asked }) ?? true else { return }
+            usage.record(windows, from: .claude)
+        }
         // Codex reports limits for the whole server rather than in any agent's thread.
         Task { [usage] in
             await server.launch()

@@ -6,6 +6,11 @@ import Testing
 /// Runs the real `claude` CLI. Off by default: `PARABOLIC_LIVE=1 swift test --filter ClaudeHarnessLiveTests`.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["PARABOLIC_LIVE"] == "1"), .serialized)
 struct ClaudeHarnessLiveTests {
+    @Test(.timeLimit(.minutes(1))) func theLimitsLoadWithoutATurn() async throws {
+        let windows = try await ClaudeLimits.load(ledger: ProcessLedger(file: temporaryRoot().appending(path: "pids")))
+        #expect(windows.contains { $0.name == "five_hour" })
+    }
+
     @Test(.timeLimit(.minutes(3))) func createsAFileThenResumesTheConversation() async throws {
         let folder = try temporaryRoot()
         let pids = folder.appending(path: "pids")
