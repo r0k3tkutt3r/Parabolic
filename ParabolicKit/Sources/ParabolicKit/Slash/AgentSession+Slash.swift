@@ -60,6 +60,8 @@ extension AgentSession {
             if !match.arguments.isEmpty { send(match.arguments) }
         case .status:
             answer(typed, statusReport)
+        case .usage:
+            answer(typed, usageReport)
         case .help:
             let lines = commands.suggestions(for: "/", set: set).map { "\($0.name)  \($0.summary)" }
             answer(typed, lines.joined(separator: "\n"))
@@ -89,12 +91,27 @@ extension AgentSession {
     }
 
     private var statusReport: String {
-        let turns = transcript.items.compactMap { if case .turnEnd(_, let summary) = $0 { summary } else { nil } }
-        var lines = [
+        ([
             "\(record.harness.displayName) on \(record.model)" + (record.effort.map { ", \($0) effort" } ?? ""),
             "Permissions: \(record.harness.label(for: permissionMode))",
             "Session: \(record.sessionID ?? "not started")",
-        ]
+        ] + spending).joined(separator: "\n")
+    }
+
+    /// What the agent has used, then how much of the account's limits is gone.
+    private var usageReport: String {
+        let now = Date.now
+        let limits = (limits(record.harness)?.windows ?? []).map { window in
+            "\(window.title) limit: " + [window.usageText(at: now), window.resetText(at: now)].compactMap(\.self).joined(separator: ", ")
+        }
+        return ((spending.isEmpty ? ["This agent hasn't used any tokens yet."] : spending)
+                + (limits.isEmpty ? ["\(record.harness.displayName) hasn't reported this account's limits yet."] : limits))
+            .joined(separator: "\n")
+    }
+
+    private var spending: [String] {
+        let turns = transcript.items.compactMap { if case .turnEnd(_, let summary) = $0 { summary } else { nil } }
+        var lines: [String] = []
         if !turns.isEmpty {
             let input = turns.compactMap(\.inputTokens).reduce(0, +), output = turns.compactMap(\.outputTokens).reduce(0, +)
             lines.append("Tokens: \(input.formatted()) in, \(output.formatted()) out over \(turns.count) turn\(turns.count == 1 ? "" : "s")")
@@ -103,6 +120,6 @@ extension AgentSession {
         if !costs.isEmpty {
             lines.append("Cost: " + costs.reduce(0, +).formatted(.currency(code: "USD").precision(.fractionLength(2...4))))
         }
-        return lines.joined(separator: "\n")
+        return lines
     }
 }

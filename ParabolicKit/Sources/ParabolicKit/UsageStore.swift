@@ -21,6 +21,17 @@ extension RateLimitWindow {
     public func usageText(at date: Date) -> String {
         used(at: date).map { "\($0.formatted(.percent.precision(.fractionLength(0)))) used" } ?? "Reset, awaiting update"
     }
+
+    /// When the window starts over, such as "resets 8:40 PM"; nil when that isn't known or has passed.
+    public func resetText(at now: Date) -> String? {
+        guard let resetsAt, !hasReset(by: now) else { return nil }
+        if Calendar.current.isDate(resetsAt, inSameDayAs: now) { return "resets \(resetsAt.formatted(date: .omitted, time: .shortened))" }
+        // Within a week, a weekday names one day.
+        if resetsAt.timeIntervalSince(now) < 6 * 24 * 3600 {
+            return "resets \(resetsAt.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
+        }
+        return "resets \(resetsAt.formatted(.dateTime.month(.abbreviated).day()))"
+    }
 }
 
 /// Usage in one line, for when the meters are folded away.

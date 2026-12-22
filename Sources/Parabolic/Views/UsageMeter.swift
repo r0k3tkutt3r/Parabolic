@@ -89,15 +89,7 @@ private struct WindowRow: View {
         .accessibilityValue([window.usageText(at: now), resets].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
-    private var resets: String {
-        guard let date = window.resetsAt, !window.hasReset(by: now) else { return "" }
-        if Calendar.current.isDate(date, inSameDayAs: now) { return "resets \(date.formatted(date: .omitted, time: .shortened))" }
-        // Within a week, a weekday names one day.
-        if date.timeIntervalSince(now) < 6 * 24 * 3600 {
-            return "resets \(date.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
-        }
-        return "resets \(date.formatted(.dateTime.month(.abbreviated).day()))"
-    }
+    private var resets: String { window.resetText(at: now) ?? "" }
 }
 
 #Preview("Usage limits") {

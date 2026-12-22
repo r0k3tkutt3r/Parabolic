@@ -27,7 +27,7 @@
 
   { "id": "cost", "summary": "Show what this agent has used",
     "aliases": { "claude": ["/cost", "/usage"], "codex": "/usage" },
-    "actions": { "claude": { "passthrough": "/usage" }, "codex": { "app": "status" } } },
+    "actions": { "claude": { "passthrough": "/usage" }, "codex": { "app": "usage" } } },
 
   { "id": "resume", "summary": "Return to an earlier conversation",
     "aliases": { "claude": "/resume", "codex": "/resume" },

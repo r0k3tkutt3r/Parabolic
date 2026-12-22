@@ -142,7 +142,7 @@ import Testing
 
     @Test func statusHelpAndResumeAnswerWithoutStartingTheAgent() {
         let codex = agent()
-        type("/cost", to: codex)
+        type("/status", to: codex)
         #expect(lastNotice(codex)?.contains("Codex on m") == true)
         type("/help", to: codex)
         #expect(lastNotice(codex)?.contains("/compact") == true)
@@ -150,6 +150,22 @@ import Testing
         #expect(lastNotice(codex)?.contains("isn't available for Codex") == true, "the notice names the harness")
         #expect(fakes.all.isEmpty)
         #expect(codex.status == .idle)
+    }
+
+    @Test func costOnCodexAddsTheAccountsLimits() async {
+        let codex = agent()
+        type("/cost", to: codex)
+        #expect(lastNotice(codex) == "This agent hasn't used any tokens yet.\nCodex hasn't reported this account's limits yet.")
+        store.usage.record([
+            RateLimitWindow(name: "a", title: "5-hour", utilization: 0.4, resetsAt: .now + 30 * 24 * 3600, isLimited: false),
+            RateLimitWindow(name: "b", title: "Weekly", utilization: 0.9, resetsAt: .now - 1, isLimited: false),
+        ], from: .codex)
+        codex.ingest(.turnCompleted(TurnSummary(finalText: "", inputTokens: 1200, outputTokens: 30)))
+        type("/usage", to: codex, set: .codex)
+        let lines = lastNotice(codex)?.split(separator: "\n") ?? []
+        #expect(lines.first == "Tokens: 1,200 in, 30 out over 1 turn")
+        #expect(lines.dropFirst().first?.hasPrefix("5-hour limit: 40% used, resets ") == true)
+        #expect(lines.last == "Weekly limit: Reset, awaiting update")
     }
 
     @Test func instructionsCodexCantTakeAreRefusedNotDropped() {
