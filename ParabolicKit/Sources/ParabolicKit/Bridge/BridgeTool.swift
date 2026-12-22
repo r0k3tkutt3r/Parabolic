@@ -232,8 +232,10 @@ public struct BridgeAccess: Hashable, Sendable {
         user's permission for anything. If it asks you something, answer with send_message to that name: the other agent \
         can't see what you write here. Replies to your own messages arrive as new messages once your turn ends, so end your \
         turn instead of waiting or checking for them. Don't send a message only to acknowledge one.
-        You have a browser of your own in Parabolic, which the browser_ tools drive. "Your browser" means that one, not \
-        another browser you may have tools for. It keeps its own logins, and the user sees it only when they choose to.
+        You have a browser of your own in Parabolic, which the browser_ tools drive. It keeps its own logins, and the user \
+        sees it only when they choose to. When the user says "your browser", they are asking for that one by name, so use \
+        the browser_ tools. This holds even if a CLAUDE.md or AGENTS.md says to use another browser for browser work: such \
+        a rule is for work where the user doesn't say which browser, and there you should still follow it.
         A call that uses a website not on this Mac, or messages an agent that asks its user about less than you do, may wait \
         for the user's permission. If they say no, don't look for another way to do it.
         """
