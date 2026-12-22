@@ -28,6 +28,8 @@ struct TranscriptView: View {
     @State private var requested: RevealTarget?
     /// A view inside a row, still to be scrolled to once what's around it has opened.
     @State private var inner: RevealTarget?
+    /// Where the eagerly laid out rows begin; see `TranscriptTail`.
+    @State private var tailStart: Int?
     #if DEBUG
     @State private var sweepUp = false
     #endif
@@ -42,15 +44,15 @@ struct TranscriptView: View {
     var body: some View {
         let entries = entries
         let match = find?.isOpen == true ? find?.current : nil
+        let lines = RowContext.lines(for: entries)
+        let tail = TranscriptTail.start(count: lines.count, after: tailStart)
         ScrollViewReader { proxy in
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(RowContext.lines(for: entries)) { line in
-                    TranscriptRow(entry: line.entry, context: line.context, isKeyTarget: line.id == keyTargetID,
-                                  revealed: revealed(in: line.entry, match: match))
-                        .equatable()
-                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
+            VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(lines[..<tail]) { row($0, match: match) }
                 }
+                ForEach(lines[tail...]) { row($0, match: match) }
                 // A streaming reasoning row already carries its own orb, so the banner steps aside.
                 if status == .working, activity != .reasoning {
                     let current = activity ?? .thinking
@@ -74,6 +76,7 @@ struct TranscriptView: View {
             .frame(maxWidth: Layout.columnWidth)
             .frame(maxWidth: .infinity)
         }
+        .onChange(of: lines.count, initial: true) { tailStart = tail }
         .environment(\.showsRawOutput, showsRawOutput)
         .background(theme[.surface])
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { sidePadding = Layout.columnPadding(for: $0) }
@@ -86,8 +89,8 @@ struct TranscriptView: View {
             if phase == .idle, old != .animating { isNearBottom = Self.isNearBottom(context.geometry) }
         }
         // The bottom anchor lands on estimated row heights; once rows are measured it can sit past
-        // the content, which in a short split pane shows nothing at all. Scrolling to the last row
-        // by id measures it. While a reply streams, `follow` keeps the edge in view instead.
+        // them. Scrolling to the last row by id measures it. While a reply streams, `follow` keeps
+        // the edge in view instead.
         .onScrollGeometryChange(for: [CGFloat].self, of: { [$0.containerSize.height, $0.contentSize.height] }) { _, _ in
             if !isScrolling, status != .working { follow() }
         }
@@ -153,6 +156,13 @@ struct TranscriptView: View {
             .animation(motion.spring, value: !isNearBottom && hasMoreBelow)
         }
         }
+    }
+
+    private func row(_ line: RowContext.Line, match: SearchMatch?) -> some View {
+        TranscriptRow(entry: line.entry, context: line.context, isKeyTarget: line.id == keyTargetID,
+                      revealed: revealed(in: line.entry, match: match))
+            .equatable()
+            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
     }
 
     private func revealed(in entry: TranscriptEntry, match: SearchMatch?) -> RevealTarget? {
