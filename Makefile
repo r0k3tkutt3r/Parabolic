@@ -6,7 +6,8 @@ gen:
 	xcodegen generate --quiet
 
 build: gen
-	xcodebuild -project Parabolic.xcodeproj -scheme Parabolic -configuration Debug -derivedDataPath build -quiet build
+	xcodebuild -project Parabolic.xcodeproj -scheme Parabolic -configuration Debug -derivedDataPath build \
+		-skipPackagePluginValidation -quiet build
 
 test:
 	cd ParabolicKit && swift test

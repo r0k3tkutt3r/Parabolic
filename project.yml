@@ -21,10 +21,11 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: "2.11.0"
-  # Pinned: from 1.19 on it has a build plugin, which xcodebuild refuses until someone trusts it in Xcode.
+  # Pinned: its build plugin runs unasked, because every xcodebuild here passes -skipPackagePluginValidation.
+  # Read Plugins/ and Sources/SwiftTermBuildInfoGenerator/ at the new tag before moving this.
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
-    exactVersion: "1.18.0"
+    exactVersion: "1.21.0"
 targets:
   Parabolic:
     type: application

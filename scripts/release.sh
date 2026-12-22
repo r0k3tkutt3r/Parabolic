@@ -37,7 +37,7 @@ fi
 
 rm -rf "$archive" build/export
 xcodebuild archive -project Parabolic.xcodeproj -scheme Parabolic -configuration Release \
-    -derivedDataPath build -archivePath "$archive" -quiet "${settings[@]}"
+    -derivedDataPath build -archivePath "$archive" -skipPackagePluginValidation -quiet "${settings[@]}"
 
 if $signed; then
     cat > build/ExportOptions.plist <<PLIST

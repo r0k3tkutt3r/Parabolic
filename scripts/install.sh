@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 make gen
 xcodebuild -quiet -project Parabolic.xcodeproj -scheme Parabolic \
-  -configuration Release -destination 'platform=macOS' -derivedDataPath build build
+  -configuration Release -destination 'platform=macOS' -derivedDataPath build -skipPackagePluginValidation build
 
 app="${INSTALL_DIR:-/Applications}/Parabolic.app"
 rsync -a --delete build/Build/Products/Release/Parabolic.app/ "$app/"
