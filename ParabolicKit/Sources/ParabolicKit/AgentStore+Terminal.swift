@@ -4,14 +4,21 @@ import Foundation
 extension AgentStore {
     public var showsTerminal: Bool { panelAgent.map { layout.shows(.terminal($0.id)) } ?? false }
 
+    /// Why the terminal can't be shown; nil when it can be shown or hidden.
+    public var terminalRefusal: PaneLayout.Refusal? {
+        guard let agent = panelAgent?.id else { return nil }
+        var opened = layout
+        return opened.open(.terminal(agent), beside: agent, in: paneRoom)
+    }
+
     /// False without an agent, or when the grid has no room left.
-    public var canToggleTerminal: Bool { panelAgent != nil && (showsTerminal || layout.canSplit) }
+    public var canToggleTerminal: Bool { panelAgent != nil && terminalRefusal == nil }
 
     /// Shows the focused agent's terminal and gives it the keyboard, or hides it.
     public func toggleTerminal() {
         guard canToggleTerminal, let agent = panelAgent?.id else { return }
         arrange {
-            $0.toggle(.terminal(agent), beside: agent)
+            $0.toggle(.terminal(agent), beside: agent, in: paneRoom)
             $0.focus($0.shows(.terminal(agent)) ? .terminal(agent) : .agent(agent))
         }
     }

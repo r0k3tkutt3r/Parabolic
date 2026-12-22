@@ -15,7 +15,7 @@ import Testing
 
     private var names: [AgentID: String] { [a: "A", b: "B", c: "C", d: "D"] }
 
-    @Test func splittingTwiceAcrossAxesMakesATwoByTwoGridCappedAtFour() {
+    @Test func splittingTwiceAcrossAxesMakesATwoByTwoGrid() {
         var layout = PaneLayout(.agent(a))
         layout.split(.row, content: .agent(b))
         #expect(layout.focusedAgent == b, "the new pane takes focus")
@@ -23,9 +23,15 @@ import Testing
         layout.focus(index: 0)
         layout.split(.column, content: .agent(d))
         #expect(shape(layout.root, names) == "column(A D) column(B C)".wrapped("row"))
-        #expect(!layout.canSplit)
+    }
+
+    @Test func eightPanesAreTheMost() {
+        var layout = PaneLayout(.agent(a))
+        for _ in 1..<8 { layout.split(.row, content: .newChat(folder: nil)) }
+        #expect(layout.panes.count == 8 && !layout.canSplit)
         layout.split(.row, content: .newChat(folder: nil))
-        #expect(layout.panes.count == 4, "a fifth pane is refused")
+        #expect(layout.open(.browser(a), beside: a) == .paneLimit)
+        #expect(layout.panes.count == 8, "a ninth pane is refused")
     }
 
     @Test func splittingAlongTheSameAxisAddsASiblingNotANest() {

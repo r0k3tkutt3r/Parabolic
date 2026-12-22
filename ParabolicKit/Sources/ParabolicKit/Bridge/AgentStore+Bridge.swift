@@ -79,9 +79,13 @@ extension AgentStore {
     }
 
     private func open(_ content: PaneLayout.Content, for caller: AgentSession) throws(BridgeError) {
-        var opened = false
-        arrange { opened = $0.open(content, beside: caller.id) }
-        guard opened else { throw BridgeError("All \(PaneLayout.maxPanes) panes are in use, so the user has to close one first.") }
+        var refusal: PaneLayout.Refusal?
+        arrange { refusal = $0.open(content, beside: caller.id, in: paneRoom) }
+        switch refusal {
+        case .paneLimit: throw BridgeError("All \(PaneLayout.maxPanes) panes are in use, so the user has to close one first.")
+        case .noRoom: throw BridgeError("The window has no room for another pane, so the user has to make it bigger or close one first.")
+        case nil: break
+        }
     }
 
     private func agent(named name: String) throws(BridgeError) -> AgentSession {

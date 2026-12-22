@@ -473,6 +473,8 @@ public final class AgentStore {
     public private(set) var workspaces: [Workspace] = []
     public private(set) var sessions: [AgentSession] = []
     public private(set) var layout = PaneLayout()
+    /// The room the panes have on screen, so one that wouldn't fit is refused before it opens. nil until measured.
+    public var paneRoom: CGSize?
     /// Unsent input of every agent and new chat. Memory only.
     public let drafts = DraftStore()
     /// What the right-hand panel was last asked to show; nil while it's closed. See `shownPanel`.

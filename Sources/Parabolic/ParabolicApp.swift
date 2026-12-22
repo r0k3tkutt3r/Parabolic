@@ -195,7 +195,9 @@ private struct PaneCommands: View {
             // Find Previous has these keys while the focused pane's Find bar is open.
             .keyboardShortcut(store?.focusedSession?.find.isOpen == true ? nil : .changes)
             .disabled(store?.offers(.changes) != true)
-        Button(store?.showsTerminal == true ? "Hide Terminal" : "Show Terminal") { store?.toggleTerminal() }
+        let terminalRefusal = store.flatMap { store in store.terminalRefusal.map(store.words) }
+        let terminalTitle = store?.showsTerminal == true ? "Hide Terminal" : "Show Terminal"
+        Button(terminalRefusal.map { "\(terminalTitle) (\($0))" } ?? terminalTitle) { store?.toggleTerminal() }
             .keyboardShortcut(.terminal)
             .disabled(store?.canToggleTerminal != true)
         Menu("Send Output To") {
@@ -254,7 +256,7 @@ private struct FocusPaneCommands: View {
 
     var body: some View {
         ForEach(0..<PaneLayout.maxPanes, id: \.self) { index in
-            Button("Focus Pane \(index + 1)") { store?.arrange { $0.focus(index: index, in: PaneRoom.shared.grid) } }
+            Button("Focus Pane \(index + 1)") { store?.arrange { $0.focus(index: index, in: store?.paneRoom) } }
                 .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
                 .disabled((store?.layout.panes.count ?? 0) <= index)
         }

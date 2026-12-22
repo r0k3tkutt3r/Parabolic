@@ -13,19 +13,17 @@ extension EnvironmentValues {
 /// The coordinate space of a pane's content.
 nonisolated let paneSpace = "pane"
 
-/// The room the panes have on screen, kept so a split that wouldn't fit is refused before it happens.
-@Observable @MainActor final class PaneRoom {
-    static let shared = PaneRoom()
-    var grid: CGSize?
-}
-
 extension AgentStore {
     /// Why the focused pane can't be split that way, in words for its menu item; nil if it can.
     func splitRefusal(_ axis: PaneLayout.Axis) -> String? {
-        switch layout.splitRefusal(axis, in: PaneRoom.shared.grid) {
+        layout.splitRefusal(axis, in: paneRoom).map(words)
+    }
+
+    /// A refusal in words for a menu item's title.
+    func words(for refusal: PaneLayout.Refusal) -> String {
+        switch refusal {
         case .paneLimit: "\(PaneLayout.maxPanes) pane limit"
         case .noRoom: shownPanel == nil ? "no room" : "no room beside the side panel"
-        case nil: nil
         }
     }
 
@@ -165,7 +163,7 @@ private struct PaneHeader: View {
     @Environment(\.chrome) private var chrome
 
     private var number: Int? {
-        store.layout.numbered(in: PaneRoom.shared.grid).firstIndex { $0.id == pane.id }.map { $0 + 1 }
+        store.layout.numbered(in: store.paneRoom).firstIndex { $0.id == pane.id }.map { $0 + 1 }
     }
 
     var body: some View {

@@ -207,8 +207,13 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         guard case .split(.row, let columns) = app.store.layout.root else { Issue.record("not a row"); return }
         #expect(columns.map(\.panes.count) == [2, 2], "no agent is squeezed while another has a column to itself")
         _ = app.agent()
+        app.store.paneRoom = CGSize(width: 600, height: 500)
         #expect(try await shim.call(.openPane, ["kind": "agent", "agent": "Claude 3"])
-                == "failed: All 4 panes are in use, so the user has to close one first.")
+                == "failed: The window has no room for another pane, so the user has to make it bigger or close one first.")
+        app.store.paneRoom = nil
+        for _ in 0..<4 { app.store.arrange { $0.split(.row, content: .newChat(folder: nil)) } }
+        #expect(try await shim.call(.openPane, ["kind": "agent", "agent": "Claude 3"])
+                == "failed: All 8 panes are in use, so the user has to close one first.")
         await shim.hangUp()
     }
 

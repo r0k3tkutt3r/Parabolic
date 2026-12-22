@@ -40,7 +40,10 @@ extension AgentStore {
             panelAgent == nil ? .unavailable("Start the chat to open its browser.") : .available
         case .terminal:
             if panelAgent == nil { .unavailable("Start the chat to open its terminal.") }
-            else if !canToggleTerminal { .unavailable("Close a pane to make room for the terminal.") }
+            else if let refusal = terminalRefusal {
+                .unavailable(refusal == .paneLimit ? "Close a pane to make room for the terminal."
+                             : "Make the window bigger or close a pane to make room for the terminal.")
+            }
             else { .available }
         case .showInFinder:
             panelFolder == nil ? .unavailable("Choose a project folder first.") : .available

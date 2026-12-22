@@ -98,8 +98,36 @@ import Testing
         #expect(layout.splitRefusal(.column, in: size) == nil)
         #expect(layout.splitRefusal(.row, in: nil) == nil, "a size not yet measured refuses nothing")
         var full = row(a, b, c)
-        full.split(.row, content: .agent(d))
+        for _ in 0..<5 { full.split(.row, content: .agent(d)) }
         #expect(full.splitRefusal(.column, in: CGSize(width: 4000, height: 4000)) == .paneLimit)
+    }
+
+    @Test func openingForAnAgentFindsAPlaceThatFitsOrSaysThereIsNone() {
+        // 500 wide has room for one column only, so what would go beside goes below.
+        var narrow = PaneLayout(.agent(a))
+        let size = CGSize(width: 500, height: 500)
+        #expect(narrow.open(.diff(folder: URL(filePath: "/p")), beside: a, in: size) == nil)
+        #expect(frames(narrow, size, a)[0].width == 500)
+        let before = narrow
+        #expect(narrow.open(.terminal(a), beside: a, in: size) == .noRoom)
+        #expect(narrow == before)
+        #expect(narrow.open(.diff(folder: URL(filePath: "/p")), beside: a, in: size) == nil, "already on screen")
+
+        var wide = PaneLayout(.agent(a))
+        let large = CGSize(width: 1000, height: 500)
+        #expect(wide.open(.agent(b), beside: a, in: large) == nil)
+        #expect(frames(wide, large, b)[0].minX > 0, "beside, when there's width for it")
+        #expect(wide.open(.agent(c), beside: a, in: large) == nil)
+        #expect(wide.open(.agent(d), beside: a, in: large) == nil)
+        #expect(wide.panes.count == 4 && meetsMinimum(wide, large))
+        #expect(frames(wide, large, a, b, c, d).map(\.width) == [497, 497, 497, 497], "a two by two")
+    }
+
+    @Test func aPaneWithAColumnToItselfIsSplitFirst() {
+        var layout = row(a, b)
+        layout.split(.column, content: .agent(c))
+        #expect(layout.open(.agent(d), beside: b) == nil)
+        #expect(layout.panes.map(\.agent) == [a, d, b, c])
     }
 
     @Test func theSidePanelYieldsBeforePanesAreStacked() {

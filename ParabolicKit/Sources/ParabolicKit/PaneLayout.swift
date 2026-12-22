@@ -5,7 +5,7 @@ import Foundation
 /// Splitting along the axis a pane already sits in adds a sibling, so three panes in a row share
 /// the width equally instead of nesting halves.
 public struct PaneLayout: Codable, Equatable, Sendable {
-    public static let maxPanes = 4
+    public static let maxPanes = 8
     /// The least room a pane is useful in: its header, a few lines of transcript, the message box and
     /// its controls with the permission scope in words.
     public static let minPaneSize = CGSize(width: 270, height: 220)
@@ -94,33 +94,47 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         focusedID = pane.id
     }
 
-    /// Shows content on an agent's behalf: in the pane that already has it, else in a new one next to
-    /// the agent's own. Focus stays where the user left it. Returns false when there's no room.
-    public mutating func open(_ content: Content, beside agent: AgentID) -> Bool {
-        if panes.contains(where: { $0.content == content }) { return true }
-        guard canSplit else { return false }
-        var neighbour = panes.first { $0.agent == agent }?.id ?? focusedID
-        // Beside a stack of two, the pane with a column to itself has the room: it makes a 2×2.
-        if panes.count == 3, case .split(.row, let columns) = root, columns.count == 2,
-           let alone = columns.first(where: { $0.panes.count == 1 }) {
-            neighbour = alone.id
-        }
+    /// Shows content on an agent's behalf: in the pane that already has it, else in a new one. Focus
+    /// stays where the user left it. Returns why there's no new pane, or nil when the content is shown.
+    /// `size` is the grid's, nil when unknown.
+    @discardableResult
+    public mutating func open(_ content: Content, beside agent: AgentID, in size: CGSize? = nil) -> Refusal? {
+        if shows(content) { return nil }
+        guard canSplit else { return .paneLimit }
+        // The roomiest pane gives up half, the agent's own among equals.
+        let own = panes.first { $0.agent == agent }?.id ?? focusedID
+        let frames = root.frames(in: CGRect(x: 0, y: 0, width: 10_000, height: 10_000), stacking: false)
+        let order = panes.map(\.id).enumerated().sorted { a, b in
+            func rank(_ pane: (offset: Int, element: UUID)) -> (CGFloat, Int, Int) {
+                let frame = frames[pane.element] ?? .zero
+                return ((frame.width * frame.height / 1000).rounded(), pane.element == own ? 1 : 0, -pane.offset)
+            }
+            return rank(a) > rank(b)
+        }.map(\.element)
         // Beside a lone pane, except a terminal, which needs the width.
-        var axis = Axis.row
-        if case .terminal = content { axis = .column }
-        root = root.inserting(Pane(content: content), after: neighbour, along: panes.count == 1 ? axis : .column)
-        return true
+        var axes: [Axis] = [.column, .row]
+        if case .terminal = content {} else if panes.count == 1 { axes = [.row, .column] }
+        for id in order {
+            for axis in axes {
+                let opened = root.inserting(Pane(content: content), after: id, along: axis)
+                if fits(opened, in: size) {
+                    root = opened
+                    return nil
+                }
+            }
+        }
+        return .noRoom
     }
 
     public func shows(_ content: Content) -> Bool { panes.contains { $0.content == content } }
 
     /// Shows content for an agent in a new pane, if there's room, or hides it. A lone pane showing
     /// it goes back to the agent.
-    public mutating func toggle(_ content: Content, beside agent: AgentID) {
+    public mutating func toggle(_ content: Content, beside agent: AgentID, in size: CGSize? = nil) {
         if let shown = panes.first(where: { $0.content == content }) {
             if panes.count == 1 { set(.agent(agent), in: shown.id) } else { close(shown.id) }
         } else {
-            _ = open(content, beside: agent)
+            open(content, beside: agent, in: size)
         }
     }
 
@@ -188,7 +202,8 @@ public struct PaneLayout: Codable, Equatable, Sendable {
 // MARK: Fitting the window
 
 extension PaneLayout {
-    public enum SplitRefusal: Equatable, Sendable { case paneLimit, noRoom }
+    /// Why there's no new pane.
+    public enum Refusal: Equatable, Sendable { case paneLimit, noRoom }
 
     /// What the saved arrangement takes with every pane at its minimum.
     public var minimumSize: CGSize { root.minimumSize }
@@ -221,13 +236,20 @@ extension PaneLayout {
 
     /// Why the focused pane can't be split that way in a grid of `size`, or nil if it can. The result has
     /// to fit as asked: a split to the right that would only fit stacked is refused. nil size is unknown.
-    public func splitRefusal(_ axis: Axis, in size: CGSize?) -> SplitRefusal? {
+    public func splitRefusal(_ axis: Axis, in size: CGSize?) -> Refusal? {
         guard canSplit else { return .paneLimit }
-        guard let size else { return nil }
         var split = self
         split.split(axis, content: .newChat(folder: nil))
-        let needed = split.minimumSize
-        return needed.width <= size.width && needed.height <= size.height ? nil : .noRoom
+        return fits(split.root, in: size) ? nil : .noRoom
+    }
+
+    /// Whether `root` fits the grid, `size` being what it is with the panes as they are now.
+    private func fits(_ root: Node, in size: CGSize?) -> Bool {
+        guard let size else { return true }
+        // A lone pane's grid has no padding around it yet.
+        let padding = panes.count == 1 ? 2 * Self.gap : 0
+        let needed = root.minimumSize
+        return needed.width <= size.width - padding && needed.height <= size.height - padding
     }
 
     /// Whether the side panel gives up its place so side-by-side panes keep their width. `detailWidth`

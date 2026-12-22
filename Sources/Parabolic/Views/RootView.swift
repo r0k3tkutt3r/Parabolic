@@ -27,7 +27,7 @@ struct RootView: View {
             // Window-wide notices go above the panes.
             VStack(spacing: 0) {
                 PaneGrid(layout: store.layout)
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { PaneRoom.shared.grid = $0 }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { store.paneRoom = $0 }
                     .padding(isSplit ? PaneLayout.gap : 0)
                     .safeAreaInset(edge: .top, spacing: 0) { NotificationPrompt() }
             }

@@ -47,8 +47,23 @@ import Testing
         #expect(!store.closePane(store.layout.focusedID), "the last pane is the window's to close")
     }
 
-    @Test func aFullGridHasNoRoomForIt() {
+    @Test func itOpensAsAPaneOfItsOwnBesideFour() {
         for _ in 0..<3 { store.arrange { $0.split(.row, content: .newChat(folder: nil)) } }
+        store.arrange { $0.show(agent.id) }
+        store.toggleTerminal()
+        #expect(store.layout.panes.count == 5 && store.layout.focused.content == .terminal(agent.id))
+    }
+
+    @Test func aWindowTooSmallForItSaysSo() {
+        store.paneRoom = CGSize(width: 400, height: 300)
+        #expect(store.terminalRefusal == .noRoom && !store.canToggleTerminal)
+        #expect(store.availability(of: .terminal).reason?.contains("window bigger") == true)
+        store.toggleTerminal()
+        #expect(!store.layout.shows(.terminal(agent.id)))
+    }
+
+    @Test func aFullGridHasNoRoomForIt() {
+        for _ in 0..<7 { store.arrange { $0.split(.row, content: .newChat(folder: nil)) } }
         store.arrange { $0.show(agent.id) }
         #expect(!store.canToggleTerminal)
         store.toggleTerminal()

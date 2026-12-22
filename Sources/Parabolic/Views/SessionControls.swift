@@ -28,13 +28,18 @@ extension FocusedValues {
 }
 
 extension AgentStore {
-    /// Copies an agent and opens the copy to the right of it, or in the focused pane when there's no room.
+    /// Copies an agent and opens the copy to the right of it, or below, or in the focused pane when there's no room.
     /// Beeps when the agent is mid-turn, which `SessionControlButtons` also disables.
     func forkAndOpen(_ id: AgentID) {
         guard let forked = fork(id) else { return NSSound.beep() }
+        let room = paneRoom
         arrange { layout in
             if let pane = layout.panes.first(where: { $0.agent == id }) { layout.focus(pane.id) }
-            if layout.canSplit { layout.split(.row, content: .agent(forked.id)) } else { layout.show(forked.id) }
+            if let axis = [PaneLayout.Axis.row, .column].first(where: { layout.splitRefusal($0, in: room) == nil }) {
+                layout.split(axis, content: .agent(forked.id))
+            } else {
+                layout.show(forked.id)
+            }
         }
     }
 }

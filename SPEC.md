@@ -117,7 +117,7 @@ Make it look professionally designed, and close to the Claude desktop app's layo
 
 ### M4: Split view and finish highlighting
 
-`PaneGrid` shows 1–4 agents at once (⌘D split right, ⌘⇧D split down, ⌘W close pane, ⌘1–4 focus). Each pane is a full agent view with its own composer. When an agent's turn completes in an unfocused pane, its border plays a one-shot glow and keeps a tinted accent ring until the pane is focused; awaiting-approval uses a distinct colour. Sidebar rows show the same status dot.
+`PaneGrid` shows 1–8 panes at once, as many as the window fits (⌘D split right, ⌘⇧D split down, ⌘W close pane, ⌘1–8 focus in reading order). Each pane is a full agent view with its own composer. When an agent's turn completes in an unfocused pane, its border plays a one-shot glow and keeps a tinted accent ring until the pane is focused; awaiting-approval uses a distinct colour. Sidebar rows show the same status dot.
 
 **Done when** four agents run concurrently in a 2×2 grid, and each one that finishes off-focus is visibly marked until clicked.
 
