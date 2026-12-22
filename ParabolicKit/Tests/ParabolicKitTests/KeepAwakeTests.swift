@@ -6,7 +6,10 @@ import Testing
 
 /// Reads the assertions macOS lists for this process, as `pmset -g assertions` does.
 @MainActor @Suite struct KeepAwakeTests {
-    @Observable final class Switch { var isOn = true }
+    @Observable final class Switch {
+        var isOn: Bool
+        init(_ isOn: Bool = true) { self.isOn = isOn }
+    }
 
     /// Tests share one process, so each looks for its own reason.
     private let reason = "KeepAwakeTests \(UUID().uuidString)"
@@ -72,6 +75,28 @@ import Testing
         setting.isOn = true
         await eventually({ keepAwake.isHeld }, "switched back on")
         #expect(assertionTypes().count == 1)
+    }
+
+    @Test func theDisplayStaysOnOnlyWhileAskedAndWorking() async throws {
+        let store = try store(turn: Self.startsThenEnds)
+        let display = Switch(false)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: .temporaryDirectory)
+        let keepAwake = KeepAwake(reason: reason, while: { store.hasWorkingAgent }, keepsDisplayOn: { display.isOn })
+        display.isOn = true
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(assertionTypes().isEmpty, "no agent works yet")
+
+        agent.send("start")
+        await eventually({ keepAwake.isHeld }, "an agent works")
+        #expect(assertionTypes().contains("PreventUserIdleDisplaySleep"))
+        display.isOn = false
+        await eventually({ assertionTypes() == ["PreventUserIdleSystemSleep"] }, "only the display may sleep again")
+        display.isOn = true
+        await eventually({ assertionTypes().contains("PreventUserIdleDisplaySleep") }, "switched on mid-turn")
+
+        agent.send("end")
+        await eventually({ !keepAwake.isHeld }, "no agent works")
+        #expect(assertionTypes().isEmpty)
     }
 
     @Test func anAgentWaitingOnTheUserIsNotWorking() async throws {

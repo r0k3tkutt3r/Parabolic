@@ -238,7 +238,7 @@ A meter at the bottom of the sidebar, always visible: for each CLI, percent used
 
 ### M15: Auto-caffeinate
 
-While any agent is working (or waiting out a limit reset, M16), hold a `ProcessInfo.beginActivity(.idleSystemSleepDisabled)` assertion, and release it when the last one stops. The display may still sleep, and closing the lid still sleeps the Mac. Settings has an on/off switch (on by default), and the sidebar shows when the assertion is held.
+While any agent is working (or waiting out a limit reset, M16), hold a `ProcessInfo.beginActivity(.idleSystemSleepDisabled)` assertion, and release it when the last one stops. The display may still sleep unless a second switch (off by default) keeps it on too while an agent works, as `caffeinate -d` does, but not through a wait for a reset. Closing the lid still sleeps the Mac. Settings has an on/off switch (on by default), and the sidebar shows when the assertion is held.
 
 **Done when** `pmset -g assertions` lists Parabolic's assertion while an agent works, and drops it once every agent is idle or the switch is off.
 

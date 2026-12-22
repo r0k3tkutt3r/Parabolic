@@ -373,8 +373,12 @@ private struct AgentSettings: View {
             }
             Section {
                 Toggle("Keep the Mac awake while agents work", isOn: $settings.keepsAwake)
+                Toggle("Keep the display on too", isOn: $settings.keepsDisplayOn)
+                    .disabled(!settings.keepsAwake)
             } footer: {
-                Text("The display can still sleep, and closing the lid still puts the Mac to sleep.")
+                Text(settings.keepsAwake && settings.keepsDisplayOn
+                    ? "Closing the lid still puts the Mac to sleep."
+                    : "The display can still sleep, and closing the lid still puts the Mac to sleep.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -81,7 +81,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         notifier = Notifier(store: store, settings: settings)
         terminals = Terminals(store: store)
-        keepAwake = KeepAwake { [store, settings] in settings.keepsAwake && store.hasWorkingAgent }
+        keepAwake = KeepAwake(while: { [store, settings] in settings.keepsAwake && store.hasWorkingAgent },
+                              // Not through an hours-long wait for a usage limit to reset.
+                              keepsDisplayOn: { [store, settings] in
+                                  settings.keepsDisplayOn && store.sessions.contains { $0.status == .working }
+                              })
         super.init()
         store.preferredModel = { [settings] in settings.defaultModel(for: $0) }
         store.failoverPolicy = { [settings] in settings.failover }
