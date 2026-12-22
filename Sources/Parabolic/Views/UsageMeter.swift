@@ -47,19 +47,6 @@ struct UsageMeter: View {
     }
 }
 
-/// A provider's mark, in the label's own color and sized to its caption text.
-struct HarnessLogo: View {
-    let kind: HarnessKind
-    @Environment(\.chrome) private var chrome
-
-    var body: some View {
-        Image(decorative: kind.logo)
-            .resizable()
-            .scaledToFit()
-            .frame(width: chrome.captionSize, height: chrome.captionSize)
-    }
-}
-
 private struct WindowRow: View {
     let window: RateLimitWindow
     let now: Date

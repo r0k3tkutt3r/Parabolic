@@ -44,7 +44,7 @@ struct ThemePreview: View {
     private func row(_ name: String, _ harness: HarnessKind, _ state: String, _ tint: ColorToken,
                      selected: Bool = false) -> some View {
         HStack(spacing: 8) {
-            IconTile(symbol: harness.symbol)
+            IconTile(harness: harness)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
                     .font(chrome.name)

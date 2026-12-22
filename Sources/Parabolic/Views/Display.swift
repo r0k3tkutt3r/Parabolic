@@ -18,7 +18,7 @@ extension HarnessKind {
         }
     }
 
-    /// The provider's mark in the asset catalog, for the usage panels.
+    /// The provider's mark in the asset catalog.
     var logo: String {
         switch self {
         case .claude: "LogoClaude"

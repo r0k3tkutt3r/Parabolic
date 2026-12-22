@@ -31,20 +31,48 @@ struct InterfaceSymbol: View {
 
 /// A rounded square holding a symbol: the visual unit for agents, tools and suggestions.
 struct IconTile: View {
-    let symbol: String
-    var size: CGFloat = 24
-    var tint: ColorToken?
+    private enum Glyph { case symbol(String), logo(HarnessKind) }
+    private let glyph: Glyph
+    private let size: CGFloat
+    private let tint: ColorToken?
     @Environment(\.theme) private var theme
+
+    init(symbol: String, size: CGFloat = 24, tint: ColorToken? = nil) {
+        glyph = .symbol(symbol); self.size = size; self.tint = tint
+    }
+
+    init(harness: HarnessKind, size: CGFloat = 24) {
+        glyph = .logo(harness); self.size = size; tint = nil
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.48, weight: .medium))
+        Group {
+            switch glyph {
+            case .symbol(let name): Image(systemName: name).font(.system(size: size * 0.48, weight: .medium))
+            case .logo(let harness): HarnessLogo(kind: harness, side: size * 0.5)
+            }
+        }
             .foregroundStyle(tint.map { theme[$0] } ?? theme[.textSecondary])
             .frame(width: size, height: size)
             .background(tint.map { theme[$0].opacity(0.14) } ?? theme[.cardFill], in: shape)
             .overlay(shape.strokeBorder(tint.map { theme[$0].opacity(0.28) } ?? theme[.cardStroke]))
             .accessibilityHidden(true)
+    }
+}
+
+/// A provider's mark, in the surrounding text's color. It is as tall as caption text unless given a side.
+struct HarnessLogo: View {
+    let kind: HarnessKind
+    var side: CGFloat?
+    @Environment(\.chrome) private var chrome
+
+    var body: some View {
+        let side = side ?? chrome.captionSize
+        Image(decorative: kind.logo)
+            .resizable()
+            .scaledToFit()
+            .frame(width: side, height: side)
     }
 }
 
@@ -81,7 +109,7 @@ struct AgentAvatar: View {
 
     var body: some View {
         let badge = max(size * 0.42, 9)
-        IconTile(symbol: harness.symbol, size: size)
+        IconTile(harness: harness, size: size)
             .overlay(alignment: .bottomTrailing) {
                 StateSymbol(state: state, size: badge)
                     .padding(1.5)
