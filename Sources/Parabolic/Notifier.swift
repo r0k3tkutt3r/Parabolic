@@ -18,6 +18,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private let mainWindows = NSHashTable<NSWindow>.weakObjects()
 
     func adopt(mainWindow window: NSWindow) { mainWindows.add(window) }
+    func isMain(_ window: NSWindow?) -> Bool { mainWindows.contains(window) }
 
     init(store: AgentStore, settings: AppSettings) {
         self.store = store

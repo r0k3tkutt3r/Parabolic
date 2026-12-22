@@ -31,7 +31,7 @@ struct ParabolicApp: App {
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdatesCommand(updates: delegate.updates) }
             CommandGroup(replacing: .newItem) { NewAgentCommand() }
-            CommandGroup(after: .newItem) { PaneCommands() }
+            CommandGroup(after: .newItem) { PaneCommands(notifier: delegate.notifier, mainStore: store) }
             CommandGroup(after: .textEditing) { FindCommands() }
             CommandGroup(before: .windowArrangement) { FocusPaneCommands() }
             #if DEBUG
@@ -157,6 +157,8 @@ private struct NewAgentCommand: View {
 }
 
 private struct PaneCommands: View {
+    let notifier: Notifier
+    let mainStore: AgentStore
     @FocusedValue(AgentStore.self) private var store
     @FocusedValue(\.renameAgent) private var renameAgent
 
@@ -215,6 +217,8 @@ private struct PaneCommands: View {
 
     /// The last pane closes the window, as ⌘W does everywhere else.
     private func closePane() {
+        // The focused store can be missing for a moment while the main window is key, as in the background.
+        let store = store ?? (notifier.isMain(NSApp.keyWindow) ? mainStore : nil)
         guard let store, store.closePane(store.layout.focusedID) else {
             NSApp.keyWindow?.performClose(nil)
             return
