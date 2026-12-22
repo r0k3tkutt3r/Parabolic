@@ -36,11 +36,15 @@ struct RootView: View {
                         }
                     }
             }
+            // Text that wraps asks for a great height at the least width, which would push the window's
+            // content past its edges. So neither the panes nor the panel has a say in the least height.
+            .frame(minHeight: 0, maxHeight: .infinity)
             .background { theme[isSplit ? .sidebar : .surface].ignoresSafeArea() }
             // Hiding it to make room isn't the user closing it.
             .inspector(isPresented: Binding(get: { store.shownPanel != nil && !panelYields },
                                             set: { if !$0 && !panelYields { store.show(nil) } })) {
                 SidePanelView()
+                    .frame(minHeight: 0, maxHeight: .infinity)
                     .inspectorColumnWidth(min: PaneLayout.minSidePanelWidth, ideal: 320, max: 1000)
             }
             .navigationTitle(store.title(of: store.layout.focused.content))
