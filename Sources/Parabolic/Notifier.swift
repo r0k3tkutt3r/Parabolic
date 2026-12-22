@@ -14,10 +14,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     static let mainWindowID = "main"
 
-    /// SwiftUI names a group's windows after its id ("main-AppWindow-1"), which tells them from Settings.
-    private static func isMain(_ window: NSWindow) -> Bool {
-        window.identifier?.rawValue.hasPrefix(mainWindowID) == true
-    }
+    /// The windows that have shown the panes, which tells them from Settings.
+    private let mainWindows = NSHashTable<NSWindow>.weakObjects()
+
+    func adopt(mainWindow window: NSWindow) { mainWindows.add(window) }
 
     init(store: AgentStore, settings: AppSettings) {
         self.store = store
@@ -53,7 +53,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     private func open(_ agent: AgentID) {
         NSApp.activate()
-        if let window = NSApp.windows.first(where: { Self.isMain($0) && ($0.isVisible || $0.isMiniaturized) }) {
+        if let window = mainWindows.allObjects.first(where: { $0.isVisible || $0.isMiniaturized }) {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {

@@ -268,6 +268,30 @@ private struct LendsOpenWindow: ViewModifier {
     @Environment(\.openWindow) private var openWindow
 
     func body(content: Content) -> some View {
-        content.onAppear { [openWindow] in notifier.openMainWindow = { openWindow(id: Notifier.mainWindowID) } }
+        content
+            .onAppear { [openWindow] in notifier.openMainWindow = { openWindow(id: Notifier.mainWindowID) } }
+            .background(WindowReader { notifier.adopt(mainWindow: $0) })
+    }
+}
+
+/// Reports the window it lands in.
+private struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.found = found
+        return view
+    }
+
+    func updateNSView(_ view: ReaderView, context: Context) {}
+
+    final class ReaderView: NSView {
+        var found: ((NSWindow) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { found?(window) }
+        }
     }
 }
