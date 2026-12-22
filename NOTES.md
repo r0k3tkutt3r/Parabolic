@@ -10,7 +10,7 @@ Three parallel lanes went through every open item in this file. What is still op
 - **One copy at a time**: a second copy shows the first and quits.
 - **The display can stay on** while agents work, with a second switch under the keep-awake one, off by default. It lets go during a wait for a reset.
 
-Verified on the real app with Haiku agents: both kinds of approval card, a loop of more than 15 passes and Stop Loop, clearing and reopening a conversation, eight panes, dragging and relaunching, the terminal with four panes open, ⌃` and ⇧⌘B as real keys, and page dialogs. That run found four bugs the tests couldn't, all fixed: theme colors crashed the app when SwiftUI resolved them off the main thread, the notice about an outside edit stretched the window, Close Pane once closed the window, and the browser's own notice could have stretched its pane the same way.
+Verified on the real app with Haiku agents: both kinds of approval card, a loop of more than 15 passes and Stop Loop, clearing and reopening a conversation, eight panes, dragging and relaunching, the terminal with four panes open, ⌃` and ⇧⌘B as real keys, `/resume`, closing the last pane, page dialogs and a download. The first download waits for macOS to ask about the Downloads folder, and the app stands still until that is answered. That run found four bugs the tests couldn't, all fixed: theme colors crashed the app when SwiftUI resolved them off the main thread, the notice about an outside edit stretched the window, Close Pane once closed the window, and the browser's own notice could have stretched its pane the same way.
 
 ### Decisions
 
@@ -20,8 +20,8 @@ Verified on the real app with Haiku agents: both kinds of approval card, a loop 
 
 ### Not yet checked in the app
 
-- A finished download, a notification click, and ⌘W on the last pane.
-- Continue after a usage reset, `/cost` on Codex, and typing `/resume`.
+- A notification click.
+- Continue after a usage reset, and `/cost` on Codex.
 - The diff pane during a build that only writes ignored files, and dividers with VoiceOver.
 - The blank transcript didn't come back in about ten launches. Its cause was reproduced outside the app.
 
@@ -229,4 +229,3 @@ Open items left after M4 (split panes and finish highlighting, branch `m4-split-
 ### Spec items not yet observed
 
 - **Unfocused-pane approval card, approved by clicking.** The amber ring was verified. Clicking Allow on the card in an unfocused pane was not exercised.
-- **⌘W on the last pane.** The window-close fallback is untested.
