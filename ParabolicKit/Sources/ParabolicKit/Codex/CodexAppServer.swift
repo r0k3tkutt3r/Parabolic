@@ -24,6 +24,11 @@ actor CodexAppServer {
             case .rejected(let method, let message): "Codex rejected \(method): \(message)"
             }
         }
+
+        /// The thread asked for isn't on this Mac. Codex gives it no error code of its own.
+        var isMissingThread: Bool {
+            if case .rejected(_, let message) = self { message.hasPrefix("no rollout found") } else { false }
+        }
     }
 
     private struct Pending {

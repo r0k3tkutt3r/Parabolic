@@ -80,7 +80,9 @@ for raw in sys.stdin:
         note("thread/name/updated", threadId=params["threadId"], threadName=params["name"])
     elif method == "thread/resume":
         if params["threadId"] == "missing":
-            out({"id": rid, "error": {"code": -32600, "message": "no rollout found"}})
+            out({"id": rid, "error": {"code": -32600, "message": "no rollout found for thread id missing"}})
+        elif params["threadId"] == "broken":
+            out({"id": rid, "error": {"code": -32600, "message": "failed to read thread"}})
         else:
             out({"id": rid, "result": {"thread": {"id": params["threadId"]}, "model": "fake-default"}})
     elif method == "turn/start":

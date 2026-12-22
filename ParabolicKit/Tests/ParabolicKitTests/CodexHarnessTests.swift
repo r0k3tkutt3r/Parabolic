@@ -254,7 +254,20 @@ func isTurnEnd(_ event: AgentEvent) -> Bool {
         #expect(await collect(harness.events) { _ in true }.map(label) == ["session thread-7 fake-default"])
         await harness.stop()
 
-        await #expect(throws: CodexAppServer.Failure.self) { _ = try await fake.harness(resume: "missing") }
+        await #expect(throws: CodexAppServer.Failure.self) { _ = try await fake.harness(resume: "broken") }
+    }
+
+    @MainActor @Test func anAgentWhoseThreadIsGoneAnswersInANewOneAndSaysSo() async throws {
+        let server = try FakeCodex().server
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: { _ in CodexHarness(server: server) })
+        let agent = store.createAgent(harness: .codex, model: "big", folder: root.appending(path: "p"))
+        agent.record.sessionID = "missing"
+        agent.send("hello")
+        await eventuallyLong({ agent.status == .idle }, "the message is answered")
+        #expect(agent.transcript.items.contains { if case .assistant(_, "hi from thread-1", _) = $0 { true } else { false } })
+        #expect(agent.transcript.items.contains { if case .notice(_, let text) = $0 { text.contains("no longer has") } else { false } })
+        #expect(agent.record.sessionID == "thread-1")
     }
 
     @Test func modelsListTheDefaultFirstAndSkipHiddenOnes() async throws {

@@ -69,34 +69,10 @@ actor CodexHarness: Harness {
         mode = config.permissionMode
         let (inbox, sink) = AsyncStream<CodexAppServer.Signal>.makeStream()
         Task { for await signal in inbox { await self.receive(signal) } }
-        let cwd = config.folder.path
-        let model = config.model.isEmpty ? nil : config.model
-        let overrides = config.bridge.map(Self.overrides)
         let instructions = config.bridge?.instructions
         let opened: ThreadResult
         do {
-            if let branch = config.branch {
-                opened = try await server.request(
-                    "thread/fork",
-                    ThreadForkParams(threadId: branch.from.id, lastTurnId: branch.upTo, cwd: cwd,
-                                     approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer,
-                                     sandbox: Self.sandbox, config: overrides, developerInstructions: instructions),
-                    as: ThreadResult.self, attaching: sink)
-            } else if let resume = config.resume {
-                opened = try await server.request(
-                    "thread/resume",
-                    ThreadResumeParams(threadId: resume.id, cwd: cwd, model: model,
-                                       approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer,
-                                       sandbox: Self.sandbox, config: overrides, developerInstructions: instructions),
-                    as: ThreadResult.self, attaching: sink)
-            } else {
-                opened = try await server.request(
-                    "thread/start",
-                    ThreadStartParams(cwd: cwd, model: model, approvalPolicy: approvals.policy,
-                                      approvalsReviewer: approvals.reviewer, sandbox: Self.sandbox,
-                                      config: overrides, developerInstructions: instructions),
-                    as: ThreadResult.self, attaching: sink)
-            }
+            opened = try await openThread(config, instructions: instructions, attaching: sink)
         } catch {
             sink.finish()
             throw error
@@ -106,6 +82,41 @@ actor CodexHarness: Harness {
         // The store treats a resume as confirmed only on this event.
         continuation.yield(.sessionStarted(SessionRef(id: opened.thread.id), model: opened.model ?? config.model))
         return SessionRef(id: opened.thread.id)
+    }
+
+    /// Opens the conversation the config names. When Codex no longer has it, asking again would fail
+    /// every send, so a new one starts in its place.
+    private func openThread(_ config: AgentConfig, instructions: String?,
+                            attaching sink: CodexAppServer.Inbox) async throws -> ThreadResult {
+        let cwd = config.folder.path
+        let model = config.model.isEmpty ? nil : config.model
+        let overrides = config.bridge.map(Self.overrides)
+        do {
+            if let branch = config.branch {
+                return try await server.request(
+                    "thread/fork",
+                    ThreadForkParams(threadId: branch.from.id, lastTurnId: branch.upTo, cwd: cwd,
+                                     approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer,
+                                     sandbox: Self.sandbox, config: overrides, developerInstructions: instructions),
+                    as: ThreadResult.self, attaching: sink)
+            }
+            if let resume = config.resume {
+                return try await server.request(
+                    "thread/resume",
+                    ThreadResumeParams(threadId: resume.id, cwd: cwd, model: model,
+                                       approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer,
+                                       sandbox: Self.sandbox, config: overrides, developerInstructions: instructions),
+                    as: ThreadResult.self, attaching: sink)
+            }
+        } catch let error as CodexAppServer.Failure where error.isMissingThread {
+            continuation.yield(.notice("Codex no longer has this agent's earlier conversation, so it started a new one without that history."))
+        }
+        return try await server.request(
+            "thread/start",
+            ThreadStartParams(cwd: cwd, model: model, approvalPolicy: approvals.policy,
+                              approvalsReviewer: approvals.reviewer, sandbox: Self.sandbox,
+                              config: overrides, developerInstructions: instructions),
+            as: ThreadResult.self, attaching: sink)
     }
 
     /// Adds the bridge to the MCP servers the user has configured: the dotted key merges with them,
