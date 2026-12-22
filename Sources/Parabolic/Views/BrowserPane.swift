@@ -52,6 +52,7 @@ private struct HeldBackNotice: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("\(agent) ran a script on this page, so its dialogs, downloads and file choosers are off. Reload the page to use them.")
                 .foregroundStyle(theme[.textPrimary])
+                .lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button("Reload") { browser.reload() }
