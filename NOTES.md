@@ -1,5 +1,30 @@
 # Notes
 
+## Closing the open items (2026-12-21)
+
+Three parallel lanes went through every open item in this file. What is still open stays under its milestone below.
+
+- **Panes**: up to eight, limited by what fits the window. Dividers drag, their sizes are saved, and a double-click evens them. Numbers follow reading order.
+- **Conversations**: the clock button and `/resume` reopen cleared ones, and sessions the CLI has for the same folder.
+- **Browser**: page dialogs, downloads and file choosers work for the person clicking, never for the agent. `browser_read` and snapshots include frames.
+- **One copy at a time**: a second copy shows the first and quits.
+- **The display can stay on** while agents work, with a second switch under the keep-awake one, off by default. It lets go during a wait for a reset.
+
+Verified on the real app with Haiku agents: both kinds of approval card, a loop of more than 15 passes and Stop Loop, clearing and reopening a conversation, eight panes, dragging and relaunching, the terminal with four panes open, ⌃` and ⇧⌘B as real keys, and page dialogs. That run found four bugs the tests couldn't, all fixed: theme colors crashed the app when SwiftUI resolved them off the main thread, the notice about an outside edit stretched the window, Close Pane once closed the window, and the browser's own notice could have stretched its pane the same way.
+
+### Decisions
+
+- **Accepted as they are**: pages slow down behind the lock screen, each approval shows its own banner, ⌘N keeps typed text, diff rows wrap, and Codex's setup warnings stay hidden.
+- **The repository stays public**, because the update feed needs it.
+- **An outside edit to `workspaces.json` is kept aside, not merged.** It goes to `workspaces.outside.json`, with a notice. Quit first to edit the file.
+
+### Not yet checked in the app
+
+- A finished download, a notification click, and ⌘W on the last pane.
+- Continue after a usage reset, `/cost` on Codex, and typing `/resume`.
+- The diff pane during a build that only writes ignored files, and dividers with VoiceOver.
+- The blank transcript didn't come back in about ten launches. Its cause was reproduced outside the app.
+
 ## M17: built-in terminal (branch `m17-terminal`, 2026-12-20)
 
 `.terminal(agent)` is a pane like any other, so each agent has at most one, in its own folder. `Terminals` in the app keeps the SwiftTerm views, which is why hiding a pane keeps its shell and scrollback. `Shells` in the kit records each shell's pid and ends it.
@@ -12,18 +37,14 @@ Verified on the real app, driven in the background. The terminal opened in the a
 
 - **⌃` hides, ⌘W closes.** Hiding leaves the shell running, so a dev server survives a toggle. Closing the pane, exiting the shell, deleting the agent or quitting ends it, `nohup` and disowned jobs included.
 - **It opens below a lone agent**, not beside it: half a window is too narrow for 80 columns.
-- **SwiftTerm is pinned to 1.18.0.** From 1.19 on it has a build plugin that `xcodebuild` refuses until someone trusts it in Xcode.
+- **SwiftTerm is pinned to 1.21.0**, and every `xcodebuild` passes `-skipPackagePluginValidation` for its build plugin. The plugin only runs git locally. Read it again before moving the pin.
 - **Programs can set the clipboard but not read it** (OSC 52), and only web and mail links open.
 - **The 8 ANSI colors are theme tokens.** Themes without them get Parabolic's.
 
 ### Open items
 
-- **SwiftTerm 1.18.0 misses the parser security fixes in 1.21**, which hardened its image and escape-sequence parsing. Moving up means trusting its build plugin.
-- **The release workflow's Metal step hasn't run on GitHub yet.** 1.18 compiles a Metal shader, so the workflow installs the Metal toolchain first. Watch it on the next release.
-- **With four panes open there's no room for a terminal**, so ⌃` does nothing and the menu item is disabled.
-- **⌃` itself hasn't been pressed in a test**, only its menu item.
-- **After a crash, a job that called `setsid` and lost its parent isn't found.** The next launch ends everything else a shell left.
-- **`LoginEnvironment` leaks background jobs that an rc file starts.** It runs the rc files in an interactive shell too, and kills only that shell's group. It predates this milestone; `ProcessTree` would fix it.
+- **The release workflow's Metal step hasn't run on GitHub yet.** SwiftTerm compiles a Metal shader, so the workflow installs the Metal toolchain first. Watch it on the next release.
+- **After a crash, a job that called `setsid` and lost its parent isn't found.** The next launch ends everything else a shell left. Tagging the environment doesn't help: macOS hides it for its own binaries, such as `sleep` and `zsh`.
 
 ## M16: limit failover and ping-pong (branch `m16-limit-failover`, 2026-12-18)
 
@@ -35,7 +56,7 @@ Verified on the real app with Haiku and GPT-6 Luna, in Ping-pong, with limits in
 
 That run found one bug the fakes couldn't: the brief led with the conversation's first request, so Claude redid a finished task and skipped the interrupted one. The brief now leads with what was asked since the last finished turn, and marks everything before it as background.
 
-**Claude's limit isn't detected yet**: no real one has been captured, so only Codex limits and injected ones trigger failover. Codex's `usageLimitExceeded` is parsed from the generated schema of codex-cli 0.179.0, also without a real capture. Debug > Hit Claude Code's (or Codex's) Usage Limit injects one with a reset time: it stops that harness's running turns and blocks it until then.
+**Claude's limit is detected from a reconstructed fixture**: the real CLI against a local stand-in server, with fields seen in Claude Code's own session logs. No real limit has been seen in the stream yet. Codex's `usageLimitExceeded` is parsed from the generated schema of codex-cli 0.179.0, also without a real capture. Debug > Hit Claude Code's (or Codex's) Usage Limit injects one with a reset time: it stops that harness's running turns and blocks it until then.
 
 ### Decisions
 
@@ -48,7 +69,7 @@ That run found one bug the fakes couldn't: the brief led with the conversation's
 
 ### Open items
 
-- **Claude detection.** Capture a real limit into `Fixtures/claude/`, then have `ClaudeEventParser` emit `.limitReached` for it. Nothing else needs to change.
+- **Confirm Claude's limit in stream form.** On the next real one, compare the stream with `Fixtures/claude/usage-limit.jsonl`. Weekly and one-model limits are unseen too.
 
 ## M15: auto-caffeinate (branch `m15-auto-caffeinate`, 2026-12-18)
 
@@ -74,9 +95,7 @@ Verified on the real app. The meter's four windows matched `/usage` (16% and 48%
 
 ### Open items
 
-- **Claude limits that cover one model are only partly handled.** `seven_day_opus` and `seven_day_sonnet` would show by name. `get_usage` also has a `model_scoped` list, empty on this account, so its shape is uncaptured and ignored.
-- **Claude has no reading until its first turn on a new install**, since nothing asks for one at launch.
-- **An agent that was resumed against a Codex thread that no longer exists stays stopped** until `/clear`. Seen on Codex 1; it predates this milestone.
+- **A filled `model_scoped` has never been seen**, so it is parsed by guess and ignored when it doesn't fit.
 
 ## M12: OTA updates (branch `m12-ota-updates`, 2026-12-17)
 
@@ -95,7 +114,6 @@ Verified on the real app. Release `v0.1.1` was published on GitHub and the workf
 
 ### Open items
 
-- **The feed works only while the repository is public.** A private repository's release assets need a GitHub login.
 - **No Developer ID certificate yet**, so the signed and notarized path of `release.sh` has never run.
 
 ## M11: git diff viewer (branch `m11-diff-viewer`, 2026-12-17)
@@ -112,11 +130,6 @@ Verified on the real app with a Haiku agent in a scratch repository. Its edit of
 - **A file staged and changed again is listed twice**, once per area, as `git status` shows it.
 - **Untracked files over 1 MB show only their name.**
 
-### Open items
-
-- **A folder whose build writes constantly reloads about three times a second**, because ignored files still wake the watch.
-- **Diff rows wrap** rather than scroll sideways.
-
 ## M10: agent browser (branch `m10-agent-browser`, 2026-12-16)
 
 `AgentBrowser` (a package target of its own, since `ParabolicKit` imports no UI) holds one `WKWebView` per agent and does what the `browser_` tools ask. `BridgeTool.swift` defines the tools, and `PageScript.swift` is the JavaScript they run, in a content world the page can't reach. The tests drive real web views against a small local server.
@@ -126,20 +139,17 @@ Verified on the real app. A Haiku agent and a Codex agent, told to "start a dev 
 ### Decisions
 
 - **A hidden browser lives in an invisible window.** WebKit stops animations and slows timers to about one a second in a page that isn't in a visible window. A transparent window counts as visible, so pages run at full speed. A pane borrows the web view and gives it back.
-- **The browser tools never ask for approval**, even in "Ask first" (the user's call, for now). See the open item.
+- **In "Ask first", accept edits and plan mode, a site not on this Mac needs approval**, once per site and conversation. A site is one host name, ignoring `www.`. Auto mode never asks.
 - **One page per agent.** A link that wants a new window opens in the same one.
 - **`browser_type` replaces a field's text**, and a trailing newline presses Return.
 - **Screenshots go to a temporary folder**, and Claude gets a `Read` rule for its own, or "Ask first" would ask about each one.
 - **A script gets 20 seconds.** If it blocks the page for good, the next page opens in a new web view.
-- **Only web pages open.** Links to other apps and downloads are refused, and the agent is told.
+- **Only web pages open.** Links to other apps are refused, as are downloads the agent starts, and the agent is told.
 
 ### Open items
 
-- **Your own instructions can send agents to another browser.** With a global rule to use Rocket, both CLIs used Rocket for "your browser" although Parabolic's instructions say which one is meant. A project's `CLAUDE.md` or `AGENTS.md` that names the `browser_` tools settles it.
-- **A misled agent can use its browser against you.** In "Ask first" it can still send project data to any site, or act on a site you signed in to there, and no card appears. The middle ground is to ask only for sites that aren't on this Mac.
-- **Alerts are dismissed and questions answered "no"**, also when the user is the one clicking. The agent is told what the dialog said.
-- **No downloads, file uploads or text inside frames.** A snapshot lists a frame's address, which the agent can open.
-- **Behind the lock screen pages slow down**, because nothing is visible there.
+- **Codex still picks another browser for "your browser"** when a global `AGENTS.md` names one: 9 of 9 runs on GPT-6 Luna, across four wordings. Haiku went from 0 of 3 to 4 of 4. A line in `~/.codex/AGENTS.md` saying that "your browser" in Parabolic means the `browser_` tools should settle it.
+- **The browser's approval covers pages, not requests.** A script on an allowed page can still send data to other sites.
 
 ## M9: chaining (branch `m9-chaining`, 2026-12-16)
 
@@ -149,14 +159,10 @@ Verified on the real app with a Haiku agent chained to a Codex agent (Haiku stoo
 
 ### Decisions
 
-- **The limit counts hops, not circles**, as the spec says, so a straight line of seven agents also stops at the sixth.
+- **Chains and messages have no limit** (the user's call). The chip counts passes and has Stop Loop, and Settings has an optional cap.
 - **Any message from the user starts the count again**, even one that steers a running turn.
-- **`send_message` and `spawn_agent` pass on the sender's count**, so a circle made of a chain one way and a message the other still halts. Two agents that only message each other still have no limit.
+- **After a usage reset, a turn another agent started waits for Continue.** A forgotten loop would otherwise use up every reset.
 - **Stopped, failed and wordless turns aren't sent on.**
-
-### Open items
-
-- **Edit a template with Parabolic closed.** It rewrites `workspaces.json` whenever anything changes. A file that doesn't parse loads as empty, and is kept as `workspaces.unreadable.json`.
 
 ## M8: the bridge (branch `m8-bridge`, 2026-12-16)
 
@@ -166,7 +172,7 @@ Verified on the real app with Haiku and Codex agents. Claude, asked to "ask the 
 
 ### Decisions
 
-- **`spawn_agent` asks for approval in "Ask first"; the other tools never do.** It starts a new process on the user's usage. The new agent gets its creator's permission mode.
+- **`spawn_agent` asks for approval in "Ask first".** So do messages to an agent in a looser mode and sites not on this Mac, on cards Parabolic raises itself. It starts a new process on the user's usage. The new agent gets its creator's permission mode.
 - **An agent's browser is hidden until the user shows it** (the user's call), so `open_pane` with kind `browser` loads a page without opening a pane. The page loads at once and stays alive while hidden.
 - **Messages waiting for a busy agent are saved with it**, and start a turn on the next launch if Parabolic quits first.
 - **The diff and browser panes are minimal.** M11 and M10 build them out. The diff reloads when an agent in that folder starts or stops working, not on every file change.
@@ -177,13 +183,6 @@ Verified on the real app with Haiku and Codex agents. Claude, asked to "ask the 
 - **Codex asks about MCP tools with `mcpServer/elicitation/request`**, not an approval request, and forgets "for session" answers, so `CodexHarness` remembers them.
 - **In Codex's auto mode its reviewer judges `spawn_agent`** and no question reaches Parabolic.
 - **Claude records its system prompt once per conversation.** A conversation started before M8 gets the tools, but not the instructions until it is compacted or cleared.
-
-### Open items
-
-- **A message can reach an agent in a looser mode.** An "Ask first" agent can ask one in auto mode to do something. The instructions say such a message carries no permission, but nothing enforces it.
-- **Two agents can keep messaging each other.** The instructions discourage it; there is no hop limit like M9's.
-- **Only one copy of Parabolic has a bridge.** A second one, such as a debug build beside the installed app, runs its agents without it.
-- **`developerInstructions` may replace `developer_instructions`** from the user's own Codex config. Not tested; this machine has none.
 
 ## M7: tool output filtering (branch `m7-output-filter`, 2026-12-15)
 
@@ -196,11 +195,6 @@ Verified on the real app with a Haiku agent: five reads folded into one group, f
 - **Claude offers its to-do tools only on some models.** Haiku has them only with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the environment, which Parabolic doesn't set. M13's live checklist needs a decision on that. They are now `TaskCreate` and `TaskUpdate`, not `TodoWrite`.
 - **Codex tracks goals, not plans.** No model offered here has `update_plan`, so `turn/plan/updated` was never captured and still shows as an unrecognized event. `thread/goal/updated` repeats with every token count; the parser keeps only changes of goal or status.
 - **An active Codex goal starts new turns by itself** when a turn ends without finishing it.
-
-### Open items
-
-- **An approval card between two calls ends a group**, so agents in "Ask first" fold less.
-- **The initialize answer names the account's email.** `capture-approvals.py` now leaves that line out and scrubs addresses.
 
 ## M6: slash commands and auto mode (branch `m6-slash-commands`, 2026-12-15)
 
@@ -218,11 +212,6 @@ Verified on the real app with a Haiku agent and a Codex agent. With the Claude s
 ### Open items
 
 - **A denied Codex review has only been tested by editing a captured approval.** No real denial was provoked.
-- **The blank transcript from M4 happened once more**, on the first message after a `/clear`, and not again on the same steps. `TranscriptView.follow` now scrolls to the last row by id whenever the agent isn't working, which closes one likely path. The cause is inferred from the code, not proven.
-- **`/cost` on Codex shows this agent's tokens**, not account limits. Those come with M14.
-- **Codex's `warning` notifications are ignored.** They concern the user's Codex setup and repeat on every thread.
-- **Edits to the user's `slash-commands.json` apply when Parabolic next comes to the front**, not while it sits beside the editor.
-- **Cleared conversations stay in the agent's log but can't be reopened.** M13's session control is the place for that.
 
 ## M5: notifications (branch `m5-notifications`, 2026-12-13)
 
@@ -230,38 +219,14 @@ Verified on the real app with Parabolic in the background. Finished and approval
 
 ### Open items
 
-- **A deleted agent's notification stays in Notification Center.** `removeAgent` doesn't clear it. Clicking it only activates the app, because `Notifier.open` skips unknown agents. The fix is a store hook on removal that the Notifier uses to call `removeDeliveredNotifications`.
-- **The focus watcher fires on any layout change.** `Notifier.watchFocus` tracks all of `store.layout`, so splits and closes also re-arm it and clear the focused agent's notification. It's cheap and correct. Tracking only `focusedAgent` would need it to be a stored observable property.
-- **"Stopped" covers an interrupt with no detail.** An aborted stream while the app is in the background reads just "Stopped", with no reason. The parser doesn't say why the stream aborted.
-- **One end-of-turn alert per sent message.** `AgentSession.awaitingTurnEnd` is set by `send` and cleared by the first finished or stopped alert. A turn that ends without the user sending anything gets no alert. That's right today, because every turn starts from `send`. M8's `send_message` and M9's chains must go through `send`, or their turns will end silently.
-- **Approvals always alert, and each one replaces the last.** Three approvals in one turn show three banners in a row, each with sound, under one Notification Center entry.
-- **Window identity is matched by prefix.** `Notifier.isMain` treats a window whose identifier starts with `main` as the main window, following SwiftUI's `main-AppWindow-N` naming. If SwiftUI changes that scheme, a click with the window open would open a second window.
+- **"Stopped" gives no reason**, because neither CLI sends one for an interrupt.
 - **The click itself wasn't automated.** Computer use can't see or click notification banners, because macOS blocks the notification UI from it. The user clicked each one by hand. There's no automated test of the click path.
 
 ## M4: split panes and finish highlighting
 
 Open items left after M4 (split panes and finish highlighting, branch `m4-split-panes`, 2026-12-13).
 
-### Bugs to watch
-
-- **Transcript can open blank in a short pane.** The lazy transcript's bottom anchor uses estimated row heights. Once rows are measured, the scroll offset can sit past the content. Single-pane mode has the same root cause: it opens slightly past the last row. A short split pane shows nothing until it is scrolled or focused. The current fix is in `TranscriptView`'s `onScrollGeometryChange`: when idle and at the bottom, it scrolls to the last row by id. That held across four launches, several window resizes and two off-focus turns. One earlier build with the same transcript code still showed a blank pane once. To debug, log `ScrollGeometry` (offset, visible rect, content and container size) to stderr, run the binary directly with `2> file`, and reproduce. Approaches that did not work: `defaultScrollAnchor(.bottom, for: .sizeChanges)`, scrolling to the bottom edge on geometry change, scrolling by id in `onAppear`, and clamping when the visible rect is past the content.
-- **`make run` sometimes starts with no window.** It happens when the app is relaunched right after `pkill`. Running `open` on the app again brings a window up. There's also no "New Window" menu item, because `CommandGroup(replacing: .newItem)` removed it. Not investigated.
-
-### Small gaps
-
-- **The unseen mark doesn't persist.** `AgentSession.hasUnseenResult` lives in memory only, so it is lost on relaunch.
-- **⌘N no longer clears a typed new chat.** If the focused pane already shows an empty New Chat with the same folder, ⌘N changes nothing, so typed text stays.
-- **Pane numbers follow the tree order.** A 2×2 built by splitting right, then down, then down from pane 1 numbers top-left 1, bottom-left 2, top-right 3, bottom-right 4. That isn't reading order.
-- **Split sizes are fixed.** Panes always share space equally, with no draggable dividers.
-- **The window menu shows tab commands.** "Show Previous Tab" and "Merge All Windows" appear. Turning off window tabbing would remove them.
-- **The composer's focus heuristics are in AppKit.** In `SendingTextView.takeFocus`, the composer doesn't take the keyboard while a child window (a popover) is open, or when a click put the keyboard in another text view. A new kind of popup may need the same care.
-
 ### Spec items not yet observed
 
 - **Unfocused-pane approval card, approved by clicking.** The amber ring was verified. Clicking Allow on the card in an unfocused pane was not exercised.
 - **⌘W on the last pane.** The window-close fallback is untested.
-
-### Testing
-
-- **Use Haiku for test agents.** Claude 1, 2 and 3 in the local app state are on Haiku. Their transcripts contain test prompts.
-- **Pre-test state backup.** `workspaces.json` from before M4 testing is at `/private/tmp/claude-501/s/923775003892/scratchpad/workspaces.backup.json`. That's a scratch folder, so it may be cleared.
