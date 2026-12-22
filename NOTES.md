@@ -43,7 +43,6 @@ Verified on the real app, driven in the background. The terminal opened in the a
 
 ### Open items
 
-- **The release workflow's Metal step hasn't run on GitHub yet.** SwiftTerm compiles a Metal shader, so the workflow installs the Metal toolchain first. Watch it on the next release.
 - **After a crash, a job that called `setsid` and lost its parent isn't found.** The next launch ends everything else a shell left. Tagging the environment doesn't help: macOS hides it for its own binaries, such as `sleep` and `zsh`.
 
 ## M16: limit failover and ping-pong (branch `m16-limit-failover`, 2026-12-18)
