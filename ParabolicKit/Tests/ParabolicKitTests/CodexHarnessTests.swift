@@ -28,9 +28,10 @@ final class FakeCodex: Sendable {
     }
 
     func harness(model: String = "", resume: String? = nil, mode: PermissionMode = .default,
+                 folder: String = "/tmp",
                  bridge: BridgeAccess? = nil) async throws -> (CodexHarness, SessionRef?) {
         let harness = CodexHarness(server: server)
-        let ref = try await harness.start(AgentConfig(agentID: AgentID(), folder: URL(filePath: "/tmp"), model: model,
+        let ref = try await harness.start(AgentConfig(agentID: AgentID(), folder: URL(filePath: folder), model: model,
                                                       resume: resume.map(SessionRef.init(id:)), permissionMode: mode,
                                                       bridge: bridge))
         return (harness, ref)
@@ -149,6 +150,17 @@ func isTurnEnd(_ event: AgentEvent) -> Bool {
         #expect(server?["env"]?["PARABOLIC_AGENT_ID"] == .string(access.agent.description))
         #expect(server?["tools"] == ["spawn_agent": ["approval_mode": "prompt"]])
         #expect(sent[1].string?.contains(access.agent.description) == true)
+        await harness.stop()
+    }
+
+    /// Checked against codex-cli 0.179.0: a thread's `developerInstructions` replace the config's.
+    @Test func theBridgesInstructionsFollowTheUsersOwn() async throws {
+        let access = BridgeAccess(shim: "/app/parabolic-mcp", socket: "/s/bridge.sock", agent: AgentID(), agentName: "Codex 1")
+        let (harness, _) = try await FakeCodex().harness(folder: "/tmp/instructed", bridge: access)
+        try await harness.send(UserInput(text: "config"))
+        guard case .turnCompleted(let summary)? = await collect(harness.events, until: isTurnEnd).last else { Issue.record("no end"); return }
+        let sent = try JSONDecoder().decode([JSONValue].self, from: Data(summary.finalText.utf8))
+        #expect(sent[1].string == "Be terse.\n\n" + access.instructions)
         await harness.stop()
     }
 

@@ -63,6 +63,9 @@ for raw in sys.stdin:
     elif method == "model/list":
         out({"id": rid, "result": {"nextCursor": None, "data": [
             {"id": "small", "isDefault": False}, {"id": "secret", "hidden": True}, {"id": "big", "isDefault": True}]}})
+    elif method == "config/read":
+        mine = "Be terse." if params["cwd"].endswith("instructed") else None
+        out({"id": rid, "result": {"config": {"developer_instructions": mine}, "origins": {}}})
     elif method == "thread/start":
         threads += 1
         thread = f"thread-{threads}"

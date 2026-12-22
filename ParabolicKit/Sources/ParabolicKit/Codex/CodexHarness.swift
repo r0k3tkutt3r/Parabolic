@@ -69,7 +69,7 @@ actor CodexHarness: Harness {
         mode = config.permissionMode
         let (inbox, sink) = AsyncStream<CodexAppServer.Signal>.makeStream()
         Task { for await signal in inbox { await self.receive(signal) } }
-        let instructions = config.bridge?.instructions
+        let instructions = await instructions(for: config)
         let opened: ThreadResult
         do {
             opened = try await openThread(config, instructions: instructions, attaching: sink)
@@ -82,6 +82,14 @@ actor CodexHarness: Harness {
         // The store treats a resume as confirmed only on this event.
         continuation.yield(.sessionStarted(SessionRef(id: opened.thread.id), model: opened.model ?? config.model))
         return SessionRef(id: opened.thread.id)
+    }
+
+    /// A thread's own instructions replace the `developer_instructions` of the user's Codex config, so
+    /// the bridge's come after those.
+    private func instructions(for config: AgentConfig) async -> String? {
+        guard let bridge = config.bridge?.instructions else { return nil }
+        let read = try? await server.request("config/read", ConfigReadParams(cwd: config.folder.path), as: ConfigReadResult.self)
+        return [read?.config.developerInstructions, bridge].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     /// Opens the conversation the config names. When Codex no longer has it, asking again would fail

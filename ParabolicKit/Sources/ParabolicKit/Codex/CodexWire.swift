@@ -154,6 +154,20 @@ struct ThreadForkParams: Encodable {
     let excludeTurns = true
 }
 
+/// Asks for the settings in force in a folder, whichever of the user's files they come from.
+struct ConfigReadParams: Encodable {
+    let cwd: String
+}
+
+struct ConfigReadResult: Decodable {
+    struct Config: Decodable {
+        let developerInstructions: String?
+
+        enum CodingKeys: String, CodingKey { case developerInstructions = "developer_instructions" }
+    }
+    let config: Config
+}
+
 struct ThreadNameParams: Encodable {
     let threadId: String
     let name: String
