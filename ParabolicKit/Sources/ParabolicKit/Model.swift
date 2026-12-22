@@ -326,6 +326,8 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     case permissionMode(PermissionMode, reason: String?)
     /// Something to tell the user that no agent said.
     case notice(String)
+    /// The user left this conversation for another, with the agent on this harness and model.
+    case left(HarnessKind, model: String)
     /// The conversation starts over: the rows before this are history, kept only in the log.
     case cleared
     /// An event the parser did not recognize, kept raw so protocol drift is visible.

@@ -20,6 +20,8 @@ public final class AgentSession: Identifiable {
     }
     /// The last row anyone asked to see.
     public internal(set) var rowReveal: RowReveal?
+    /// What the list of earlier conversations is searched for; nil while it's closed.
+    public var conversationSearch: String?
     /// The pane's Find bar.
     public let find = TranscriptFind()
 
@@ -189,19 +191,30 @@ public final class AgentSession: Identifiable {
     }
 
     /// Starts a new session in place: the agent forgets the conversation and the transcript empties,
-    /// ending any running turn. The old events stay in the log.
+    /// ending any running turn. The old events stay in the log, so the conversation can be reopened.
     public func clear() {
-        dropConnection()
-        endWait()
-        record.sessionID = nil
-        hasUnseenResult = false
-        recordChanged()
-        awaitingTurnEnd = false
-        fastModeStatus = nil
-        permissions.forget()
+        leaveConversation()
         ingest(.cleared)
         // Their senders were told these would arrive.
         releaseWaiting()
+    }
+
+    /// Detaches the agent from its conversation, before another takes its place.
+    func leaveConversation() {
+        dropConnection()
+        endWait()
+        awaitingTurnEnd = false
+        abandonTurn("Stopped: the conversation was cleared during this turn.", notify: false)
+        if !transcript.items.isEmpty { ingest(.left(record.harness, model: record.model)) }
+        record.sessionID = nil
+        record.branch = nil
+        // Before the save, which keeps it.
+        hasUnseenResult = false
+        recordChanged()
+        fastModeStatus = nil
+        permissions.forget()
+        hops = 0
+        senders = []
     }
 
     public var canSetPermissionMode: Bool { !status.isMidTurn || record.harness.switchesModeMidTurn }
@@ -555,6 +568,7 @@ public final class AgentStore {
     @ObservationIgnored var modelOptions: @MainActor (HarnessKind) async -> [ModelOption] = {
         await ModelCatalog.shared.loadedOptions(for: $0)
     }
+    @ObservationIgnored var cliSessions = CLISessions.live
     @ObservationIgnored var bridge: (server: BridgeServer, shim: URL)?
 
     public nonisolated static var defaultRoot: URL {

@@ -66,6 +66,19 @@ for raw in sys.stdin:
     elif method == "config/read":
         mine = "Be terse." if params["cwd"].endswith("instructed") else None
         out({"id": rid, "result": {"config": {"developer_instructions": mine}, "origins": {}}})
+    elif method == "thread/list":
+        page = {"nextCursor": "2", "data": [
+            {"id": "t-2", "name": "Named", "preview": "hi", "updatedAt": 2000, "originator": "codex-tui"},
+            {"id": "own", "name": None, "preview": "hi", "updatedAt": 1500, "originator": "parabolic"}]}
+        if params.get("cursor"):
+            page = {"nextCursor": None, "data": [
+                {"id": "t-1", "name": None, "preview": "Fix the parser\nplease", "updatedAt": 1000, "originator": "codex-tui"}]}
+        out({"id": rid, "result": page})
+    elif method == "thread/read":
+        out({"id": rid, "result": {"thread": {"id": params["threadId"], "turns": [{"id": "turn-a", "status": "completed", "items": [
+            {"type": "userMessage", "id": "u", "content": [{"type": "text", "text": "Fix it"}, {"type": "localImage", "path": "/a.png"}]},
+            {"type": "reasoning", "id": "r", "content": ["hm"]},
+            {"type": "agentMessage", "id": "a", "text": "Fixed."}]}]}}})
     elif method == "thread/start":
         threads += 1
         thread = f"thread-{threads}"

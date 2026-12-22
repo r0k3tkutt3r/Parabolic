@@ -47,12 +47,8 @@ import Testing
         #expect(text.contains("AGENTS.md"))
     }
 
-    @Test(arguments: HarnessKind.allCases) func resumeIsRefusedWithAdvice(target: HarnessKind) {
-        guard case .unsupported(let advice)? = SlashTable.bundled.match("/resume", set: .claude, target: target)?.action else {
-            Issue.record("not refused")
-            return
-        }
-        #expect(advice.contains("sidebar"))
+    @Test(arguments: HarnessKind.allCases) func resumeIsParabolicsOwn(target: HarnessKind) {
+        #expect(SlashTable.bundled.match("/resume", set: .claude, target: target)?.action == .app(.resume))
     }
 
     @Test func everySeededCommandHasANameAndActionOnEveryHarness() {

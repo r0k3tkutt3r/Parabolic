@@ -41,6 +41,7 @@ func label(_ event: AgentEvent) -> String {
     case .unknown(let type, _): "unknown \(type)"
     case .permissionMode(let mode, let reason): "permissionMode \(mode.rawValue) \(reason ?? "")"
     case .notice(let text): "notice \(text)"
+    case .left(let kind, let model): "left \(kind.rawValue) \(model)"
     case .cleared: "cleared"
     case .fastMode(let status): "fastMode on=\(status.isOn) \(status.unavailableReason ?? "")"
     case .questionAsked(let q): "question \(q.id.raw) " + q.items.map { "\($0.prompt) [\($0.options.map(\.label).joined(separator: "|"))]" }.joined(separator: "; ")

@@ -53,6 +53,7 @@ struct RootView: View {
                         StatusPill(state: focused.displayState(verb: focused.activityVerb(enabled: settings.showsClaudeVerbs)),
                                    agent: focused.id)
                         ChainChips(agent: focused.id)
+                        EarlierConversationsButton(session: focused)
                     }
                     Button(store.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel", systemImage: "sidebar.trailing") {
                         store.show(store.shownPanel == nil ? .tools : nil)

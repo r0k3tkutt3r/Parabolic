@@ -147,9 +147,20 @@ import Testing
         type("/help", to: codex)
         #expect(lastNotice(codex)?.contains("/compact") == true)
         type("/resume", to: codex)
-        #expect(lastNotice(codex)?.contains("isn't available for Codex") == true, "the notice names the harness")
+        #expect(codex.conversationSearch == "")
+        codex.conversationSearch = nil
+        type("/resume login crash", to: codex)
+        #expect(codex.conversationSearch == "login crash")
         #expect(fakes.all.isEmpty)
         #expect(codex.status == .idle)
+    }
+
+    @Test func aCommandTheHarnessLacksIsRefusedByName() throws {
+        let json = #"[{ "id": "ship", "summary": "", "aliases": { "claude": "/ship" }, "actions": { "claude": { "prompt": "Ship." } } }]"#
+        let codex = agent()
+        _ = codex.submit("/ship", commands: try SlashTable.bundled.merging(Data(json.utf8)), set: .claude)
+        #expect(lastNotice(codex) == "/ship isn't available for Codex agents.")
+        #expect(fakes.all.isEmpty)
     }
 
     @Test func costOnCodexAddsTheAccountsLimits() async {

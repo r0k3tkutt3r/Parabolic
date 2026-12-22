@@ -277,6 +277,7 @@ private struct PaneHeader: View {
                 if let session {
                     ContextMeter(session: session)
                     ChainChips(agent: session.id, showsNames: showsChainNames)
+                    if pane.agent != nil { EarlierConversationsButton(session: session) }
                 }
                 if let number, number <= 9 {
                     Text("⌘\(number)")

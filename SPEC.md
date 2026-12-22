@@ -141,6 +141,8 @@ Action kinds: `passthrough` (send the text as a user message), `rpc` (call a har
 
 Seed entries: `clear`, `compact`, `model`, `review`, `init`, `status`/`cost`, `resume`, `help`. Fill each harness action from the real CLI (Codex methods from the generated schema; Claude's built-ins from `/help` in a captured session).
 
+`resume` opens the header's **Earlier Conversations** list, between turns only. It holds the conversations this agent has cleared, which stay in its log, and the ones had in its harness's own CLI in the same folder (Claude's session files, Codex's `thread/list`). Opening one resumes it in place, and the conversation it replaces joins the list. A CLI session shows its messages only, and says so.
+
 **Auto mode**: a permission-mode picker in the composer switches each agent between default and its harness's auto mode without restarting it, and Settings picks the default per harness. The agent keeps its mode across relaunch.
 
 - **Claude**, "Auto mode": `--permission-mode auto` at launch, a `set_permission_mode` control request mid-session.

@@ -202,7 +202,7 @@ public struct Transcript: Sendable {
             card.state = decision.map(ApprovalCard.State.decided) ?? .expired
             upsert(.approval(card))
             if status == .awaitingApproval && !hasPendingApproval { status = .working }
-        case .sessionStarted, .fileChange, .fastMode, .permissionMode, .rateLimits:
+        case .sessionStarted, .fileChange, .fastMode, .permissionMode, .rateLimits, .left:
             break
         }
     }

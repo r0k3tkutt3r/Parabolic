@@ -32,8 +32,8 @@
   { "id": "resume", "summary": "Return to an earlier conversation",
     "aliases": { "claude": "/resume", "codex": "/resume" },
     "actions": {
-      "claude": { "unsupported": "Every agent picks up its own conversation again. Choose one in the sidebar." },
-      "codex": { "unsupported": "Every agent picks up its own conversation again. Choose one in the sidebar." } } },
+      "claude": { "app": "resume" },
+      "codex": { "app": "resume" } } },
 
   { "id": "help", "summary": "List these commands",
     "aliases": { "claude": "/help", "codex": "/help" },

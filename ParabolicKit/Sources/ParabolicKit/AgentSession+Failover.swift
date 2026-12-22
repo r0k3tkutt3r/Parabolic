@@ -131,18 +131,23 @@ extension AgentSession {
     private func handOver(to harness: HarnessKind, model: String) {
         let brief = Handoff.brief(of: log.read(), from: record.harness)
         let handoff = Handoff(from: record.harness, fromModel: record.model, to: harness, toModel: model, message: brief.text)
-        let mode = permissionMode.closest(in: harness)
-        record.harness = harness
-        record.model = model
-        record.permissionMode = mode == .default ? nil : mode
-        record.effort = nil
-        record.fastMode = nil
+        move(to: harness, model: model)
         record.sessionID = nil
         record.branch = nil
         record.hasSwitched = true
         endWait()
         ingest(.handedOff(handoff))
         runTurn(continuing: true, brief)
+    }
+
+    /// Puts the agent on another harness, with what it can take of the agent's settings.
+    func move(to harness: HarnessKind, model: String) {
+        let mode = permissionMode.closest(in: harness)
+        record.harness = harness
+        record.model = model
+        record.permissionMode = mode == .default ? nil : mode
+        record.effort = nil
+        record.fastMode = nil
     }
 
     /// Stops trying, at the user's word.

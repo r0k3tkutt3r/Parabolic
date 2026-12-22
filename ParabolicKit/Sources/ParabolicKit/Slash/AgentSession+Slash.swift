@@ -62,6 +62,12 @@ extension AgentSession {
             answer(typed, statusReport)
         case .usage:
             answer(typed, usageReport)
+        case .resume:
+            guard !status.isMidTurn else {
+                answer(typed, "\(match.name) has to wait for this turn to end. Stop it, or try again when it's done.")
+                return nil
+            }
+            conversationSearch = match.arguments
         case .help:
             let lines = commands.suggestions(for: "/", set: set).map { "\($0.name)  \($0.summary)" }
             answer(typed, lines.joined(separator: "\n"))
