@@ -64,6 +64,33 @@ import Testing
         #expect(placed.values.allSatisfy { $0.width == 220 && $0.height == 225 }, "two by two, not four slivers")
     }
 
+    private func agents(numberedBy layout: PaneLayout, in size: CGSize?) -> [AgentID?] {
+        layout.numbered(in: size).map(\.agent)
+    }
+
+    @Test func panesAreNumberedTopToBottomThenLeftToRight() {
+        // Split right, then down, then down from the first: the tree holds A D B C.
+        var layout = row(a, b)
+        layout.split(.column, content: .agent(c))
+        layout.focus(index: 0)
+        layout.split(.column, content: .agent(d))
+        #expect(layout.panes.map(\.agent) == [a, d, b, c])
+        #expect(agents(numberedBy: layout, in: nil) == [a, b, d, c])
+        layout.focus(index: 1)
+        #expect(layout.focusedAgent == b)
+    }
+
+    @Test func numbersFollowTheArrangementOnScreen() {
+        var layout = row(a, b)
+        layout.split(.column, content: .agent(c))
+        #expect(agents(numberedBy: layout, in: CGSize(width: 900, height: 700)) == [a, b, c])
+        // Too narrow for two columns, so the three are stacked.
+        #expect(agents(numberedBy: layout, in: CGSize(width: 300, height: 900)) == [a, b, c])
+        // One column for A and one for B above C: B's top is level with A's.
+        let columns = row(a, b, c)
+        #expect(agents(numberedBy: columns, in: CGSize(width: 566, height: 456)) == [a, b, c])
+    }
+
     @Test func splittingIsRefusedWithoutRoomForItAsAsked() {
         let layout = PaneLayout(.agent(a))
         let size = CGSize(width: 500, height: 500)

@@ -164,7 +164,9 @@ private struct PaneHeader: View {
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
 
-    private var number: Int? { store.layout.panes.firstIndex { $0.id == pane.id }.map { $0 + 1 } }
+    private var number: Int? {
+        store.layout.numbered(in: PaneRoom.shared.grid).firstIndex { $0.id == pane.id }.map { $0 + 1 }
+    }
 
     var body: some View {
         // As the pane narrows, chains lose their names, then the state its words: the avatar's symbol still shows it.

@@ -80,7 +80,7 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         focusedID = pane.id
     }
 
-    /// Panes in reading order of the tree; ⌘1 is the first.
+    /// Panes in the tree's order.
     public var panes: [Pane] { root.panes }
     public var focused: Pane { panes.first { $0.id == focusedID } ?? panes[0] }
     public var focusedAgent: AgentID? { focused.agent }
@@ -141,9 +141,9 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         if let pane = panes.first(where: { $0.content == content }) { focusedID = pane.id }
     }
 
-    /// Focuses the nth pane, counting from zero.
-    public mutating func focus(index: Int) {
-        let order = panes
+    /// Focuses the nth pane in reading order, counting from zero, as a grid of `size` shows them.
+    public mutating func focus(index: Int, in size: CGSize? = nil) {
+        let order = numbered(in: size)
         if order.indices.contains(index) { focusedID = order[index].id }
     }
 
@@ -208,6 +208,15 @@ extension PaneLayout {
             if fit > bestFit { (best, bestFit) = (candidate, fit) }
         }
         return best
+    }
+
+    /// The panes as they read on screen, top to bottom and then left to right; ⌘1 is the first. nil
+    /// size is the saved arrangement.
+    public func numbered(in size: CGSize?) -> [Pane] {
+        let frames = frames(in: size ?? CGSize(width: 10_000, height: 10_000))
+        // Rounded, so tops that differ by a rounding error count as level.
+        func place(_ pane: Pane) -> (CGFloat, CGFloat) { frames[pane.id].map { ($0.minY.rounded(), $0.minX) } ?? (0, 0) }
+        return panes.sorted { place($0) < place($1) }
     }
 
     /// Why the focused pane can't be split that way in a grid of `size`, or nil if it can. The result has

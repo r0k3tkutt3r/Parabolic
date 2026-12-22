@@ -254,7 +254,7 @@ private struct FocusPaneCommands: View {
 
     var body: some View {
         ForEach(0..<PaneLayout.maxPanes, id: \.self) { index in
-            Button("Focus Pane \(index + 1)") { store?.arrange { $0.focus(index: index) } }
+            Button("Focus Pane \(index + 1)") { store?.arrange { $0.focus(index: index, in: PaneRoom.shared.grid) } }
                 .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
                 .disabled((store?.layout.panes.count ?? 0) <= index)
         }
