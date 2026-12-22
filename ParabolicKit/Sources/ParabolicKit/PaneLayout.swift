@@ -388,7 +388,7 @@ extension PaneLayout.Node {
 
     private static func divider(path: [Int], index: Int, axis: PaneLayout.Axis, frames: [CGRect],
                                 lengths: [CGFloat], minimums: [CGFloat], before: UUID, after: UUID) -> PaneLayout.Divider {
-        let one = frames[index], next = frames[index + 1], half = PaneLayout.gap / 2
+        let one = frames[index]
         let gap = axis == .row ? CGRect(x: one.maxX, y: one.minY, width: PaneLayout.gap, height: one.height)
                                : CGRect(x: one.minX, y: one.maxY, width: one.width, height: PaneLayout.gap)
         let centre = axis == .row ? gap.midX : gap.midY
