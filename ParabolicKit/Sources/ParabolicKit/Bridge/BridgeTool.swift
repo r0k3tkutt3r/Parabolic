@@ -49,7 +49,7 @@ enum BridgeTool: String, CaseIterable, Sendable {
             "Opens a page in your own browser and waits for it to load. The browser has its own cookies and logins, and stays "
                 + "hidden until the user shows it."
         case .browserRead:
-            "Reads the page in your browser: its title, address and visible text."
+            "Reads the page in your browser: its title, address and visible text, with each frame's text under its address."
         case .browserSnapshot:
             "Lists what can be clicked or typed into on the page in your browser, one `[ref] role \"label\"` per line. "
                 + "A ref is good until the next snapshot or page."

@@ -1,3 +1,26 @@
+import Foundation
+import ParabolicKit
+
+/// What one document says of itself.
+struct FrameContent: Decodable {
+    let id: String
+    let text: String
+    /// How many elements of a snapshot are its own.
+    let count: Int
+    let address: String
+    private let origin: String
+    let isVisible: Bool
+
+    init?(_ json: String) {
+        guard let content = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)) else { return nil }
+        self = content
+    }
+
+    /// Where it's from. One without an address of its own, such as `about:srcdoc`, has its page's origin,
+    /// or none in a sandbox.
+    var site: URL? { [address, origin].compactMap { URL(string: $0) }.first { WebSite($0) != nil } }
+}
+
 /// What runs in the page for the browser tools, in a content world of its own: the page can't see
 /// or change it. `refs` holds the elements of the last snapshot, so it dies with the page.
 enum PageScript {
@@ -10,7 +33,9 @@ enum PageScript {
         + '[contenteditable=true], [contenteditable=plaintext-only], [onclick], [role=button], [role=link], [role=checkbox], '
         + '[role=radio], [role=switch], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], '
         + '[role=option], [role=combobox], [role=textbox], [role=searchbox], [role=slider], [role=treeitem]';
-      let refs = [];
+      // Numbers go on from one frame to the next, so this one's start after `before`.
+      let refs = [], before = 0;
+      const id = crypto.getRandomValues(new Uint32Array(2)).join('-');
 
       const visible = el => el.checkVisibility({ visibilityProperty: true, opacityProperty: false })
         && el.getClientRects().length > 0;
@@ -74,7 +99,7 @@ enum PageScript {
       };
 
       const element = ref => {
-        const el = refs[ref - 1];
+        const el = refs[ref - before - 1];
         if (!el) throw new Error(`There is no element [${ref}] on this page. Take a new browser_snapshot.`);
         if (!el.isConnected) throw new Error(`Element [${ref}] is gone from the page. Take a new browser_snapshot.`);
         if (el.matches(':disabled')) throw new Error(`Element [${ref}] is disabled.`);
@@ -92,23 +117,27 @@ enum PageScript {
       globalThis.parabolic = {
         read: () => document.body?.innerText?.trim() ?? document.documentElement?.textContent?.trim() ?? '',
 
-        snapshot() {
+        // Told by the document itself, along with its text, so the two can't be of different pages.
+        frame: (text, count = 0) => JSON.stringify({
+          id, text, count, address: location.href, origin: self.origin, isVisible: innerWidth > 1 && innerHeight > 1 }),
+
+        snapshot(first) {
           const lines = [];
           let left = 0;
           refs = [];
+          before = first;
           const walk = root => {
             for (const el of root.querySelectorAll('*')) {
               if (el.shadowRoot) walk(el.shadowRoot);
-              if (el.localName === 'iframe' && el.src && visible(el)) lines.push(`frame ${clip(el.src, 200)}`);
               if (!el.matches(INTERACTIVE) || !shown(el)) continue;
               if (refs.length === MAX) { left += 1; continue; }
               refs.push(el);
-              lines.push(`[${refs.length}] ${describe(el)}${state(el)}`);
+              lines.push(`[${before + refs.length}] ${describe(el)}${state(el)}`);
             }
           };
           walk(document);
           if (left) lines.push(`${left} more elements aren't listed.`);
-          return lines.join('\n');
+          return this.frame(lines.join('\n'), refs.length);
         },
 
         click(ref) {

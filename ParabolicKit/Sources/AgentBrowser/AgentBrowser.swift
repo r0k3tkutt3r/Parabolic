@@ -60,6 +60,10 @@ public final class AgentBrowser: NSObject {
     @ObservationIgnored private var permissionsAsked = 0
     @ObservationIgnored private var dialogsShown = 0
     @ObservationIgnored private var downloads: [WKDownload: URL] = [:]
+    /// Every frame the page has had, the ones that are gone included.
+    @ObservationIgnored private var frames: [WKFrameInfo] = []
+    /// Which frame each run of numbers in the last snapshot belongs to.
+    @ObservationIgnored private var numbered: [(refs: ClosedRange<Int>, frame: WKFrameInfo, address: URL)] = []
     /// What the page tried since the last action and couldn't have, for the agent to know.
     @ObservationIgnored private var refusals: [String] = []
     /// The last load ended in one of them.
@@ -91,6 +95,14 @@ public final class AgentBrowser: NSObject {
         configuration.websiteDataStore = store
         // Sites turn away a WebKit that doesn't say it's Safari.
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
+        // Frames can't be listed, so each says that it's there. Going back shows one that already ran it.
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: """
+                const here = () => webkit.messageHandlers.frame.postMessage(null);
+                here();
+                addEventListener('pageshow', event => { if (event.persisted) here(); });
+                """,
+            injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
         return PageView(frame: NSRect(origin: .zero, size: hiddenSize), configuration: configuration)
     }
 
@@ -98,6 +110,8 @@ public final class AgentBrowser: NSObject {
         view.navigationDelegate = self
         view.uiDelegate = self
         (view as? PageView)?.onInput = { [weak self] in self?.hand.touched() }
+        view.configuration.userContentController.add(FrameListener { [weak self] in self?.frames.append($0) },
+                                                     contentWorld: Self.world, name: "frame")
         view.allowsBackForwardNavigationGestures = true
         backstage.hold(view)
         observations = [
@@ -193,6 +207,8 @@ public final class AgentBrowser: NSObject {
         if let process = Self.contentProcess(of: hung) { kill(process, SIGKILL) }
         isHung = false
         navigation = nil
+        frames = []
+        numbered = []
     }
 
     /// The process a page runs in, from a private property; nil should WebKit ever drop it.
@@ -235,17 +251,24 @@ public final class AgentBrowser: NSObject {
         switch action {
         case .navigate: return ""
         case .read:
-            return clipped("\(page)\n\n\(try await library("return parabolic.read()"))")
+            let text = try await library("return parabolic.read()")
+            return clipped("\(page)\n\n\(text)" + (await sections(.read)))
         case .snapshot:
-            let elements = try await library("return parabolic.snapshot()")
-            return "\(page)\n\n\(elements.isEmpty ? "Nothing on this page can be clicked or typed into." : elements)"
+            numbered = []
+            let main = try await library("return parabolic.snapshot(0)")
+            let elements = FrameContent(main)
+            let rest = await sections(.snapshot, after: elements?.count ?? 0)
+            let text = elements?.text ?? ""
+            return "\(page)\n\n\(text.isEmpty && rest.isEmpty ? "Nothing on this page can be clicked or typed into." : text)\(rest)"
         case .click(let ref):
+            let frame = try frame(of: ref)
             return try await act { () async throws(BridgeError) in
-                try await library("return parabolic.click(ref)", ["ref": ref])
+                try await library("return parabolic.click(ref)", ["ref": ref], in: frame)
             }
         case .type(let ref, let text):
+            let frame = try frame(of: ref)
             return try await act { () async throws(BridgeError) in
-                try await library("return parabolic.type(ref, text)", ["ref": ref, "text": text])
+                try await library("return parabolic.type(ref, text)", ["ref": ref, "text": text], in: frame)
             }
         case .eval(let js):
             hand.scripted()
@@ -291,6 +314,42 @@ public final class AgentBrowser: NSObject {
     }
 
     private static let userIsAsked = "The page is showing the user a dialog. Try again once they have answered it."
+
+    private func frame(of ref: Int) throws(BridgeError) -> WKFrameInfo? {
+        guard let part = numbered.first(where: { $0.refs.contains(ref) }) else { return nil }
+        guard gate.allows(part.address) else { throw BridgeError("Element [\(ref)] is out of reach. Take a new browser_snapshot.") }
+        return part.frame
+    }
+
+    private enum Reading { case read, snapshot }
+
+    /// What the page's visible frames hold, each under its address. One from a site that isn't allowed
+    /// is only named: asking about every advertisement would teach the user to say yes.
+    private func sections(_ reading: Reading, after listed: Int = 0) async -> String {
+        var sections = "", seen: Set<String> = [], live: [WKFrameInfo] = [], last = listed
+        for frame in frames where !frame.isMainFrame {
+            let call = reading == .read ? "return parabolic.frame(parabolic.read())" : "return parabolic.snapshot(first)"
+            guard case .success(let answer)? = await result(of: PageScript.library + call, ["first": last], in: Self.world,
+                                                            within: patience.probe, frame: frame),
+                  let content = FrameContent(answer), seen.insert(content.id).inserted else { continue }
+            live.append(frame)
+            let site = content.site
+            guard content.isVisible, site != nil || !content.text.isEmpty else { continue }
+            sections += "\n\n--- Frame \(content.address) ---\n"
+            guard let site, mayShow(site) else {
+                sections += site == nil ? "Not shown: it doesn't say which site it's from."
+                    : "Not shown: it's from another site. To ask the user for it, open it with browser_navigate."
+                continue
+            }
+            sections += content.text
+            if content.count > 0 { numbered.append((last + 1 ... last + content.count, frame, site)) }
+            last += content.count
+        }
+        frames = live
+        return sections
+    }
+
+    private func mayShow(_ site: URL?) -> Bool { site.map(gate.allows) ?? false }
 
     private var page: String { "\(title.isEmpty ? "Untitled page" : title)\n\(address?.absoluteString ?? "")" }
 
@@ -338,8 +397,9 @@ public final class AgentBrowser: NSObject {
         if load == .idle, !isHung, dialogsShown == 0, let current = try? await run("return document.title", in: Self.world) { title = current }
     }
 
-    private func library(_ call: String, _ arguments: [String: Any] = [:]) async throws(BridgeError) -> String {
-        try await run(PageScript.library + call, arguments, in: Self.world)
+    private func library(_ call: String, _ arguments: [String: Any] = [:],
+                         in frame: WKFrameInfo? = nil) async throws(BridgeError) -> String {
+        try await run(PageScript.library + call, arguments, in: Self.world, frame: frame)
     }
 
     private func evaluate(_ js: String) async throws(BridgeError) -> String {
@@ -351,8 +411,9 @@ public final class AgentBrowser: NSObject {
     }
 
     /// Runs a function body in the page. One that never finishes must not keep the agent waiting forever.
-    private func run(_ body: String, _ arguments: [String: Any] = [:], in world: WKContentWorld) async throws(BridgeError) -> String {
-        if let result = await result(of: body, arguments, in: world, within: patience.script) { return try result.get() }
+    private func run(_ body: String, _ arguments: [String: Any] = [:], in world: WKContentWorld,
+                     frame: WKFrameInfo? = nil) async throws(BridgeError) -> String {
+        if let result = await result(of: body, arguments, in: world, within: patience.script, frame: frame) { return try result.get() }
         guard dialogsShown == 0 else { throw BridgeError(Self.userIsAsked) }
         let limit = "The script didn't finish within \(patience.script.components.seconds) seconds."
         // It may only be waiting for something; the page is lost only if nothing else runs either.
@@ -363,7 +424,7 @@ public final class AgentBrowser: NSObject {
 
     /// nil when time runs out.
     private func result(of body: String, _ arguments: [String: Any] = [:], in world: WKContentWorld,
-                        within limit: Duration) async -> Result<String, BridgeError>? {
+                        within limit: Duration, frame: WKFrameInfo? = nil) async -> Result<String, BridgeError>? {
         let view = webView
         return await withCheckedContinuation { continuation in
             var waiting: CheckedContinuation<Result<String, BridgeError>?, Never>? = continuation
@@ -373,7 +434,7 @@ public final class AgentBrowser: NSObject {
                 waiting = nil
                 timeout?.cancel()
             }
-            view.callAsyncJavaScript(body, arguments: arguments, in: nil, in: world) { outcome in
+            view.callAsyncJavaScript(body, arguments: arguments, in: frame, in: world) { outcome in
                 switch outcome {
                 case .success(let value): finish(.success(value as? String ?? ""))
                 case .failure(let error): finish(.failure(BridgeError(Self.describe(error))))
@@ -392,9 +453,41 @@ public final class AgentBrowser: NSObject {
         return message.hasPrefix("Error: ") ? String(message.dropFirst(7)) : message
     }
 
+    /// Empties the frames a picture mustn't show, those from sites that aren't allowed.
+    private func blankFrames() async throws(BridgeError) -> [WKFrameInfo] {
+        var blank: [WKFrameInfo] = []
+        for frame in frames where !frame.isMainFrame {
+            guard let answer = await result(of: PageScript.library + "return parabolic.frame('')", in: Self.world,
+                                            within: patience.probe, frame: frame) else {
+                await show(blank)
+                throw BridgeError("A frame on the page isn't answering, so there's no telling what the picture would show. Try again in a moment.")
+            }
+            guard case .success(let text) = answer, let content = FrameContent(text), !mayShow(content.site) else { continue }
+            _ = await result(of: "document.documentElement.style.setProperty('display', 'none', 'important'); return ''",
+                             in: Self.world, within: patience.probe, frame: frame)
+            blank.append(frame)
+        }
+        return blank
+    }
+
+    private func show(_ blank: [WKFrameInfo]) async {
+        for frame in blank {
+            _ = await result(of: "document.documentElement.style.removeProperty('display'); return ''",
+                             in: Self.world, within: patience.probe, frame: frame)
+        }
+    }
+
     private func screenshot() async throws(BridgeError) -> String {
+        let blank = try await blankFrames()
         do {
-            let image = try await webView.takeSnapshot(configuration: nil)
+            let image: NSImage
+            do {
+                image = try await webView.takeSnapshot(configuration: nil)
+            } catch {
+                await show(blank)
+                throw error
+            }
+            await show(blank)
             guard let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
             else { throw CocoaError(.fileWriteUnknown) }
             let folder = BrowserAction.screenshots(of: agent)
@@ -418,6 +511,8 @@ extension AgentBrowser: WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         isAwaitingPage = false
+        frames = []
+        numbered = []
         isHoldingBack = false
         hand.arrived()
         pageChanged()
@@ -624,6 +719,16 @@ private final class PageView: WKWebView {
     override func keyDown(with event: NSEvent) {
         onInput()
         super.keyDown(with: event)
+    }
+}
+
+/// The web view keeps what listens to it, so this stands in for the browser that keeps the web view.
+private final class FrameListener: NSObject, WKScriptMessageHandler {
+    private let heard: (WKFrameInfo) -> Void
+    init(_ heard: @escaping (WKFrameInfo) -> Void) { self.heard = heard }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        heard(message.frameInfo)
     }
 }
 

@@ -51,11 +51,18 @@ private let site = Task {
             """)
         case "/get": .page("Get", "<a href='/report' style='position:fixed;inset:0'>Get</a>")
         case "/report": TestSite.Response(type: "application/zip", headers: ["Content-Disposition: attachment; filename=\"report.zip\""], body: "zip")
+        case "/frames": .page("Frames", """
+            <p>Top</p><button>Outer</button><iframe src="/inner"></iframe><iframe src="\(request.query)"></iframe>
+            <iframe src="/inner" style="display:none"></iframe><iframe srcdoc="<p>Written here</p>"></iframe>
+            <iframe sandbox srcdoc="<p>Boxed</p>"></iframe>
+            """)
         case "/framed": .page("Framed", """
             <style>body { margin: 0 } iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0 }</style>
             <iframe name="in" src="\(request.query)"></iframe><a href="http://127.0.0.1:\(request.query)/next" target="in">Fill</a>
             """)
         case "/greets": .page("Greets", "<script>setTimeout(() => alert('private'), 100)</script>Hi")
+        case "/red": .page("Red", "<body style='background: rgb(255, 0, 0)'></body>")
+        case "/inner": .page("Inner", "<p>Inside</p><button onclick=\"this.textContent = 'Pressed'\">Deep</button><input aria-label=Field>")
         default: TestSite.Response(status: "404 Not Found", body: "<title>Missing</title>no such page")
         }
     }
@@ -398,9 +405,37 @@ private let site = Task {
         browser.close()
     }
 
+    @Test func aFrameFromElsewhereIsNamedButNotShown() async throws {
+        let (browser, site, away) = try await open()
+        _ = try await browser.perform(.navigate(site.url("/frames?\(away)")))
+        let hidden = try await browser.perform(.read)
+        #expect(hidden.contains("--- Frame \(away) ---\nNot shown: it's from another site."))
+        #expect(!hidden.contains("Second page"))
+        #expect(gate.asked.isEmpty)
+        gate.allowed.insert("127.0.0.1")
+        #expect(try await browser.perform(.read).contains("--- Frame \(away) ---\nSecond page"))
+        browser.close()
+    }
 }
 
 extension SiteGateTests {
+    private func middle(_ file: String) throws -> NSColor {
+        let picture = try #require(NSBitmapImageRep(data: Data(contentsOf: URL(filePath: file))))
+        return try #require(picture.colorAt(x: picture.pixelsWide / 2, y: picture.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+    }
+
+    @Test func aPictureLeavesOutFramesFromElsewhere() async throws {
+        let (browser, site, away) = try await open()
+        let red = URL(string: "/red", relativeTo: away)!.absoluteURL
+        _ = try await browser.perform(.navigate(site.url("/framed?\(red)")))
+        let without = try middle(try await browser.perform(.screenshot))
+        #expect(without.greenComponent > 0.9, "blank")
+        gate.allowed.insert("127.0.0.1")
+        let with = try middle(try await browser.perform(.screenshot))
+        #expect(with.redComponent > 0.9 && with.greenComponent < 0.3, "and it's put back afterwards")
+        browser.close()
+    }
+
     @Test func aLinkThatFillsAFrameAsksToo() async throws {
         let (browser, site, _) = try await open()
         _ = try await browser.perform(.navigate(site.url("/framed?\(site.root.port!)")))
@@ -435,6 +470,31 @@ extension SiteGateTests {
         try await settled(browser)
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await browser.perform(.eval("1")).contains("private"), "on a page it may see, it's told")
+        browser.close()
+    }
+}
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct FrameTests {
+    @Test func framesAreReadAndUsedUnderTheirAddress() async throws {
+        let site = try await site.value
+        let browser = AgentBrowser(agent: AgentID(), store: .nonPersistent())
+        _ = try await browser.perform(.navigate(site.url("/frames?/next")))
+        let text = try await browser.perform(.read)
+        #expect(text.hasPrefix("Frames\n\(site.url("/frames?/next"))\n\nTop"))
+        #expect(text.components(separatedBy: "--- Frame \(site.url("/inner")) ---\nInside").count == 2, "the hidden one is left out")
+        #expect(text.contains("--- Frame \(site.url("/next")) ---\nSecond page"))
+        #expect(text.contains("--- Frame about:srcdoc ---\nWritten here"))
+        #expect(!text.contains("Boxed"), "it could be from anywhere")
+
+        let snapshot = try await browser.perform(.snapshot)
+        #expect(snapshot.contains("[1] button \"Outer\""))
+        #expect(snapshot.contains("--- Frame \(site.url("/inner")) ---\n[2] button \"Deep\"\n[3] textbox \"Field\""))
+        #expect(try await browser.perform(.click(ref: 2)) == "Clicked button \"Deep\".")
+        #expect(try await browser.perform(.type(ref: 3, text: "hi")) == "Typed into textbox \"Field\".")
+        let after = try await browser.perform(.snapshot)
+        #expect(after.contains("[2] button \"Pressed\"\n[3] textbox \"Field\" (holds \"hi\")"))
+        _ = try await browser.perform(.navigate(site.url("/next")))
+        #expect(try await !browser.perform(.read).contains("Frame"))
         browser.close()
     }
 }

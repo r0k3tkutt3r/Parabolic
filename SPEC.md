@@ -198,6 +198,8 @@ Outside auto mode, the user approves each website that isn't on this Mac, once o
 
 Dialogs, downloads (to `~/Downloads`) and file choosers work when the user is the one using the page in a visible pane. For the agent they are refused and it is told. On a page where the agent ran a script they stay off until a reload, since the script may have left something for the user's click to set off; the pane says so.
 
+`browser_read` and `browser_snapshot` include the page's visible frames, each under its address. A frame from a site that isn't allowed is named but not shown, and left blank in screenshots.
+
 **Done when** an agent told to "start a dev server and check the page title in your browser" does it through the bridge with its browser hidden, toggling the browser shows that page in the side panel, and two agents logged into the same site hold separate sessions.
 
 ### M11: Git diff viewer
