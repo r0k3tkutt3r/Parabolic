@@ -142,6 +142,36 @@ private func lines(_ body: FileDiff.Body) -> [DiffLine] {
         #expect(WorkingTreeDiff.readUntracked(dir.appending(path: "png")) == .binary)
     }
 
+    @Test func onlyChangesToIgnoredFilesLeaveTheDiffAlone() async throws {
+        let repo = try temporaryRoot()
+        try git(repo, "init", "-q")
+        func write(_ name: String, _ text: String = "x") throws {
+            let url = repo.appending(path: name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+        try write(".gitignore", "build/\n*.log\n.gitignored\n")
+        try write("src/tracked.log")
+        try git(repo, "add", "-f", ".gitignore", "src/tracked.log")
+        try write("build/deep/a b.o")
+        try write("debug.log")
+        try write("src/new.txt")
+        let gitDirectory = await WorkingTreeDiff.gitDirectory(of: repo)
+        // As FSEvents names them.
+        let real = String(cString: try #require(realpath(repo.path, nil)))
+        func affected(_ names: String...) async -> Bool {
+            await WorkingTreeDiff.isAffected(byChangesAt: names.map { "\(real)/\($0)" }, in: repo, gitDirectory: gitDirectory)
+        }
+
+        #expect(await !affected("build/deep/a b.o", "debug.log", "build", "build/deep", "build/gone.o"))
+        #expect(await affected("build/deep/a b.o", "src/new.txt"), "one that shows is enough")
+        #expect(await affected("src/tracked.log"), "tracked, whatever the patterns say")
+        #expect(await affected(".gitignore"))
+        #expect(await affected(".git/index"))
+        #expect(await affected(".git/refs/heads/main"))
+        #expect(await WorkingTreeDiff.isAffected(byChangesAt: ["/elsewhere/file"], in: repo, gitDirectory: gitDirectory))
+    }
+
     private func git(_ folder: URL, _ arguments: String...) throws {
         let git = Process()
         git.executableURL = URL(filePath: "/usr/bin/git")
@@ -232,14 +262,18 @@ private func lines(_ body: FileDiff.Body) -> [DiffLine] {
 
 @Suite struct FolderWatchTests {
     @Test func aWriteUnderTheFolderIsReported() async throws {
-        let folder = try temporaryRoot().resolvingSymlinksInPath()
+        let root = try temporaryRoot()
+        let folder = URL(filePath: String(cString: try #require(realpath(root.path, nil))), directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder.appending(path: "deep/er"), withIntermediateDirectories: true)
         let changes = FolderWatch.changes(under: [folder], latency: .milliseconds(50))
         // FSEvents starts a moment after the stream is created.
         try await Task.sleep(for: .milliseconds(300))
         try Data("x".utf8).write(to: folder.appending(path: "deep/er/file.txt"))
         let reported = await withTaskGroup(of: Bool.self) { group in
-            group.addTask { for await _ in changes { return true }; return false }
+            group.addTask {
+                for await paths in changes where paths.contains(folder.appending(path: "deep/er/file.txt").path) { return true }
+                return false
+            }
             group.addTask { try? await Task.sleep(for: .seconds(5)); return false }
             let first = await group.next()!
             group.cancelAll()

@@ -108,6 +108,37 @@ public struct WorkingTreeDiff: Equatable, Sendable {
         (try? await git(["rev-parse", "--absolute-git-dir"], in: folder).first).map { URL(filePath: $0, directoryHint: .isDirectory) }
     }
 
+    /// Whether changes at these paths can change the diff: all can but those to files git ignores, as
+    /// a build writes. A `.gitignore` and anything of the repository's own (index, HEAD, refs) always
+    /// can, and so does whatever git can't answer for.
+    public static func isAffected(byChangesAt paths: [String], in folder: URL, gitDirectory: URL?) async -> Bool {
+        // FSEvents names files by their real paths.
+        func real(_ url: URL) -> String {
+            guard let resolved = realpath(url.path, nil) else { return url.path }
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }
+        let root = real(folder) + "/", repository = gitDirectory.map { real($0) + "/" }
+        var files: Set<String> = []
+        for path in paths {
+            if let repository, path.hasPrefix(repository) { return true }
+            guard path.hasPrefix(root) else { return true }
+            let file = String(path.dropFirst(root.count))
+            let components = file.split(separator: "/")
+            if components.isEmpty || components.contains(".git") || components.last == ".gitignore" { return true }
+            files.insert(file)
+        }
+        var rest = Array(files)[...]
+        while !rest.isEmpty {
+            let asked = rest.prefix(500)
+            rest = rest.dropFirst(asked.count)
+            // A line for each ignored one; tracked files never count as ignored.
+            guard let ignored = try? await git(["check-ignore", "--"] + asked, in: folder),
+                  ignored.count(where: { !$0.isEmpty }) == asked.count else { return true }
+        }
+        return false
+    }
+
     private static let diffArguments = ["-c", "core.quotePath=false", "diff", "-M", "--relative",
                                         "--no-color", "--no-ext-diff", "--submodule=short"]
 

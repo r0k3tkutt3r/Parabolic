@@ -106,15 +106,17 @@ struct DiffPane: View {
         }
     }
 
-    /// Reloads on any change in the folder, and in the repository's own folder when that lies
-    /// outside it, where `git add` and commits change things.
+    /// Reloads on a change in the folder to anything git doesn't ignore, and on one in the
+    /// repository's own folder, also when that lies outside it, where `git add` and commits change things.
     private func watch() async {
         var folders = [folder]
-        if let git = await WorkingTreeDiff.gitDirectory(of: folder),
-           !git.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/") {
+        let git = await WorkingTreeDiff.gitDirectory(of: folder)
+        if let git, !git.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/") {
             folders.append(git)
         }
-        for await _ in FolderWatch.changes(under: folders) { reload() }
+        for await paths in FolderWatch.changes(under: folders) {
+            if await WorkingTreeDiff.isAffected(byChangesAt: paths, in: folder, gitDirectory: git) { reload() }
+        }
     }
 
     private func answerReveal() {
