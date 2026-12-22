@@ -2,7 +2,6 @@ import AgentBrowser
 import SwiftUI
 import ParabolicKit
 
-@main
 struct ParabolicApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var themes = ThemeLibrary()
@@ -101,21 +100,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notifier.forget($0)
         }
         store.onCloseTerminal = { [terminals] in terminals.end($0) }
-        openBridge(retries: 5)
+        openBridge()
         store.followUsage()
     }
 
-    /// Without the bridge agents still run, only alone. A copy of the app that is still quitting holds
-    /// the socket for a moment, so this tries again.
-    private func openBridge(retries: Int) {
+    /// Without the bridge agents still run, only alone.
+    private func openBridge() {
         do {
             guard let shim = Bundle.main.url(forAuxiliaryExecutable: "parabolic-mcp") else { throw CocoaError(.fileNoSuchFile) }
             try store.openBridge(shim: shim)
-        } catch let error as POSIXError where error.code == .EADDRINUSE && retries > 0 {
-            Task {
-                try? await Task.sleep(for: .seconds(1))
-                openBridge(retries: retries - 1)
-            }
         } catch {
             NSLog("Parabolic: agents can't reach each other, because the bridge didn't open: %@", String(describing: error))
             store.releaseInboxes()
