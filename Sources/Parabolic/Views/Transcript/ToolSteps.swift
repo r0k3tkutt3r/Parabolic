@@ -179,7 +179,10 @@ struct StepRunStep: View {
         case .item(.tool(let card)): ToolStep(card: card, linkUp: up, linkDown: down)
         case .toolGroup(let cards): ToolGroupStep(cards: cards, linkUp: up, linkDown: down)
         case .planUpdates(let cards): PlanChip(cards: cards).timelineRail(up: up, down: down)
-        // A run holds only steps.
+        case .item(.approval(let card)):
+            ApprovalCardView(card: card, isKeyTarget: false)
+                .findMark(revealed?.target == card.id ? revealed : nil)
+        // A run holds only steps and their approvals.
         case .item, .steps: EmptyView()
         }
     }

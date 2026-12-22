@@ -97,8 +97,9 @@ public enum OutputFilter {
     /// Fewest steps worth folding: below this the rows are already short.
     static let minimumRun = 3
 
-    /// Rule: finished, successful steps in a row, within one turn, fold into one group. Anything
-    /// else (a failure, a running step, any prose or request) ends the run and stays in view.
+    /// Rule: finished, successful steps in a row, within one turn, fold into one group, with the
+    /// approvals that allowed them. Anything else (a failure, a running step, any prose or a
+    /// request still open or refused) ends the run and stays in view.
     /// Repeats fold inside a group and among what's left outside, so a running call never pulls
     /// finished ones out of their group.
     static func foldingSteps(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
@@ -210,8 +211,15 @@ extension TranscriptEntry {
         // Bookkeeping is quiet even while it runs, and a failed update is already a row of its own.
         // Waiting for it would break a group apart on every update of the checklist.
         case .planUpdates: true
+        case .item(.approval(let card)): card.isAllowed
         default: false
         }
+    }
+}
+
+extension ApprovalCard {
+    fileprivate var isAllowed: Bool {
+        if case .decided(let decision) = state { decision != .deny } else { false }
     }
 }
 

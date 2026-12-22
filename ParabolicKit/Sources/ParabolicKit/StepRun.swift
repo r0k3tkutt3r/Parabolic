@@ -3,7 +3,7 @@ import Foundation
 /// A turn's routine steps folded into one row. Its id is its first entry's, so it keeps its place
 /// in a lazy list, and its disclosure state, as steps join it.
 public struct StepRun: Hashable, Sendable {
-    /// Tool, repeated-tool and plan-update entries, oldest first.
+    /// Tool, repeated-tool, plan-update and allowed-approval entries, oldest first.
     public let entries: [TranscriptEntry]
 
     init?(_ entries: [TranscriptEntry]) {
@@ -35,8 +35,11 @@ public struct StepRun: Hashable, Sendable {
         return parts.joined(separator: " · ")
     }
 
-    /// Whether the call with this id, however deeply nested, is one of the run's.
-    public func contains(card id: String) -> Bool { cards.contains { $0.holds(call: id) } }
+    /// Whether the call with this id, however deeply nested, or the approval row with it is one of
+    /// the run's.
+    public func contains(card id: String) -> Bool {
+        cards.contains { $0.holds(call: id) } || entries.contains { $0.contains(item: id) }
+    }
 
     private var cards: [ToolCard] {
         entries.flatMap { entry -> [ToolCard] in

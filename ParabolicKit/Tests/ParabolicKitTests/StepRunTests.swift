@@ -83,6 +83,33 @@ import Testing
         #expect(entries.map(\.id) == ["1", "2", "approval-p", "3", "4", "e", "steps-5"])
     }
 
+    private func approval(_ id: String, _ state: ApprovalCard.State) -> TranscriptItem {
+        .approval(ApprovalCard(approval: Approval(id: ApprovalID(id), tool: "Bash", summary: "touch \(id)"), state: state))
+    }
+
+    @Test func anAllowedApprovalStaysInsideTheGroupAndIsFoundThere() throws {
+        let items = [.tool(call("1")), approval("p", .decided(.allowOnce)), .tool(call("2", "Read")),
+                     approval("q", .decided(.allowForSession)), .tool(call("3", "Grep"))]
+        let entries = OutputFilter.entries(items)
+        #expect(entries.map(\.id) == ["steps-1"])
+        let run = try #require(runs(entries).first)
+        #expect(run.summary == "3 steps", "an approval isn't a step")
+        #expect(run.entries.map(\.id) == ["1", "approval-p", "2", "approval-q", "3"])
+        #expect(run.contains(card: "approval-q") && entries[0].contains(item: "approval-p"))
+    }
+
+    @Test func aDeniedOrLapsedApprovalStaysInView() {
+        for state in [ApprovalCard.State.decided(.deny), .expired] {
+            let items = items([call("1"), call("2", "Read"), call("3", "Grep")]) + [approval("p", state)]
+            #expect(OutputFilter.entries(items).map(\.id) == ["steps-1", "approval-p"])
+        }
+    }
+
+    @Test func approvalsDoNotMakeTwoStepsAGroup() {
+        let items = [.tool(call("1")), approval("p", .decided(.allowOnce)), .tool(call("2", "Read"))]
+        #expect(OutputFilter.entries(items).map(\.id) == ["1", "approval-p", "2"])
+    }
+
     @Test func shortRunsAndARunThatIsOneRowAlreadyStayAsTheyAre() {
         #expect(runs(OutputFilter.entries(items([call("1"), call("2", "Read")]))).isEmpty)
         #expect(OutputFilter.entries(items([call("1"), call("2"), call("3")])).map(\.id) == ["1"], "one ×3 row")
