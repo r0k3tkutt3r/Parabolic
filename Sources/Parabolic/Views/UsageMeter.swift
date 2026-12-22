@@ -66,9 +66,12 @@ private struct WindowRow: View {
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
     @Environment(\.motion) private var motion
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
-        let used = window.used(at: now)
+        let display = settings.limitDisplay
+        // The number and the bar follow the setting; the warning goes by what's used either way.
+        let shown = window.used(at: now).map(display.share(ofUsed:))
         let isHigh = window.isNearLimit(at: now)
         VStack(spacing: 3) {
             HStack(spacing: 6) {
@@ -78,9 +81,11 @@ private struct WindowRow: View {
                     .foregroundStyle(theme[.textTertiary])
                 Spacer(minLength: 0)
                 if isHigh { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(theme[.statusAwaiting]) }
-                Text(used.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? window.usageText(at: now))
+                Text(display == .used
+                     ? shown.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? window.usageText(at: now, as: display)
+                     : window.usageText(at: now, as: display))
                     .fontWeight(.medium)
-                    .foregroundStyle(theme[used == nil ? .textSecondary : isHigh ? .statusAwaiting : .textPrimary])
+                    .foregroundStyle(theme[shown == nil ? .textSecondary : isHigh ? .statusAwaiting : .textPrimary])
             }
             .font(chrome.caption.monospacedDigit())
             .lineLimit(1)
@@ -90,16 +95,16 @@ private struct WindowRow: View {
                     GeometryReader { bar in
                         Capsule()
                             .fill(theme[isHigh ? .statusAwaiting : .accent])
-                            .frame(width: bar.size.width * min(max(used ?? 0, 0), 1))
+                            .frame(width: bar.size.width * min(max(shown ?? 0, 0), 1))
                     }
                 }
                 .frame(height: 3)
-                .animation(motion.spring, value: used)
+                .animation(motion.spring, value: shown)
         }
         .help(window.resetsAt.map { "Resets \($0.formatted(date: .complete, time: .shortened))" } ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(window.title) limit")
-        .accessibilityValue([window.usageText(at: now), resets].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityValue([window.usageText(at: now, as: display), resets].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     private var resets: String { window.resetText(at: now) ?? "" }
@@ -115,4 +120,5 @@ private struct WindowRow: View {
     ])
     .padding()
     .frame(width: 260)
+    .environment(AppSettings())
 }

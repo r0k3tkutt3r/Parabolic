@@ -38,10 +38,12 @@ import Testing
         let reset = Date(timeIntervalSince1970: 10_000)
         let stale = window(0.46, resetsAt: reset)
         #expect(stale.used(at: reset - 3600) == 0.46, "an old reading still holds until the reset")
-        #expect(stale.usageText(at: reset - 3600) == "46% used")
+        #expect(stale.usageText(at: reset - 3600, as: .used) == "46% used")
+        #expect(stale.usageText(at: reset - 3600, as: .left) == "54% left")
         #expect(stale.used(at: reset) == nil)
-        #expect(stale.usageText(at: reset) == "Reset, awaiting update")
-        #expect(window(0.01, resetsAt: reset + 5 * 3600).usageText(at: reset + 1) == "1% used", "a fresh reading")
+        #expect(stale.usageText(at: reset, as: .left) == "Reset, awaiting update")
+        #expect(stale.usageText(at: reset, as: .used) == "Reset, awaiting update")
+        #expect(window(0.01, resetsAt: reset + 5 * 3600).usageText(at: reset + 1, as: .used) == "1% used", "a fresh reading")
     }
 
     @Test func theFoldedSummaryWarnsNearALimit() {
@@ -60,6 +62,15 @@ import Testing
         #expect(summary([window(0.8)]).isWarning)
         #expect(summary([window(0.99, resetsAt: now - 1)]) == summary([window(0, resetsAt: now)]))
         #expect(summary([window(0.99, resetsAt: now - 1)]).text == "Claude reset")
+
+        func left(_ claude: [RateLimitWindow]) -> UsageSummary {
+            UsageSummary(readings: [.claude: UsageReading(windows: claude, readAt: now)], tokensToday: 0, showing: .left, now: now)
+        }
+        #expect(left([window(0.2), window(0.46)]).text == "Claude 54% left")
+        #expect(left([window(0.8)]).text == "Claude 5-hour 20% left")
+        #expect(left([window(0.8)]).isWarning, "warns by what is used")
+        #expect(left([window(1.1)]).text == "Claude 5-hour 0% left")
+        #expect(left([window(0.99, resetsAt: now - 1)]).text == "Claude reset")
     }
 
     @Test func aWindowResetsAtItsTime() {

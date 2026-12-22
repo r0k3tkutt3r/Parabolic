@@ -43,6 +43,7 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored private let turnFinished: @MainActor (AgentSession, TurnSummary) -> Void
     @ObservationIgnored private let limitsReported: @MainActor (HarnessKind, [RateLimitWindow]) -> Void
     @ObservationIgnored let limits: @MainActor (HarnessKind) -> UsageReading?
+    @ObservationIgnored let limitDisplay: @MainActor () -> LimitDisplay
     @ObservationIgnored let context: FailoverContext
     /// What takes a task past a usage limit, while no harness runs it.
     @ObservationIgnored var failover: Task<Void, Never>?
@@ -75,6 +76,7 @@ public final class AgentSession: Identifiable {
          turnFinished: @escaping @MainActor (AgentSession, TurnSummary) -> Void,
          limitsReported: @escaping @MainActor (HarnessKind, [RateLimitWindow]) -> Void,
          limits: @escaping @MainActor (HarnessKind) -> UsageReading?,
+         limitDisplay: @escaping @MainActor () -> LimitDisplay,
          failover context: FailoverContext) {
         self.id = record.id
         self.record = record
@@ -88,6 +90,7 @@ public final class AgentSession: Identifiable {
         self.turnFinished = turnFinished
         self.limitsReported = limitsReported
         self.limits = limits
+        self.limitDisplay = limitDisplay
         self.context = context
         transcript = Transcript(replaying: log.read())
         // Replaying a turn that quitting cut short is not news.
@@ -563,6 +566,8 @@ public final class AgentStore {
     @ObservationIgnored public var preferredModel: (@MainActor (HarnessKind) -> String?)?
     /// What agents do when a usage limit stops them.
     @ObservationIgnored public var failoverPolicy: (@MainActor () -> FailoverPolicy)?
+    /// How the usage report words the account's limits.
+    @ObservationIgnored public var limitDisplay: (@MainActor () -> LimitDisplay)?
     /// How many times in a row agents may pass work to each other without the user; nil is no limit.
     @ObservationIgnored public var passLimit: (@MainActor () -> Int?)?
     @ObservationIgnored var modelOptions: @MainActor (HarnessKind) async -> [ModelOption] = {
@@ -830,6 +835,7 @@ public final class AgentStore {
                      turnFinished: { [weak self] in self?.sendOn($1, of: $0) },
                      limitsReported: { [usage] in usage.record($1, from: $0) },
                      limits: { [usage] in usage.readings[$0] },
+                     limitDisplay: { [weak self] in self?.limitDisplay?() ?? .used },
                      failover: FailoverContext(
                         exhausted: { [usage] in usage.limitReached($0, resetsAt: $1) },
                         unavailable: { [usage] in usage.block($0, until: .now + Failover.retryInterval) },

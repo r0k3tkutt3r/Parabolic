@@ -383,6 +383,13 @@ private struct AgentSettings: View {
                     .foregroundStyle(.secondary)
             }
             Section {
+                Picker("Show usage limits as", selection: $settings.limitDisplay) {
+                    Text("% used").tag(LimitDisplay.used)
+                    Text("% left").tag(LimitDisplay.left)
+                }
+                .pickerStyle(.segmented)
+            }
+            Section {
                 Picker("When a usage limit is reached", selection: $settings.failover) {
                     ForEach(FailoverPolicy.allCases, id: \.self) { Text($0.label).tag($0) }
                 }

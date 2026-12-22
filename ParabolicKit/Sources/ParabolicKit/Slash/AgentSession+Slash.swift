@@ -108,7 +108,7 @@ extension AgentSession {
     private var usageReport: String {
         let now = Date.now
         let limits = (limits(record.harness)?.windows ?? []).map { window in
-            "\(window.title) limit: " + [window.usageText(at: now), window.resetText(at: now)].compactMap(\.self).joined(separator: ", ")
+            "\(window.title) limit: " + [window.usageText(at: now, as: limitDisplay()), window.resetText(at: now)].compactMap(\.self).joined(separator: ", ")
         }
         return ((spending.isEmpty ? ["This agent hasn't used any tokens yet."] : spending)
                 + (limits.isEmpty ? ["\(record.harness.displayName) hasn't reported this account's limits yet."] : limits))

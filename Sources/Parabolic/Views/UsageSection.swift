@@ -8,6 +8,7 @@ struct UsageSection: View {
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
     @Environment(\.motion) private var motion
+    @Environment(AppSettings.self) private var settings
     private let tokens = TokenUsage.shared
 
     var body: some View {
@@ -15,7 +16,8 @@ struct UsageSection: View {
             // Resets pass without a new reading.
             TimelineView(.everyMinute) { _ in
                 disclosure(UsageSummary(readings: readings,
-                                        tokensToday: tokens.totals(in: .today).values.reduce(0, +)))
+                                        tokensToday: tokens.totals(in: .today).values.reduce(0, +),
+                                        showing: settings.limitDisplay))
             }
             if isExpanded {
                 UsageMeter(readings: readings)

@@ -169,6 +169,8 @@ final class AppSettings {
     var keepsDisplayOn: Bool { didSet { save(keepsDisplayOn, "keepsDisplayOn") } }
     /// What agents do when a usage limit stops them.
     var failover: FailoverPolicy { didSet { save(failover, "failover") } }
+    /// How the usage limits read.
+    var limitDisplay: LimitDisplay { didSet { save(limitDisplay, "limitDisplay") } }
     /// Stops agents that pass work to each other after `maxPasses` times in a row.
     var limitsPasses: Bool { didSet { save(limitsPasses, "limitsPasses") } }
     var maxPasses: Int { didSet { save(maxPasses, "maxPasses") } }
@@ -201,6 +203,7 @@ final class AppSettings {
         keepsAwake = load("keepsAwake", true)
         keepsDisplayOn = load("keepsDisplayOn", false)
         failover = load("failover", .off)
+        limitDisplay = load("limitDisplay", .used)
         limitsPasses = load("limitsPasses", false)
         maxPasses = load("maxPasses", 20)
         notifyOn = load("notifyOn", Set(AgentAlert.Kind.allCases))

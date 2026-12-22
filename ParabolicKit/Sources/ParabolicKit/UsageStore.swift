@@ -8,6 +8,14 @@ public struct UsageReading: Hashable, Codable, Sendable {
     public init(windows: [RateLimitWindow], readAt: Date) { self.windows = windows; self.readAt = readAt }
 }
 
+/// Whether usage limits read as how much is gone or how much remains.
+public enum LimitDisplay: String, Codable, CaseIterable, Sendable {
+    case used, left
+
+    /// The number to show for a window this full, from 0 to 1.
+    public func share(ofUsed used: Double) -> Double { self == .used ? used : max(1 - used, 0) }
+}
+
 extension RateLimitWindow {
     /// How full a window gets before the app warns about it.
     public static let nearLimit = 0.8
@@ -18,8 +26,9 @@ extension RateLimitWindow {
     public func isNearLimit(at date: Date) -> Bool { (used(at: date) ?? 0) >= Self.nearLimit }
 
     /// What the meter shows, and VoiceOver says, for the window.
-    public func usageText(at date: Date) -> String {
-        used(at: date).map { "\($0.formatted(.percent.precision(.fractionLength(0)))) used" } ?? "Reset, awaiting update"
+    public func usageText(at date: Date, as display: LimitDisplay) -> String {
+        guard let used = used(at: date) else { return "Reset, awaiting update" }
+        return "\(display.share(ofUsed: used).formatted(.percent.precision(.fractionLength(0)))) \(display.rawValue)"
     }
 
     /// When the window starts over, such as "resets 8:40 PM"; nil when that isn't known or has passed.
@@ -40,20 +49,26 @@ public struct UsageSummary: Equatable, Sendable {
     /// The text is about a window that is nearly used up.
     public let isWarning: Bool
 
-    public init(readings: [HarnessKind: UsageReading], tokensToday: Int, now: Date = .now) {
+    public init(readings: [HarnessKind: UsageReading], tokensToday: Int, showing display: LimitDisplay = .used,
+                now: Date = .now) {
         let windows = HarnessKind.allCases.flatMap { kind in (readings[kind]?.windows ?? []).map { (kind: kind, window: $0) } }
-        let percent = { (used: Double) in used.formatted(.percent.precision(.fractionLength(0))) }
+        let percent = { (used: Double) in display.share(ofUsed: used).formatted(.percent.precision(.fractionLength(0))) }
         let fullest = windows.filter { $0.window.isNearLimit(at: now) }.max { $0.window.utilization < $1.window.utilization }
         isWarning = fullest != nil
         if let (kind, window) = fullest {
-            text = "\(kind.displayName) \(window.title) at \(percent(window.utilization))"
+            text = display == .used
+                ? "\(kind.displayName) \(window.title) at \(percent(window.utilization))"
+                : "\(kind.displayName) \(window.title) \(percent(window.utilization)) left"
         } else if !windows.isEmpty {
-            text = HarnessKind.allCases.compactMap { kind in
+            let line = HarnessKind.allCases.compactMap { kind in
                 let own = windows.filter { $0.kind == kind }
                 guard !own.isEmpty else { return nil }
                 let used = own.compactMap { $0.window.used(at: now) }.max()
                 return "\(kind.displayName) \(used.map(percent) ?? "reset")"
             }.joined(separator: " · ")
+            // Said once for the whole line; a bare percentage reads as used.
+            let saysLeft = display == .left && windows.contains { $0.window.used(at: now) != nil }
+            text = saysLeft ? "\(line) left" : line
         } else if tokensToday > 0 {
             text = "\(tokensToday.formatted(.number.notation(.compactName))) tokens today"
         } else {
