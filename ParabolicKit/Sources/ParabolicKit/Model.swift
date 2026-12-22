@@ -71,6 +71,8 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     public var permissionMode: PermissionMode?
     /// The page the agent's browser was last on.
     public var browserURL: URL?
+    /// Set while a turn that ended out of the focused pane hasn't been seen; nil and false both mean no.
+    var unseen: Bool?
     /// Where the next connection's conversation comes from, until the new session reports itself.
     public var branch: SessionBranch?
     /// Other agents' messages that came mid-turn, kept here so quitting doesn't lose them. They start

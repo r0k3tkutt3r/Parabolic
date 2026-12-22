@@ -476,6 +476,39 @@ func temporaryRoot() throws -> URL {
         #expect(!background.hasUnseenResult, "focusing the pane marks it seen")
     }
 
+    @Test func theUnseenMarkSurvivesARelaunchUntilThePaneIsFocused() async throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let watched = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        let background = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        store.arrange { $0.show(watched.id) }
+        background.send("hi")
+        await eventually({ background.status == .idle && background.transcript.items.count == 3 }, "the turn finishes")
+
+        let reopened = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        #expect(reopened.session(background.id)?.hasUnseenResult == true)
+        #expect(reopened.session(watched.id)?.hasUnseenResult == false)
+
+        reopened.arrange { $0.show(background.id) }
+        let again = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        #expect(again.session(background.id)?.hasUnseenResult == false, "seen stays seen")
+    }
+
+    @Test func aTurnCutShortByQuittingIsMarkedOnEveryLaunchUntilSeenExceptInTheFocusedPane() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let cutShort: [AgentEvent] = [.userMessage(id: "u", text: "go"), .status(.working)]
+        let watched = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"), replaying: cutShort)
+        let background = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"), replaying: cutShort)
+        store.arrange { $0.show(watched.id) }
+
+        for _ in 1...2 {
+            let reopened = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+            #expect(reopened.session(background.id)?.hasUnseenResult == true)
+            #expect(reopened.session(watched.id)?.hasUnseenResult == false)
+        }
+    }
+
     @Test func theLayoutSurvivesRelaunchWithoutRemovedAgents() throws {
         let root = try temporaryRoot()
         let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)

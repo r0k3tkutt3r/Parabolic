@@ -14,7 +14,10 @@ public final class AgentSession: Identifiable {
     /// What the running session said about fast mode; nil until it starts, or when it's simply off.
     public private(set) var fastModeStatus: FastModeStatus?
     /// A turn ended while this agent wasn't in the focused pane, and it hasn't been focused since.
-    public internal(set) var hasUnseenResult = false
+    public internal(set) var hasUnseenResult: Bool {
+        get { record.unseen == true }
+        set { record.unseen = newValue ? true : nil }
+    }
     /// The last row anyone asked to see.
     public internal(set) var rowReveal: RowReveal?
     /// The pane's Find bar.
@@ -163,9 +166,9 @@ public final class AgentSession: Identifiable {
         dropConnection()
         endWait()
         record.sessionID = nil
+        hasUnseenResult = false
         recordChanged()
         awaitingTurnEnd = false
-        hasUnseenResult = false
         fastModeStatus = nil
         ingest(.cleared)
         // Their senders were told these would arrive.
@@ -430,10 +433,17 @@ public final class AgentSession: Identifiable {
         switch event {
         case .turnCompleted, .turnFailed:
             transcript.unfinishedMessages.forEach { ingest($0) }
-            if !isFocused(id) { hasUnseenResult = true }
+            // Without `notify` the store is still loading, and saves once it has.
+            if !isFocused(id), !hasUnseenResult {
+                hasUnseenResult = true
+                if notify { recordChanged() }
+            }
         case .limitReached:
             transcript.unfinishedMessages.forEach { ingest($0) }
-            if notify, !isFocused(id) { hasUnseenResult = true }
+            if notify, !isFocused(id), !hasUnseenResult {
+                hasUnseenResult = true
+                recordChanged()
+            }
         default: break
         }
         transcript.apply(event)
@@ -533,6 +543,9 @@ public final class AgentStore {
         panel = snapshot?.panel
         router = ChainRouter(snapshot?.chains ?? [])
         router.keepAgents { id in sessions.contains { $0.id == id } }
+        // The restored focus is on screen. A turn that quitting cut short is marked only in memory until saved.
+        if let focused = layout.focusedAgent { session(focused)?.hasUnseenResult = false }
+        if sessions.contains(where: \.hasUnseenResult) { save() }
     }
 
     /// Every Codex agent is a thread on this one process.
