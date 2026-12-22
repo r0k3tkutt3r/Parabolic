@@ -1,24 +1,36 @@
 import Foundation
 import Observation
-import ParabolicKit
 
 /// The slash commands in force: the bundled ones under the user's own `slash-commands.json` in
 /// Application Support.
 @MainActor @Observable
-final class CommandLibrary {
-    private(set) var table = SlashTable.bundled
+public final class CommandLibrary {
+    public private(set) var table = SlashTable.bundled
     /// Why the user's file isn't in use, if it has a mistake.
-    private(set) var problem: String?
+    public private(set) var problem: String?
 
-    @ObservationIgnored let file: URL
+    @ObservationIgnored public let file: URL
+    @ObservationIgnored private var watch: Task<Void, Never>?
 
-    init(file: URL = AgentStore.defaultRoot.appending(path: "slash-commands.json")) {
+    public init(file: URL = AgentStore.defaultRoot.appending(path: "slash-commands.json")) {
         self.file = file
         reload()
+        // The folder, not the file: editors save by putting a new file in the old one's place.
+        let folder = file.deletingLastPathComponent(), name = file.lastPathComponent
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let changes = FolderWatch.changes(under: [folder])
+        watch = Task { [weak self] in
+            for await paths in changes where paths.contains(where: { $0.hasSuffix("/" + name) }) {
+                self?.reload()
+            }
+        }
     }
 
-    /// Called when the app comes forward, so an edit in another editor applies on the way back.
-    func reload() {
+    isolated deinit { watch?.cancel() }
+
+    /// An edit applies as it is saved. The app also calls this when it comes forward, for a file
+    /// that is a link to one kept elsewhere.
+    public func reload() {
         var updated = SlashTable.bundled
         problem = nil
         if let json = try? Data(contentsOf: file) {
@@ -28,7 +40,7 @@ final class CommandLibrary {
     }
 
     /// The user's file, created as an empty list the first time it's wanted.
-    func openable() -> URL {
+    public func openable() -> URL {
         if !FileManager.default.fileExists(atPath: file.path) { try? Data("[]\n".utf8).write(to: file) }
         return file
     }

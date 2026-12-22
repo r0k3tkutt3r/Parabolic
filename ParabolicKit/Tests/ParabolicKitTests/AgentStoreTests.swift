@@ -455,6 +455,46 @@ func temporaryRoot() throws -> URL {
     }
 }
 
+@MainActor @Suite struct OutsideEditTests {
+    private func text(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
+
+    @Test func anEditMadeWhileRunningIsKeptAsideAndSaidSo() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        let file = root.appending(path: "workspaces.json")
+        #expect(store.outsideEdit == nil, "its own writes are no one's edit")
+
+        try Data("first edit".utf8).write(to: file)
+        agent.rename("Renamed")
+        let first = try #require(store.outsideEdit)
+        #expect(try text(first) == "first edit")
+        #expect(try text(file).contains("Renamed"), "the agents are saved all the same")
+
+        store.dismissOutsideEdit()
+        agent.rename("Again")
+        #expect(store.outsideEdit == nil)
+
+        try Data("second edit".utf8).write(to: file)
+        agent.rename("Once more")
+        let second = try #require(store.outsideEdit)
+        #expect(second != first)
+        #expect(try text(first) == "first edit" && text(second) == "second edit")
+    }
+
+    @Test func anEditThatCannotBeKeptIsNotWrittenOver() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        let file = root.appending(path: "workspaces.json")
+        try Data("edit".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
+        agent.rename("Renamed")
+        #expect(try text(file) == "edit")
+    }
+}
+
 @MainActor @Suite struct PaneFocusTests {
     @Test func aTurnEndingOutsideTheFocusedPaneStaysMarkedUntilFocused() async throws {
         let root = try temporaryRoot()

@@ -119,3 +119,20 @@ import Testing
         #expect(throws: (any Error).self) { try SlashTable.bundled.merging(Data(json.utf8)) }
     }
 }
+
+@MainActor @Suite struct CommandLibraryTests {
+    @Test func anEditSavedWhileTheAppRunsApplies() async throws {
+        let file = try temporaryRoot().appending(path: "slash-commands.json")
+        let library = CommandLibrary(file: file)
+        #expect(library.table == .bundled && library.problem == nil)
+        // FSEvents starts a moment after the stream is created.
+        try await Task.sleep(for: .milliseconds(300))
+
+        // As editors save: a new file in the old one's place.
+        try Data("not json".utf8).write(to: file, options: .atomic)
+        await eventually({ library.problem != nil }, "the mistake is reported")
+
+        try Data("[]".utf8).write(to: file, options: .atomic)
+        await eventually({ library.problem == nil }, "the fixed file applies")
+    }
+}

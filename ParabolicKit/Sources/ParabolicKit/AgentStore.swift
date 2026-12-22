@@ -494,6 +494,11 @@ public final class AgentStore {
         var chains: [Chain]?
     }
 
+    /// Where the latest edit made to workspaces.json from outside was kept, until the user dismisses it.
+    public private(set) var outsideEdit: URL?
+    /// What workspaces.json held when it was last read or written.
+    @ObservationIgnored private var lastSaved: Data?
+
     @ObservationIgnored let root: URL
     @ObservationIgnored private let makeHarness: @Sendable (HarnessKind) -> any Harness
     @ObservationIgnored private let ledger: ProcessLedger
@@ -533,6 +538,7 @@ public final class AgentStore {
         ledger.reapOrphans()
 
         let saved = try? Data(contentsOf: snapshotURL)
+        lastSaved = saved
         let snapshot = saved.flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
         // The next save would write over a file that a hand edit broke.
         if let saved, snapshot == nil { try? saved.write(to: root.appending(path: "workspaces.unreadable.json")) }
@@ -769,8 +775,26 @@ public final class AgentStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(snapshot) else { return }
-        try? data.write(to: snapshotURL, options: .atomic)
+        // Someone else's edit is kept beside ours rather than lost under it; if it can't be, nothing is written.
+        if let found = try? Data(contentsOf: snapshotURL), found != lastSaved, found != data {
+            guard let copy = keepAside(found) else { return }
+            outsideEdit = copy
+        }
+        if (try? data.write(to: snapshotURL, options: .atomic)) != nil { lastSaved = data }
     }
+
+    /// Writes to the first of `workspaces.outside.json`, `workspaces.outside-2.json`, … still free.
+    private func keepAside(_ data: Data) -> URL? {
+        var number = 1
+        var url = root.appending(path: "workspaces.outside.json")
+        while FileManager.default.fileExists(atPath: url.path) {
+            number += 1
+            url = root.appending(path: "workspaces.outside-\(number).json")
+        }
+        return (try? data.write(to: url, options: .withoutOverwriting)) != nil ? url : nil
+    }
+
+    public func dismissOutsideEdit() { outsideEdit = nil }
 }
 
 extension HarnessKind {

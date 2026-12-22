@@ -29,7 +29,12 @@ struct RootView: View {
                 PaneGrid(layout: store.layout)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { store.paneRoom = $0 }
                     .padding(isSplit ? PaneLayout.gap : 0)
-                    .safeAreaInset(edge: .top, spacing: 0) { NotificationPrompt() }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        VStack(spacing: 0) {
+                            OutsideEditNotice()
+                            NotificationPrompt()
+                        }
+                    }
             }
             .background { theme[isSplit ? .sidebar : .surface].ignoresSafeArea() }
             // Hiding it to make room isn't the user closing it.
