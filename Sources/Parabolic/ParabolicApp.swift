@@ -79,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let notifier: Notifier
 
     override init() {
+        // Panes are how Parabolic shows several agents, so no window offers to become a tab.
+        NSWindow.allowsAutomaticWindowTabbing = false
         notifier = Notifier(store: store, settings: settings)
         terminals = Terminals(store: store)
         keepAwake = KeepAwake(while: { [store, settings] in settings.keepsAwake && store.hasWorkingAgent },
