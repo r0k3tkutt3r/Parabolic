@@ -15,6 +15,8 @@ struct OutsideEditNotice: View {
                     .accessibilityHidden(true)
                 Text("workspaces.json was changed outside Parabolic. Parabolic kept that change in \(copy.lastPathComponent) and saved its own. Quit Parabolic before editing the file.")
                     .foregroundStyle(theme[.textPrimary])
+                    // Without a limit, the window's least height is this text's at the narrowest width.
+                    .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([copy]) }
