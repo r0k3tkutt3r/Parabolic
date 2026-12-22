@@ -26,7 +26,11 @@ struct TokenBurnCard: View {
             }
             HStack(spacing: 12) {
                 ForEach(HarnessKind.allCases, id: \.self) { kind in
-                    Label((totals[kind] ?? 0).formatted(.number.notation(.compactName)), systemImage: kind.symbol)
+                    Label {
+                        Text((totals[kind] ?? 0).formatted(.number.notation(.compactName)))
+                    } icon: {
+                        HarnessLogo(kind: kind)
+                    }
                         .font(chrome.caption)
                         .monospacedDigit()
                         .foregroundStyle(theme[.textTertiary])

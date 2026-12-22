@@ -118,7 +118,8 @@ struct ChromeFonts: Equatable {
     var pageTitle: Font { .system(size: 24 + step, weight: .semibold) }
     var groupTitle: Font { .system(size: 13 + step, weight: .semibold) }
     var status: Font { .system(size: 12 + step) }
-    var caption: Font { .system(size: 11 + step) }
+    var captionSize: CGFloat { 11 + step }
+    var caption: Font { .system(size: captionSize) }
     var resultTitle: Font { .system(size: 18 + step, weight: .semibold) }
 }
 

@@ -27,7 +27,7 @@ struct UsageMeter: View {
 
     private func header(_ kind: HarnessKind, now: Date) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Label(kind.displayName, systemImage: kind.symbol)
+            Label { Text(kind.displayName) } icon: { HarnessLogo(kind: kind) }
                 .font(chrome.caption.weight(.semibold))
                 .foregroundStyle(theme[.textSecondary])
             Spacer(minLength: 0)
@@ -44,6 +44,19 @@ struct UsageMeter: View {
         guard now.timeIntervalSince(reading.readAt) >= 60 else { return "Just now" }
         let format = Date.AnchoredRelativeFormatStyle(anchor: reading.readAt, presentation: .numeric, unitsStyle: .abbreviated)
         return format.format(now)
+    }
+}
+
+/// A provider's mark, in the label's own color and sized to its caption text.
+struct HarnessLogo: View {
+    let kind: HarnessKind
+    @Environment(\.chrome) private var chrome
+
+    var body: some View {
+        Image(decorative: kind.logo)
+            .resizable()
+            .scaledToFit()
+            .frame(width: chrome.captionSize, height: chrome.captionSize)
     }
 }
 

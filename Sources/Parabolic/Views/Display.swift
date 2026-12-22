@@ -17,6 +17,14 @@ extension HarnessKind {
         case .codex: "chevron.left.forwardslash.chevron.right"
         }
     }
+
+    /// The provider's mark in the asset catalog, for the usage panels.
+    var logo: String {
+        switch self {
+        case .claude: "LogoClaude"
+        case .codex: "LogoOpenAI"
+        }
+    }
 }
 
 extension HarnessKind {
