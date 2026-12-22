@@ -14,7 +14,8 @@ struct Theme: Equatable {
         colors = file.colors.mapValues { pair in
             let light = NSColor(hex: pair.light) ?? .textColor
             let dark = NSColor(hex: pair.dark) ?? .textColor
-            return Color(nsColor: NSColor(name: nil) { appearance in
+            // SwiftUI also resolves colors on its render thread, where a main-actor closure traps.
+            return Color(nsColor: NSColor(name: nil) { @Sendable appearance in
                 appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
             })
         }
