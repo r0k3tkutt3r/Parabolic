@@ -41,6 +41,16 @@ private let site = Task {
         case "/hop": TestSite.Response(status: "302 Found", headers: ["Location: \(request.query)"])
         case "/link": .page("Link", "<a href='\(request.query)'>Away</a>")
         case "/late": .page("Late", "<script>setTimeout(() => location.href = '\(request.query)', 400)</script>Soon")
+        case "/ask": .page("Ask", """
+            <button style="position:fixed;inset:0;width:100%;height:100%" onclick="
+              alert('hello'); document.title = [confirm('sure?'), prompt('name?', 'Ann')].join()">Ask</button>
+            """)
+        case "/upload": .page("Upload", """
+            <input type=file multiple style="position:fixed;inset:0;width:100%;height:100%;opacity:0.5"
+              onchange="document.title = [...this.files].map(f => f.name).join()">
+            """)
+        case "/get": .page("Get", "<a href='/report' style='position:fixed;inset:0'>Get</a>")
+        case "/report": TestSite.Response(type: "application/zip", headers: ["Content-Disposition: attachment; filename=\"report.zip\""], body: "zip")
         case "/framed": .page("Framed", """
             <style>body { margin: 0 } iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0 }</style>
             <iframe name="in" src="\(request.query)"></iframe><a href="http://127.0.0.1:\(request.query)/next" target="in">Fill</a>
@@ -426,6 +436,152 @@ extension SiteGateTests {
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await browser.perform(.eval("1")).contains("private"), "on a page it may see, it's told")
         browser.close()
+    }
+}
+
+/// A person at the pane: a window with the browser in it, real mouse events, and what they answer.
+@MainActor private final class Person {
+    let browser: AgentBrowser
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+    let folder = FileManager.default.temporaryDirectory.appending(path: "parabolic-downloads-\(UUID().uuidString)")
+    private(set) var questions: [PageQuestion] = []
+    private(set) var picks = 0
+
+    init() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var answer: (PageQuestion) -> Void = { _ in }, pick: () -> Void = {}
+        let file = folder.appending(path: "mine.txt")
+        try Data("x".utf8).write(to: file)
+        browser = AgentBrowser(agent: AgentID(), store: .nonPersistent(), dialogs: PageDialogs(
+            ask: { question, _ in answer(question); return question.kind == .alert || question.kind == .confirm ? "" : "Bob" },
+            pickFiles: { _, _, _ in pick(); return [file] }, downloads: folder))
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.orderBack(nil)
+        answer = { [weak self] in self?.questions.append($0) }
+        pick = { [weak self] in self?.picks += 1 }
+    }
+
+    func open(_ url: URL) async throws {
+        browser.open(url)
+        while browser.load == .loading { try await Task.sleep(for: .milliseconds(20)) }
+        look()
+    }
+
+    func look() {
+        browser.webView.frame = window.contentView!.bounds
+        window.contentView!.addSubview(browser.webView)
+    }
+
+    func click() async throws {
+        try await Task.sleep(for: .milliseconds(200))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: 100, y: 100), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            if type == .leftMouseDown { browser.webView.mouseDown(with: event) } else { browser.webView.mouseUp(with: event) }
+        }
+        try await Task.sleep(for: .milliseconds(700))
+    }
+
+    var files: [String] { (try? FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()) ?? [] }
+
+    func leave() {
+        browser.close()
+        window.close()
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+@MainActor @Suite(.timeLimit(.minutes(1)), .serialized) struct PersonTests {
+    @Test func aPersonsClickShowsRealDialogs() async throws {
+        let site = try await site.value, person = try Person()
+        try await person.open(site.url("/ask"))
+        try await person.click()
+        #expect(person.questions.map(\.text) == ["hello", "sure?", "name?"])
+        #expect(person.questions.map(\.kind) == [.alert, .confirm, .prompt(suggested: "Ann")])
+        #expect(person.questions.allSatisfy { $0.host == "localhost" })
+        #expect(person.browser.title == "true,Bob")
+        person.leave()
+    }
+
+    @Test func anAgentsClickOrScriptNeverDoes() async throws {
+        let site = try await site.value, person = try Person()
+        try await person.open(site.url("/ask"))
+        _ = try await person.browser.perform(.snapshot)
+        #expect(try await person.browser.perform(.click(ref: 1)).contains("The page showed a dialog, which was dismissed: \"hello\""))
+        #expect(person.browser.title == "false,")
+        _ = try await person.browser.perform(.eval("setTimeout(() => alert('later'), 300); return 1"))
+        try await person.click()
+        #expect(person.questions.isEmpty, "a click on a page the agent ran a script on may set off what it left")
+        #expect(person.browser.isHoldingBack)
+
+        try await person.open(site.url("/next"))
+        person.browser.goBack()
+        try await Task.sleep(for: .milliseconds(500))
+        try await person.click()
+        #expect(person.questions.isEmpty, "going back brings the same page back")
+        person.browser.reload()
+        try await Task.sleep(for: .milliseconds(500))
+        try await person.click()
+        #expect(person.questions.count == 3, "a fresh copy is the user's")
+        #expect(!person.browser.isHoldingBack)
+        person.leave()
+    }
+
+    @Test func aHiddenPageShowsNone() async throws {
+        let site = try await site.value, person = try Person()
+        try await person.open(site.url("/ask"))
+        person.browser.hide(from: person.window.contentView!)
+        try await person.click()
+        #expect(person.questions.isEmpty)
+        person.leave()
+    }
+
+    @Test func aPersonPicksFilesAndAnAgentCant() async throws {
+        let site = try await site.value, person = try Person()
+        try await person.open(site.url("/upload"))
+        try await person.click()
+        #expect(person.picks == 1)
+        #expect(person.browser.title == "mine.txt")
+        _ = try await person.browser.perform(.snapshot)
+        #expect(try await person.browser.perform(.click(ref: 1)).contains("The page asked for a file, which this browser can't give it."))
+        #expect(person.picks == 1)
+        person.leave()
+    }
+
+    @Test func aPersonsDownloadsLandInTheFolderAndAnAgentsDont() async throws {
+        let site = try await site.value, person = try Person()
+        try await person.open(site.url("/get"))
+        try await person.click()
+        try await person.click()
+        #expect(person.files == ["mine.txt", "report 2.zip", "report.zip"])
+        #expect(try String(contentsOf: person.folder.appending(path: "report.zip"), encoding: .utf8) == "zip")
+        #expect(person.browser.webView.url == site.url("/get"))
+
+        _ = try await person.browser.perform(.snapshot)
+        #expect(try await person.browser.perform(.click(ref: 1)).contains("is a file to download, which this browser can't do."))
+        _ = try await person.browser.perform(.eval("setTimeout(() => location.href = '/report', 300); return 1"))
+        try await person.click()
+        #expect(person.files.count == 3)
+        person.browser.open(site.url("/report"))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(person.files.count == 4, "an address the user typed is theirs whatever page they're on")
+        person.leave()
+    }
+}
+
+@Suite struct DownloadNameTests {
+    @Test(arguments: [
+        ("report.pdf", "report.pdf"), ("../../.zshrc", "-..-.zshrc"), (".zshrc", "zshrc"), ("a/b:c.txt", "a-b-c.txt"), ("", "download"),
+        ("...", "download"), ("photo\u{202E}gnp.exe", "photognp.exe"), ("a\u{0}\nb.txt", "ab.txt"), ("  spaced.txt ", "spaced.txt"),
+    ]) func suggestedNamesAreMadeSafe(suggested: String, safe: String) {
+        #expect(DownloadName.safe(suggested) == safe)
+    }
+
+    @Test func aLongNameKeepsItsExtension() {
+        let name = DownloadName.safe(String(repeating: "é", count: 400) + ".pdf")
+        #expect(name.hasSuffix(".pdf"))
+        #expect(name.utf8.count <= 240)
     }
 }
 

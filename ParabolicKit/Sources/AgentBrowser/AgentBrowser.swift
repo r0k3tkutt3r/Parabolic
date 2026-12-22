@@ -36,10 +36,15 @@ public final class AgentBrowser: NSObject {
     public private(set) var canGoBack = false
     public private(set) var canGoForward = false
     public private(set) var load = Load.idle
+    /// The user wanted a dialog, download or file picker that this page can't have, because the agent
+    /// ran a script on it.
+    public private(set) var isHoldingBack = false
+
     @ObservationIgnored private let agent: AgentID
     @ObservationIgnored private let store: WKWebsiteDataStore
     @ObservationIgnored private let patience: Patience
     @ObservationIgnored private let gate: SiteGate
+    @ObservationIgnored private let dialogs: PageDialogs
     @ObservationIgnored private let addressChanged: (URL) -> Void
     /// Holds the web view while no pane does.
     @ObservationIgnored private let backstage = Backstage(size: hiddenSize)
@@ -50,9 +55,11 @@ public final class AgentBrowser: NSObject {
     /// Set when a script blocks the page, which may never answer again.
     @ObservationIgnored private var isHung = false
     @ObservationIgnored private var hand = Hand()
-    /// Questions the user hasn't answered, which stop the clock on a page.
+    /// Questions the user hasn't answered, either of which stops the clock on a page.
     @ObservationIgnored private var permissionsPending = 0
     @ObservationIgnored private var permissionsAsked = 0
+    @ObservationIgnored private var dialogsShown = 0
+    @ObservationIgnored private var downloads: [WKDownload: URL] = [:]
     /// What the page tried since the last action and couldn't have, for the agent to know.
     @ObservationIgnored private var refusals: [String] = []
     /// The last load ended in one of them.
@@ -66,11 +73,12 @@ public final class AgentBrowser: NSObject {
     }
 
     init(agent: AgentID, store: WKWebsiteDataStore, restoring address: URL? = nil, patience: Patience = Patience(),
-         gate: SiteGate = SiteGate(), addressChanged: @escaping (URL) -> Void = { _ in }) {
+         gate: SiteGate = SiteGate(), dialogs: PageDialogs = PageDialogs(), addressChanged: @escaping (URL) -> Void = { _ in }) {
         self.agent = agent
         self.store = store
         self.patience = patience
         self.gate = gate
+        self.dialogs = dialogs
         self.addressChanged = addressChanged
         webView = Self.makeWebView(store)
         super.init()
@@ -206,6 +214,7 @@ public final class AgentBrowser: NSObject {
     }
 
     private func answer(_ action: BrowserAction) async throws(BridgeError) -> String {
+        guard dialogsShown == 0 else { throw BridgeError(Self.userIsAsked) }
         if case .navigate(let url) = action {
             try await gate.ask(action, url)
             hand.agentBegins()
@@ -281,6 +290,8 @@ public final class AgentBrowser: NSObject {
         if !shown.allSatisfy(gate.allows) { throw BridgeError("The page keeps moving to other sites. Try again in a moment.") }
     }
 
+    private static let userIsAsked = "The page is showing the user a dialog. Try again once they have answered it."
+
     private var page: String { "\(title.isEmpty ? "Untitled page" : title)\n\(address?.absoluteString ?? "")" }
 
     private func outcome(_ verb: String) throws(BridgeError) -> String {
@@ -324,7 +335,7 @@ public final class AgentBrowser: NSObject {
             if permissionsPending > 0 { deadline = .now + patience }
         }
         // The view can hear of a new title only after it says the page finished.
-        if load == .idle, !isHung, let current = try? await run("return document.title", in: Self.world) { title = current }
+        if load == .idle, !isHung, dialogsShown == 0, let current = try? await run("return document.title", in: Self.world) { title = current }
     }
 
     private func library(_ call: String, _ arguments: [String: Any] = [:]) async throws(BridgeError) -> String {
@@ -342,6 +353,7 @@ public final class AgentBrowser: NSObject {
     /// Runs a function body in the page. One that never finishes must not keep the agent waiting forever.
     private func run(_ body: String, _ arguments: [String: Any] = [:], in world: WKContentWorld) async throws(BridgeError) -> String {
         if let result = await result(of: body, arguments, in: world, within: patience.script) { return try result.get() }
+        guard dialogsShown == 0 else { throw BridgeError(Self.userIsAsked) }
         let limit = "The script didn't finish within \(patience.script.components.seconds) seconds."
         // It may only be waiting for something; the page is lost only if nothing else runs either.
         if await result(of: "return ''", in: Self.world, within: patience.probe) != nil { throw BridgeError(limit) }
@@ -406,6 +418,7 @@ extension AgentBrowser: WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         isAwaitingPage = false
+        isHoldingBack = false
         hand.arrived()
         pageChanged()
     }
@@ -422,7 +435,7 @@ extension AgentBrowser: WKNavigationDelegate {
         let isAgents = isPage || hand.isScripted || [.linkActivated, .formSubmitted].contains(action.navigationType)
         if !isUsers, isAgents, !gate.allows(url), await !mayGo(to: url) { return .cancel }
         if isPage { hand.leaving(isUsers: isUsers, isBackForward: action.navigationType == .backForward) }
-        return .allow
+        return action.shouldPerformDownload && isUsersPage ? .download : .allow
     }
 
     /// For a page that a click, a script or a redirect of the agent's leads to.
@@ -446,7 +459,12 @@ extension AgentBrowser: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-        if response.canShowMIMEType { return .allow }
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let isAttachment = disposition?.lowercased().hasPrefix("attachment") == true
+        if response.canShowMIMEType, !isAttachment || !isUsersPage { return .allow }
+        // The address they typed is theirs even while the page before it is the agent's.
+        if isUsersPage || hand.isUsersAddress(response.response.url) { return .download }
+        holdBack()
         refuse("\(response.response.url?.absoluteString ?? "That") is a file to download, which this browser can't do.")
         return .cancel
     }
@@ -463,6 +481,14 @@ extension AgentBrowser: WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         failed(navigation, error)
+    }
+
+    public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
     }
 
     private func failed(_ navigation: WKNavigation?, _ error: any Error) {
@@ -501,19 +527,88 @@ extension AgentBrowser: WKUIDelegate {
 
     public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                         initiatedByFrame frame: WKFrameInfo) async {
-        dismissed(message)
+        if await ask(.alert, message, from: frame) == nil { dismissed(message) }
     }
 
     public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                         initiatedByFrame frame: WKFrameInfo) async -> Bool {
-        dismissed(message)
-        return false
+        guard let answer = await ask(.confirm, message, from: frame) else {
+            dismissed(message)
+            return false
+        }
+        return answer.isYes
     }
 
     public func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                         initiatedByFrame frame: WKFrameInfo) async -> String? {
-        dismissed(prompt)
-        return nil
+        guard let answer = await ask(.prompt(suggested: defaultText ?? ""), prompt, from: frame) else {
+            dismissed(prompt)
+            return nil
+        }
+        return answer.text
+    }
+
+    public func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                        initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+        guard isUsersPage, let window = webView.window else {
+            holdBack()
+            refuse("The page asked for a file, which this browser can't give it.")
+            return nil
+        }
+        dialogsShown += 1
+        defer { dialogsShown -= 1 }
+        return await dialogs.pickFiles(parameters.allowsMultipleSelection, parameters.allowsDirectories, window)
+    }
+
+    private struct Answer {
+        let text: String?
+        var isYes: Bool { text != nil }
+    }
+
+    /// Puts the page's question to the user, if it's theirs to answer; nil if it's the agent's.
+    private func ask(_ kind: PageQuestion.Kind, _ text: String, from frame: WKFrameInfo) async -> Answer? {
+        guard isUsersPage, let window = webView.window else {
+            holdBack()
+            return nil
+        }
+        dialogsShown += 1
+        defer { dialogsShown -= 1 }
+        return Answer(text: await dialogs.ask(PageQuestion(kind: kind, host: frame.securityOrigin.host, text: text), window))
+    }
+
+    /// Whether what the page does now is surely the user's doing, in the pane in front of them.
+    private var isUsersPage: Bool { hand.isUsersPage && webView.window != nil && webView.window !== backstage }
+
+    private func holdBack() {
+        if hand.isScripted, hand.isUsersLast, webView.window !== backstage { isHoldingBack = true }
+    }
+}
+
+extension AgentBrowser: WKDownloadDelegate {
+    public func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                         suggestedFilename: String) async -> URL? {
+        let file = DownloadName.free(DownloadName.safe(suggestedFilename), in: dialogs.downloads, taken: Set(downloads.values))
+        downloads[download] = file
+        return file
+    }
+
+    public func downloadDidFinish(_ download: WKDownload) {
+        guard var file = downloads.removeValue(forKey: download) else { return }
+        // So that opening it warns, as it does for any browser's downloads.
+        var values = URLResourceValues()
+        values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
+                                       kLSQuarantineAgentNameKey as String: "Parabolic"]
+        try? file.setResourceValues(values)
+        // Bounces the Downloads folder in the Dock.
+        DistributedNotificationCenter.default().postNotificationName(.init("com.apple.DownloadFileFinished"), object: file.path)
+    }
+
+    public func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        let name = downloads.removeValue(forKey: download)?.lastPathComponent ?? "The file"
+        guard let window = webView.window, window !== backstage else { return }
+        let question = PageQuestion(kind: .alert, host: download.originalRequest?.url?.host() ?? "",
+                                    text: "\(name) didn’t download: \(error.localizedDescription)")
+        Task { _ = await dialogs.ask(question, window) }
     }
 }
 

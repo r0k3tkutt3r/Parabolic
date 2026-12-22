@@ -13,6 +13,7 @@ struct BrowserPane: View {
         let browser = browsers.browser(of: session)
         VStack(spacing: 0) {
             BrowserBar(browser: browser)
+            if browser.isHoldingBack { HeldBackNotice(agent: session.record.name, browser: browser) }
             ZStack {
                 if browser.address == nil {
                     ContentUnavailableView("No page open", systemImage: "globe",
@@ -37,6 +38,29 @@ struct BrowserPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme[.surface])
+    }
+}
+
+/// Says why a button on the page did nothing.
+private struct HeldBackNotice: View {
+    let agent: String
+    let browser: AgentBrowser
+    @Environment(\.theme) private var theme
+    @Environment(\.chrome) private var chrome
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("\(agent) ran a script on this page, so its dialogs, downloads and file choosers are off. Reload the page to use them.")
+                .foregroundStyle(theme[.textPrimary])
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Reload") { browser.reload() }
+                .controlSize(.small)
+        }
+        .font(chrome.caption)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(theme[.cardFill])
     }
 }
 

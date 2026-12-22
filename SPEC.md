@@ -196,6 +196,8 @@ All calls act on the caller's own browser, shown or hidden; using it never opens
 
 Outside auto mode, the user approves each website that isn't on this Mac, once or until the conversation is cleared or Parabolic quits. That covers every tool above, and pages reached by a redirect, a link or a script. A site is one host name, on any port, with or without `www.`; subdomains are sites of their own. `localhost`, `*.localhost` and loopback addresses are free. The user's own browsing in the pane never asks and allows the agent nothing. This decides which pages open and what the agent is shown; a script on an allowed page can still send requests elsewhere.
 
+Dialogs, downloads (to `~/Downloads`) and file choosers work when the user is the one using the page in a visible pane. For the agent they are refused and it is told. On a page where the agent ran a script they stay off until a reload, since the script may have left something for the user's click to set off; the pane says so.
+
 **Done when** an agent told to "start a dev server and check the page title in your browser" does it through the bridge with its browser hidden, toggling the browser shows that page in the side panel, and two agents logged into the same site hold separate sessions.
 
 ### M11: Git diff viewer
