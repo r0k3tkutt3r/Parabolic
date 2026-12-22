@@ -27,6 +27,8 @@ extension AgentStore {
         case .sendMessage(let to, let text):
             let target = try agent(named: to)
             guard target !== caller else { throw BridgeError("\"\(to)\" is you.") }
+            try await caller.askToMessage(target, text)
+            guard session(target.id) != nil else { throw BridgeError("\(target.record.name) is no longer in Parabolic.") }
             return target.deliver(text, from: caller)
                 ? "Delivered to \(target.record.name)."
                 : "\(target.record.name) is busy and gets this when its turn ends."

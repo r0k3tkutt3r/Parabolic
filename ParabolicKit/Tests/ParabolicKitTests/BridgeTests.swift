@@ -42,6 +42,16 @@ private actor Shim {
         return (result?["isError"] == .bool(true) ? "failed: " : "") + (content.first?["text"]?.string ?? "")
     }
 
+    /// Without waiting for an answer.
+    func post(_ message: JSONValue) throws { try child.stdin.write(contentsOf: Data((message.compactText + "\n").utf8)) }
+
+    func nextReply() async throws -> JSONValue? {
+        var iterator = replies
+        let reply = await iterator.next(isolation: self)
+        replies = iterator
+        return try reply.map { try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
+    }
+
     func hangUp() { try? child.stdin.close() }
 }
 
@@ -307,6 +317,9 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         func value(_ flag: String) -> String { arguments.firstIndex(of: flag).map { arguments[$0 + 1] } ?? "" }
         let server = try JSONDecoder().decode(JSONValue.self, from: Data(value("--mcp-config").utf8))["mcpServers"]?["parabolic"]
         #expect(server?["command"] == "/unused")
+        #expect(server?["timeout"] == .number(86_400_000), "milliseconds; a call can wait for the user")
+        let codex = CodexHarness.overrides(try #require(config.bridge))["mcp_servers.parabolic"]
+        #expect(codex?["tool_timeout_sec"] == .number(86_400))
         #expect(server?["env"]?["PARABOLIC_AGENT_ID"] == .string(agent.id.description))
         #expect(value("--allowedTools") == "mcp__parabolic__list_agents,mcp__parabolic__send_message,"
                 + "mcp__parabolic__read_transcript,mcp__parabolic__open_pane,"
@@ -361,6 +374,209 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         app.store.shutdown()
         #expect(!FileManager.default.fileExists(atPath: path))
         app.close()
+    }
+}
+
+/// The cards Parabolic raises itself, for what a call would do rather than which tool it is.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct BridgePermissionTests {
+    private func pending(_ agent: AgentSession) -> Approval? {
+        agent.transcript.items.lazy.compactMap { if case .approval(let card) = $0, card.state == .pending { card.approval } else { nil } }.first
+    }
+
+    private func cards(_ agent: AgentSession) -> [ApprovalCard.State] {
+        agent.transcript.items.compactMap { if case .approval(let card) = $0 { card.state } else { nil } }
+    }
+
+    private func asked(_ agent: AgentSession) async throws -> Approval {
+        await eventually({ pending(agent) != nil }, "a card appears")
+        return try #require(pending(agent))
+    }
+
+    private let message: JSONValue = ["to": "Claude 2", "text": "delete it"]
+
+    @Test func aMessageToALooserAgentWaitsForTheUser() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let sender = app.agent(), target = app.agent(mode: .auto)
+        var alerts: [AgentAlert] = []
+        app.store.onAlert = { alerts.append($0) }
+        sender.send("long")
+        let shim = try app.shim(for: sender)
+
+        async let denied = shim.call(.sendMessage, message)
+        let card = try await asked(sender)
+        #expect(card.request == "To Claude 2, in “Auto mode”\n\ndelete it")
+        #expect(card.grant?.words == "Messages to Claude 2 while it’s in “Auto mode”, until you clear this conversation or quit Parabolic")
+        #expect(sender.status == .awaitingApproval)
+        #expect(alerts.map(\.kind) == [.approval])
+        #expect(await userTexts(target).isEmpty)
+        sender.respond(to: card.id, .deny)
+        #expect(try await denied == "failed: The user didn't allow this message to Claude 2.")
+        #expect(sender.status == .working)
+
+        for decision in [ApprovalDecision.allowOnce, .allowForSession] {
+            async let sent = shim.call(.sendMessage, message)
+            sender.respond(to: try await asked(sender).id, decision)
+            #expect(try await sent.contains("Claude 2"))
+        }
+        _ = try await shim.call(.sendMessage, message)
+        #expect(cards(sender) == [.decided(.deny), .decided(.allowOnce), .decided(.allowForSession)], "the last one didn't ask")
+        #expect(app.fakes.all.first?.calls.withLock { $0.responses.isEmpty } == true, "the CLI never hears of these cards")
+        await shim.hangUp()
+    }
+
+    @Test(arguments: [(PermissionMode.default, PermissionMode.default), (.auto, .auto), (.auto, .default), (.acceptEdits, .plan)])
+    func aMessageToAnAgentNoLooserGoesAtOnce(sender: PermissionMode, target: PermissionMode) async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent(mode: sender)
+        _ = app.agent(mode: target)
+        agent.send("long")
+        let shim = try app.shim(for: agent)
+        #expect(try await shim.call(.sendMessage, message) == "Delivered to Claude 2.")
+        await shim.hangUp()
+    }
+
+    enum End: CaseIterable { case stop, turnEnds, crash, clear, targetRemoved, removed }
+
+    @Test(arguments: End.allCases) func aCallDoesntOutliveItsCard(end: End) async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let sender = app.agent(), target = app.agent(mode: .auto)
+        sender.send("long")
+        await eventually({ app.fakes.all.first?.calls.withLock { $0.sends.count } == 1 }, "the turn is running")
+        let shim = try app.shim(for: sender)
+        async let answer = shim.call(.sendMessage, message)
+        let card = try await asked(sender)
+        let lapsed = "failed: Messaging Claude 2 needs the user's permission, and they didn't answer."
+        switch end {
+        case .stop: sender.interrupt()
+        case .turnEnds: app.fakes.all[0].report(.turnCompleted(TurnSummary(finalText: "", interrupted: true)))
+        case .crash: app.fakes.all[0].crash()
+        case .clear: sender.clear()
+        case .removed: app.store.removeAgent(sender.id)
+        case .targetRemoved:
+            app.store.removeAgent(target.id)
+            sender.respond(to: card.id, .allowOnce)
+        }
+        #expect(try await answer == (end == .targetRemoved ? "failed: Claude 2 is no longer in Parabolic." : lapsed))
+        #expect(pending(sender) == nil)
+        #expect(await userTexts(target).isEmpty)
+        await shim.hangUp()
+    }
+
+    @Test func aCallTheCLIGivesUpOnTakesItsCardDownAndHoldsUpNothingElse() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let sender = app.agent(), target = app.agent(mode: .auto)
+        sender.send("long")
+        let shim = try app.shim(for: sender)
+        try await shim.post(["jsonrpc": "2.0", "id": "a", "method": "tools/call", "params": ["name": "send_message", "arguments": message]])
+        _ = try await asked(sender)
+        try await shim.post(["jsonrpc": "2.0", "id": "b", "method": "ping"])
+        #expect(try await shim.nextReply()?["id"] == "b", "a card doesn't make the server look dead")
+
+        try await shim.post(["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": "a"]])
+        await eventually({ cards(sender) == [.expired] }, "the card is taken down")
+        #expect(sender.status == .working)
+        try await shim.post(["jsonrpc": "2.0", "id": "c", "method": "tools/call", "params": ["name": "list_agents", "arguments": .object([:])]])
+        #expect(try await shim.nextReply()?["id"] == "c", "the next call goes on")
+        #expect(await userTexts(target).isEmpty)
+        await shim.hangUp()
+    }
+
+    @Test func aCardLeftOpenAtQuitIsOverOnTheNextLaunch() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let sender = app.agent()
+        _ = app.agent(mode: .auto)
+        sender.send("long")
+        let call = Task { try await sender.askToMessage(app.store.sessions[1], "hi") }
+        _ = try await asked(sender)
+        let relaunched = AgentStore(root: app.root, makeHarness: app.fakes.make)
+        let restored = try #require(relaunched.session(sender.id))
+        #expect(cards(restored) == [.expired])
+        #expect(restored.status == .idle)
+        sender.interrupt()
+        _ = await call.result
+    }
+
+    private let page = URL(string: "https://www.example.com/a")!
+
+    @Test(arguments: PermissionMode.allCases) func onlyAutoModeBrowsesUnasked(mode: PermissionMode) throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent(mode: mode)
+        #expect(agent.allowsBrowsing(page) == (mode == .auto))
+        #expect(agent.allowsBrowsing(URL(string: "http://localhost:3000")!))
+    }
+
+    @Test func aSiteIsAskedAboutOnceASession() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent()
+        agent.send("long")
+        func browse(_ url: URL, _ decision: ApprovalDecision) async throws -> Approval {
+            async let done: Void = agent.askToBrowse(.navigate(url), on: url)
+            let card = try await asked(agent)
+            agent.respond(to: card.id, decision)
+            try await done
+            return card
+        }
+        let card = try await browse(page, .allowForSession)
+        #expect(card.request == "Open https://www.example.com/a")
+        #expect(card.grant?.words == "Its browser on example.com, until you clear this conversation or quit Parabolic")
+        #expect(agent.allowsBrowsing(URL(string: "http://example.com:8080/b")!))
+        #expect(!agent.allowsBrowsing(URL(string: "https://mail.example.com")!))
+
+        let other = URL(string: "https://other.test/")!
+        _ = try await browse(other, .allowOnce)
+        agent.remember(page: other)
+        #expect(agent.allowsBrowsing(other.appending(path: "next")), "as long as it stays there")
+        agent.remember(page: page)
+        #expect(!agent.allowsBrowsing(other))
+        #expect(agent.allowsBrowsing(page))
+        await #expect(throws: BridgeError("The user didn't allow your browser to use other.test.")) { _ = try await browse(other, .deny) }
+
+        agent.clear()
+        #expect(!agent.allowsBrowsing(page), "a new conversation starts over")
+        await #expect(throws: BridgeError.self, "nobody could take the card down between turns") {
+            try await agent.askToBrowse(.read, on: page)
+        }
+        #expect(pending(agent) == nil)
+    }
+
+    @Test func aCardShowsWhatWouldRunOrBeTyped() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent()
+        agent.send("long")
+        for (action, shown) in [(BrowserAction.eval("fetch('/x')"), "fetch('/x')"), (.type(ref: 2, text: "secret"), "secret"), (.read, "Read the page on example.com")] {
+            let call = Task { try await agent.askToBrowse(action, on: page) }
+            let card = try await asked(agent)
+            #expect(card.request.contains(shown) && card.request.contains(page.absoluteString))
+            agent.respond(to: card.id, .deny)
+            _ = await call.result
+        }
+    }
+}
+
+@Suite struct WebSiteTests {
+    @Test(arguments: [
+        ("http://localhost:3000", true), ("http://app.localhost", true), ("http://127.0.0.1", true), ("http://127.8.9.1:80", true),
+        ("http://[::1]:8080/", true), ("http://LOCALHOST.", true), ("https://localhost.example.com", false), ("http://127.0.0.1.nip.io", false),
+        ("http://0.0.0.0", false), ("http://192.168.1.4", false), ("http://localhost@example.com", false), ("http://[::ffff:8.8.8.8]", false),
+    ]) func whatIsOnThisMac(address: String, isLocal: Bool) throws {
+        let url = try #require(URL(string: address))
+        #expect(WebSite(url)?.isOnThisMac == isLocal)
+    }
+
+    @Test func oneSiteIsOneHostName() {
+        func site(_ address: String) -> WebSite? { URL(string: address).flatMap(WebSite.init) }
+        #expect(site("https://www.Example.com:8443/a?b") == site("http://example.com"))
+        #expect(site("https://a.github.io") != site("https://b.github.io"))
+        #expect(site("blob:https://example.com/1-2") == site("https://example.com"))
+        #expect(site("about:blank") == nil)
     }
 }
 

@@ -240,6 +240,10 @@ public struct Transcript: Sendable {
         if case .approval(let card)? = row("approval-\(id.raw)") { card.approval } else { nil }
     }
 
+    func isPending(_ id: ApprovalID) -> Bool {
+        if case .approval(let card)? = row("approval-\(id.raw)") { card.state == .pending } else { false }
+    }
+
     private func row(_ id: String) -> TranscriptItem? {
         positions[id].map { items[$0] }
     }

@@ -38,6 +38,14 @@ private let site = Task {
               host.attachShadow({mode: 'open'}).innerHTML = '<button>Inside shadow</button>';
             </script>
             """)
+        case "/hop": TestSite.Response(status: "302 Found", headers: ["Location: \(request.query)"])
+        case "/link": .page("Link", "<a href='\(request.query)'>Away</a>")
+        case "/late": .page("Late", "<script>setTimeout(() => location.href = '\(request.query)', 400)</script>Soon")
+        case "/framed": .page("Framed", """
+            <style>body { margin: 0 } iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0 }</style>
+            <iframe name="in" src="\(request.query)"></iframe><a href="http://127.0.0.1:\(request.query)/next" target="in">Fill</a>
+            """)
+        case "/greets": .page("Greets", "<script>setTimeout(() => alert('private'), 100)</script>Hi")
         default: TestSite.Response(status: "404 Not Found", body: "<title>Missing</title>no such page")
         }
     }
@@ -152,7 +160,7 @@ private let site = Task {
     }
 
     @Test func aPageThatDoesntOpenSaysWhy() async throws {
-        let site = try await site.value, browser = browser(.init(page: .seconds(1), settling: .seconds(1)))
+        let site = try await site.value, browser = browser(.init(page: .seconds(3), settling: .seconds(1)))
         let nobody = URL(string: "http://localhost:1/")!
         #expect(await failure(browser, .navigate(nobody)).hasPrefix("http://localhost:1/ didn't open: "))
         #expect(await failure(browser, .read).hasPrefix("http://localhost:1/ didn't open: "), "not the page before it")
@@ -204,7 +212,8 @@ private let site = Task {
     @Test func aSlowScriptDoesntCostThePage() async throws {
         let site = try await site.value, browser = browser(.init(script: .seconds(1)))
         _ = try await browser.perform(.navigate(site.root))
-        #expect(await failure(browser, .eval("await new Promise(() => {})")) == "The script didn't finish within 1 seconds.")
+        // Kept, or WebKit may collect the promise and end the script early.
+        #expect(await failure(browser, .eval("await new Promise(done => window.done = done)")) == "The script didn't finish within 1 seconds.")
         #expect(try await browser.perform(.read).contains("Welcome"))
         browser.close()
     }
@@ -263,6 +272,159 @@ private let site = Task {
         browser.hide(from: other)
         #expect(browser.webView.superview === backstage)
         #expect(try await browser.perform(.eval("mark")) == "same")
+        browser.close()
+    }
+}
+
+/// A gate where `127.0.0.1` stands for a site that isn't on this Mac.
+@MainActor private final class Gate {
+    var allowed: Set<String> = ["localhost"]
+    var grants = false
+    var delay = Duration.zero
+    private(set) var asked: [BrowserAction] = []
+
+    var gate: SiteGate {
+        SiteGate(allows: { self.allowed.contains($0.host() ?? "") }, ask: { action, url async throws(BridgeError) in
+            if self.allowed.contains(url.host() ?? "") { return }
+            self.asked.append(action)
+            try? await Task.sleep(for: self.delay)
+            guard self.grants else { throw BridgeError("No.") }
+            self.allowed.insert(url.host() ?? "")
+        })
+    }
+}
+
+@MainActor @Suite(.timeLimit(.minutes(1)), .serialized) struct SiteGateTests {
+    private let gate = Gate()
+
+    private func open() async throws -> (AgentBrowser, TestSite, URL) {
+        let site = try await site.value
+        let browser = AgentBrowser(agent: AgentID(), store: .nonPersistent(), gate: gate.gate)
+        return (browser, site, URL(string: "http://127.0.0.1:\(site.root.port!)/next")!)
+    }
+
+    private func failure(_ browser: AgentBrowser, _ action: BrowserAction) async -> String {
+        do { return "no failure: " + (try await browser.perform(action)) } catch { return error.description }
+    }
+
+    private func settled(_ browser: AgentBrowser) async throws {
+        while browser.load == .loading { try await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    @Test func aPageElsewhereOpensOnlyOnceAllowed() async throws {
+        let (browser, site, away) = try await open()
+        _ = try await browser.perform(.navigate(site.root))
+        #expect(gate.asked.isEmpty)
+        #expect(await failure(browser, .navigate(away)) == "No.")
+        #expect(try await browser.perform(.read).contains("Welcome"), "the page before it is still there")
+        gate.grants = true
+        #expect(try await browser.perform(.navigate(away)).hasPrefix("Opened \(away)"))
+        #expect(try await browser.perform(.read).contains("Second page"))
+        #expect(gate.asked == [.navigate(away), .navigate(away)], "once allowed, no more questions")
+        browser.close()
+    }
+
+    @Test(arguments: ["redirect", "link", "script", "form"]) func everyOtherWayThereAsksToo(way: String) async throws {
+        let (browser, site, away) = try await open()
+        gate.delay = .milliseconds(600)
+        func go() async -> String {
+            switch way {
+            case "redirect": return await failure(browser, .navigate(site.url("/hop?\(away)")))
+            case "link":
+                _ = await failure(browser, .navigate(site.url("/link?\(away)")))
+                _ = await failure(browser, .snapshot)
+                return await failure(browser, .click(ref: 1))
+            default:
+                _ = await failure(browser, .navigate(site.root))
+                return await failure(browser, .eval(way == "script" ? "location.href = '\(away)'; return 1" : """
+                    const form = document.createElement('form'); form.method = 'post'; form.action = '\(away)';
+                    document.body.append(form); form.submit(); return 1
+                    """))
+            }
+        }
+        #expect(await go().contains("No."))
+        #expect(gate.asked == [.navigate(away)])
+        #expect(browser.webView.url != away)
+        gate.grants = true
+        #expect(await go().contains("\(away), titled \"Next\""))
+        #expect(gate.asked.count == 2)
+        browser.close()
+    }
+
+    @Test func whatHappensBetweenCallsIsRefusedAndReported() async throws {
+        let (browser, site, away) = try await open()
+        gate.grants = true
+        _ = try await browser.perform(.navigate(site.root))
+        _ = try await browser.perform(.eval("setTimeout(() => location.href = '\(away)', 400); return 1"))
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(browser.webView.url == site.root)
+        #expect(gate.asked.isEmpty)
+        #expect(try await browser.perform(.eval("1")).contains("The page tried to open \(away), which needs the user's permission."))
+        browser.close()
+    }
+
+    @Test func aScriptCantUseAFrameToGetThere() async throws {
+        let (browser, site, away) = try await open()
+        _ = try await browser.perform(.navigate(site.root))
+        let script = "const f = document.createElement('iframe'); f.src = '\(away)'; document.body.append(f); return 1"
+        #expect(try await browser.perform(.eval(script)).contains("No."))
+        browser.close()
+    }
+
+    @Test func theUsersOwnBrowsingNeverAsksAndGrantsNothing() async throws {
+        let (browser, site, away) = try await open()
+        for page in [away, site.url("/hop?\(away)"), site.url("/late?\(away)")] {
+            browser.open(page)
+            try await settled(browser)
+            try await Task.sleep(for: .milliseconds(700))
+            try await settled(browser)
+            #expect(browser.webView.url == away)
+        }
+        #expect(gate.asked.isEmpty)
+        for action in [BrowserAction.read, .snapshot, .click(ref: 1), .type(ref: 1, text: ""), .eval("1"), .screenshot] {
+            #expect(await failure(browser, action) == "No.")
+        }
+        #expect(gate.asked.count == 6)
+        browser.close()
+    }
+
+}
+
+extension SiteGateTests {
+    @Test func aLinkThatFillsAFrameAsksToo() async throws {
+        let (browser, site, _) = try await open()
+        _ = try await browser.perform(.navigate(site.url("/framed?\(site.root.port!)")))
+        _ = try await browser.perform(.snapshot)
+        #expect(try await browser.perform(.click(ref: 1)).contains("No."))
+        #expect(gate.asked.count == 1)
+        browser.close()
+    }
+
+    @Test func aPageThatDidntOpenAsksAboutItselfAlone() async throws {
+        let (browser, site, away) = try await open()
+        browser.open(away)
+        try await settled(browser)
+        browser.open(URL(string: "http://localhost:1/")!)
+        try await settled(browser)
+        #expect(await failure(browser, .read).hasPrefix("http://localhost:1/ didn't open"))
+        #expect(gate.asked.isEmpty)
+        _ = site
+        browser.close()
+    }
+
+    @Test func whatTheUsersPagesTriedStaysTheirs() async throws {
+        let (browser, site, _) = try await open()
+        let dialog = URL(string: "http://127.0.0.1:\(site.root.port!)/greets")!
+        browser.open(dialog)
+        try await settled(browser)
+        try await Task.sleep(for: .milliseconds(300))
+        browser.open(site.root)
+        try await settled(browser)
+        #expect(try await browser.perform(.eval("1")) == "1")
+        browser.open(site.url("/greets"))
+        try await settled(browser)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await browser.perform(.eval("1")).contains("private"), "on a page it may see, it's told")
         browser.close()
     }
 }

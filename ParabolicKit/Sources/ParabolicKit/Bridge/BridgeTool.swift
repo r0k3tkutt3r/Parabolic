@@ -27,7 +27,8 @@ enum BridgeTool: String, CaseIterable, Sendable {
     }
 
     /// A new agent spends the user's usage in a folder of the caller's choosing, so it goes through
-    /// the caller's permission mode like a command would. The rest only touch Parabolic itself.
+    /// the caller's permission mode like a command would. For the rest it depends on what a call would
+    /// do, so Parabolic asks by itself: see `AgentSession.askToBrowse` and `askToMessage`.
     var needsApproval: Bool { self == .spawnAgent }
 
     private var summary: String {
@@ -216,6 +217,9 @@ public struct BridgeAccess: Hashable, Sendable {
     let agent: AgentID
     let agentName: String
 
+    /// How long a CLI should let a call run: one that asks the user something waits for the answer.
+    static let patience = Duration.seconds(24 * 60 * 60)
+
     var environment: [String: String] { ["PARABOLIC_AGENT_ID": agent.description, "PARABOLIC_SOCKET": socket] }
 
     /// Joins every agent's system prompt.
@@ -230,6 +234,8 @@ public struct BridgeAccess: Hashable, Sendable {
         turn instead of waiting or checking for them. Don't send a message only to acknowledge one.
         You have a browser of your own in Parabolic, which the browser_ tools drive. "Your browser" means that one, not \
         another browser you may have tools for. It keeps its own logins, and the user sees it only when they choose to.
+        A call that uses a website not on this Mac, or messages an agent that asks its user about less than you do, may wait \
+        for the user's permission. If they say no, don't look for another way to do it.
         """
     }
 }

@@ -12,7 +12,7 @@ public final class AgentBrowsers {
     /// The session remembers the page, to open it again after a relaunch.
     public func browser(of session: AgentSession) -> AgentBrowser {
         if let browser = browsers[session.id] { return browser }
-        let browser = AgentBrowser(agent: session.id, restoring: session.record.browserURL) { [weak session] in
+        let browser = AgentBrowser(agent: session.id, restoring: session.record.browserURL, gate: SiteGate(session)) { [weak session] in
             session?.remember(page: $0)
         }
         browsers[session.id] = browser

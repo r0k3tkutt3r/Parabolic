@@ -53,7 +53,8 @@ public actor ClaudeHarness: Harness {
         if config.fastMode { args += ["--settings", #"{"fastMode":true}"#] }
         if let bridge = config.bridge {
             let server: JSONValue = ["command": .string(bridge.shim),
-                                     "env": .object(bridge.environment.mapValues(JSONValue.string))]
+                                     "env": .object(bridge.environment.mapValues(JSONValue.string)),
+                                     "timeout": .number(BridgeAccess.patience / .milliseconds(1))]
             args += ["--mcp-config", JSONValue.object(["mcpServers": [BridgeTool.server: server]]).compactText,
                      "--allowedTools", allowedTools(for: bridge).joined(separator: ","),
                      "--append-system-prompt", bridge.instructions]

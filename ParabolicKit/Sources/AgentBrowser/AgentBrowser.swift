@@ -13,7 +13,7 @@ public final class AgentBrowser: NSObject {
     }
 
     /// How long to wait for a page or a script. Together, what one call can wait for stays under a
-    /// minute: after that a CLI may give up on it and do it again.
+    /// minute, unless it asks the user something.
     struct Patience {
         var page = Duration.seconds(30)
         /// For a page to finish before and after doing something on it.
@@ -36,10 +36,10 @@ public final class AgentBrowser: NSObject {
     public private(set) var canGoBack = false
     public private(set) var canGoForward = false
     public private(set) var load = Load.idle
-
     @ObservationIgnored private let agent: AgentID
     @ObservationIgnored private let store: WKWebsiteDataStore
     @ObservationIgnored private let patience: Patience
+    @ObservationIgnored private let gate: SiteGate
     @ObservationIgnored private let addressChanged: (URL) -> Void
     /// Holds the web view while no pane does.
     @ObservationIgnored private let backstage = Backstage(size: hiddenSize)
@@ -49,6 +49,10 @@ public final class AgentBrowser: NSObject {
     @ObservationIgnored private var isAwaitingPage = false
     /// Set when a script blocks the page, which may never answer again.
     @ObservationIgnored private var isHung = false
+    @ObservationIgnored private var hand = Hand()
+    /// Questions the user hasn't answered, which stop the clock on a page.
+    @ObservationIgnored private var permissionsPending = 0
+    @ObservationIgnored private var permissionsAsked = 0
     /// What the page tried since the last action and couldn't have, for the agent to know.
     @ObservationIgnored private var refusals: [String] = []
     /// The last load ended in one of them.
@@ -56,16 +60,17 @@ public final class AgentBrowser: NSObject {
     private static let world = WKContentWorld.world(name: "Parabolic")
 
     /// `restoring` is the page it was on when Parabolic last quit.
-    public convenience init(agent: AgentID, restoring address: URL?, addressChanged: @escaping (URL) -> Void) {
+    convenience init(agent: AgentID, restoring address: URL?, gate: SiteGate = SiteGate(), addressChanged: @escaping (URL) -> Void) {
         self.init(agent: agent, store: WKWebsiteDataStore(forIdentifier: agent.raw), restoring: address,
-                  patience: Patience(), addressChanged: addressChanged)
+                  gate: gate, addressChanged: addressChanged)
     }
 
     init(agent: AgentID, store: WKWebsiteDataStore, restoring address: URL? = nil, patience: Patience = Patience(),
-         addressChanged: @escaping (URL) -> Void = { _ in }) {
+         gate: SiteGate = SiteGate(), addressChanged: @escaping (URL) -> Void = { _ in }) {
         self.agent = agent
         self.store = store
         self.patience = patience
+        self.gate = gate
         self.addressChanged = addressChanged
         webView = Self.makeWebView(store)
         super.init()
@@ -78,12 +83,13 @@ public final class AgentBrowser: NSObject {
         configuration.websiteDataStore = store
         // Sites turn away a WebKit that doesn't say it's Safari.
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
-        return WKWebView(frame: NSRect(origin: .zero, size: hiddenSize), configuration: configuration)
+        return PageView(frame: NSRect(origin: .zero, size: hiddenSize), configuration: configuration)
     }
 
     private func adopt(_ view: WKWebView) {
         view.navigationDelegate = self
         view.uiDelegate = self
+        (view as? PageView)?.onInput = { [weak self] in self?.hand.touched() }
         view.allowsBackForwardNavigationGestures = true
         backstage.hold(view)
         observations = [
@@ -113,8 +119,13 @@ public final class AgentBrowser: NSObject {
 
     // MARK: For the user's pane
 
-    /// Past the cache: an agent opens a page again to see what it just changed.
     public func open(_ url: URL) {
+        hand.userNavigates(to: url)
+        go(to: url)
+    }
+
+    /// Past the cache: an agent opens a page again to see what it just changed.
+    private func go(to url: URL) {
         if isHung { replaceWebView() }
         load = .loading
         isAwaitingPage = true
@@ -124,19 +135,28 @@ public final class AgentBrowser: NSObject {
     }
 
     public func reload() {
-        if load == .idle, !isHung, webView.url != nil { webView.reloadFromOrigin() } else if let address { open(address) }
+        guard load == .idle, !isHung, webView.url != nil else {
+            if let address { open(address) }
+            return
+        }
+        hand.userNavigates(to: webView.url)
+        webView.reloadFromOrigin()
     }
 
     /// After a page that didn't open, back is the one before it, which is still there.
     public func goBack() {
         guard isFailed, webView.url != nil else {
+            hand.userNavigates(to: nil)
             webView.goBack()
             return
         }
         load = .idle
         pageChanged()
     }
-    public func goForward() { webView.goForward() }
+    public func goForward() {
+        hand.userNavigates(to: nil)
+        webView.goForward()
+    }
 
     /// Takes the web view back from a pane that is going away, unless another has it already.
     public func hide(from container: NSView) {
@@ -178,15 +198,28 @@ public final class AgentBrowser: NSObject {
 
     /// Does what the agent asked and returns what to tell it.
     public func perform(_ action: BrowserAction) async throws(BridgeError) -> String {
-        refusals = []
+        defer { refusals = [] }
+        let result = try await answer(action)
+        // The user can have moved it on meanwhile, and what they see isn't the agent's to know.
+        guard shown.allSatisfy(gate.allows) else { throw BridgeError("The user opened another site in your browser meanwhile.") }
+        return result
+    }
+
+    private func answer(_ action: BrowserAction) async throws(BridgeError) -> String {
         if case .navigate(let url) = action {
-            open(url)
+            try await gate.ask(action, url)
+            hand.agentBegins()
+            defer { hand.agentEnds() }
+            go(to: url)
             await settle(for: patience.page)
             if wasRefused, let refusal = refusals.last { throw BridgeError(refusal) }
             return try outcome("Opened")
         }
         guard address != nil else { throw BridgeError("No page is open in your browser. Open one with browser_navigate.") }
+        try await permit(action)
         await settle(for: patience.settling)
+        // It may have moved on by itself while it loaded.
+        try await permit(action)
         if case .failed(let reason) = load { throw BridgeError(failure(reason)) }
         guard !isAwaitingPage else { throw BridgeError("\(address?.absoluteString ?? "The page") hasn't answered yet. Try again in a moment.") }
         guard !isHung else { throw BridgeError("The page stopped responding. Open it again with browser_navigate.") }
@@ -206,7 +239,12 @@ public final class AgentBrowser: NSObject {
                 try await library("return parabolic.type(ref, text)", ["ref": ref, "text": text])
             }
         case .eval(let js):
-            return clipped(try await act { () async throws(BridgeError) in try await evaluate(js) })
+            hand.scripted()
+            return clipped(try await act { () async throws(BridgeError) in
+                // Again, in case another page came up just before it ran.
+                defer { hand.scripted() }
+                return try await evaluate(js)
+            })
         case .screenshot:
             return try await screenshot()
         }
@@ -214,12 +252,33 @@ public final class AgentBrowser: NSObject {
 
     /// Runs something that may lead to another page, and waits for that page.
     private func act(_ body: () async throws(BridgeError) -> String) async throws(BridgeError) -> String {
+        hand.agentBegins()
+        defer { hand.agentEnds() }
         let before = webView.url, loading = navigation
+        var asked = permissionsAsked
         let result = try await body()
         try? await Task.sleep(for: patience.click)
         await settle(for: patience.settling)
+        // A page the user has just allowed takes as long to start as one that needed no asking.
+        while asked != permissionsAsked {
+            asked = permissionsAsked
+            try? await Task.sleep(for: patience.click)
+            await settle(for: patience.settling)
+        }
         guard webView.url != before || navigation !== loading else { return result + notes }
         return "\(result)\n\(try outcome("Now on"))"
+    }
+
+    /// The addresses an answer could tell of: the page shown, and the one asked for.
+    private var shown: [URL] { (isFailed ? [address] : [address, webView.url]).compactMap(\.self) }
+
+    private func permit(_ action: BrowserAction) async throws(BridgeError) {
+        // Allowing a site once ends when the page moves on, so one that keeps moving would ask forever.
+        for _ in 1...3 {
+            guard let url = shown.first(where: { !gate.allows($0) }) else { return }
+            try await gate.ask(action, url)
+        }
+        if !shown.allSatisfy(gate.allows) { throw BridgeError("The page keeps moving to other sites. Try again in a moment.") }
     }
 
     private var page: String { "\(title.isEmpty ? "Untitled page" : title)\n\(address?.absoluteString ?? "")" }
@@ -237,8 +296,18 @@ public final class AgentBrowser: NSObject {
 
     private var notes: String { refusals.map { "\n\($0)" }.joined() }
 
+    /// Notes it for the agent, unless it tells of a page that only the user has been to.
+    private func refuse(_ what: String) {
+        if shown.allSatisfy(gate.allows) { note(what) }
+    }
+
+    private func note(_ refusal: String) {
+        // A page can go on trying for hours before the agent is back.
+        refusals = refusals.suffix(4) + [refusal]
+    }
+
     private func dismissed(_ dialog: String) {
-        refusals.append("The page showed a dialog, which was dismissed: \"\(dialog)\"")
+        refuse("The page showed a dialog, which was dismissed: \"\(dialog)\"")
     }
 
     private func clipped(_ text: String) -> String {
@@ -248,9 +317,11 @@ public final class AgentBrowser: NSObject {
 
     /// Waits for the page to finish loading.
     private func settle(for patience: Duration) async {
-        let deadline = ContinuousClock.now + patience
-        while load == .loading, ContinuousClock.now < deadline {
+        var deadline = ContinuousClock.now + patience
+        while load == .loading || permissionsPending > 0, ContinuousClock.now < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(30))
+            // The user has as long as they like.
+            if permissionsPending > 0 { deadline = .now + patience }
         }
         // The view can hear of a new title only after it says the page finished.
         if load == .idle, !isHung, let current = try? await run("return document.title", in: Self.world) { title = current }
@@ -330,24 +401,53 @@ extension AgentBrowser: WKNavigationDelegate {
         self.navigation = navigation
         load = .loading
         isAwaitingPage = true
+        wasRefused = false
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         isAwaitingPage = false
+        hand.arrived()
         pageChanged()
     }
 
     /// Only pages: WebKit hands other links to the app they belong to, which nobody asked for.
     public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        let scheme = action.request.url?.scheme?.lowercased() ?? ""
-        if ["http", "https", "about", "blob", "data", "javascript"].contains(scheme) { return .allow }
-        refusals.append("This browser doesn't open \(scheme): links.")
-        return .cancel
+        guard let url = action.request.url, let scheme = url.scheme?.lowercased(),
+              ["http", "https", "about", "blob", "data", "javascript"].contains(scheme) else {
+            refuse("This browser doesn't open \(action.request.url?.scheme?.lowercased() ?? ""): links.")
+            return .cancel
+        }
+        let isPage = action.targetFrame?.isMainFrame ?? true, isUsers = hand.isUsersNavigation(isLoading: load == .loading)
+        // A page's own frames come with it, but a script or a link can use one to reach a site.
+        let isAgents = isPage || hand.isScripted || [.linkActivated, .formSubmitted].contains(action.navigationType)
+        if !isUsers, isAgents, !gate.allows(url), await !mayGo(to: url) { return .cancel }
+        if isPage { hand.leaving(isUsers: isUsers, isBackForward: action.navigationType == .backForward) }
+        return .allow
+    }
+
+    /// For a page that a click, a script or a redirect of the agent's leads to.
+    private func mayGo(to url: URL) async -> Bool {
+        guard hand.isAgentActing else {
+            // No call is waiting that could ask.
+            note("The page tried to open \(url.absoluteString), which needs the user's permission. "
+                 + "To ask for it, open it with browser_navigate.")
+            return false
+        }
+        permissionsPending += 1
+        permissionsAsked += 1
+        defer { permissionsPending -= 1 }
+        do {
+            try await gate.ask(.navigate(url), url)
+            return true
+        } catch {
+            note(error.description)
+            return false
+        }
     }
 
     public func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         if response.canShowMIMEType { return .allow }
-        refusals.append("\(response.response.url?.absoluteString ?? "That") is a file to download, which this browser can't do.")
+        refuse("\(response.response.url?.absoluteString ?? "That") is a file to download, which this browser can't do.")
         return .cancel
     }
 
@@ -369,6 +469,7 @@ extension AgentBrowser: WKNavigationDelegate {
         // One that a newer page replaced has nothing left to say.
         guard navigation === self.navigation else { return }
         isAwaitingPage = false
+        hand.stayed()
         let error = error as NSError
         let isCancelled = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
         let isRefused = error.domain == "WebKitErrorDomain" && error.code == 102
@@ -378,7 +479,7 @@ extension AgentBrowser: WKNavigationDelegate {
             load = .idle
         } else {
             if let asked = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL { moved(to: asked) }
-            load = .failed(isRefused ? "it isn't a page." : error.localizedDescription)
+            load = .failed(isRefused ? refusals.last ?? "it's a file, not a page." : error.localizedDescription)
         }
         pageChanged()
     }
@@ -413,6 +514,21 @@ extension AgentBrowser: WKUIDelegate {
                         initiatedByFrame frame: WKFrameInfo) async -> String? {
         dismissed(prompt)
         return nil
+    }
+}
+
+/// A web view that tells of real clicks and keys. Scripts make events too, but never through here.
+private final class PageView: WKWebView {
+    var onInput: () -> Void = {}
+
+    override func mouseDown(with event: NSEvent) {
+        onInput()
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        onInput()
+        super.keyDown(with: event)
     }
 }
 

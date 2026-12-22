@@ -54,6 +54,7 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored var held: [UserInput]?
     /// How many chains in a row led to the current turn, or to the last one between turns.
     @ObservationIgnored private(set) var hops = 0
+    @ObservationIgnored let permissions = BridgePermissions()
     /// Mode switches the harness hasn't confirmed yet, oldest first.
     @ObservationIgnored private var unconfirmedModes: [PermissionMode] = []
 
@@ -170,6 +171,7 @@ public final class AgentSession: Identifiable {
         recordChanged()
         awaitingTurnEnd = false
         fastModeStatus = nil
+        permissions.forget()
         ingest(.cleared)
         // Their senders were told these would arrive.
         releaseWaiting()
@@ -193,6 +195,7 @@ public final class AgentSession: Identifiable {
 
     /// The page its browser is on, to open again after a relaunch.
     public func remember(page url: URL) {
+        permissions.moved(to: WebSite(url))
         guard record.browserURL != url else { return }
         record.browserURL = url
         recordChanged()
@@ -201,8 +204,10 @@ public final class AgentSession: Identifiable {
     public func respond(to approval: ApprovalID, _ decision: ApprovalDecision) {
         // Without a grant the harness sends a plain allow, so that is what the record says.
         let decision = decision == .allowForSession && transcript.approval(approval)?.offersSession == false ? .allowOnce : decision
+        // One of Parabolic's own, which the harness knows nothing of.
+        let isOurs = permissions.answer(approval, decision)
         ingest(.approvalResolved(id: approval, decision: decision))
-        guard let connection else { return }
+        guard !isOurs, let connection else { return }
         enqueue(on: connection) { try await connection.harness.respond(to: approval, decision) }
     }
 
@@ -315,6 +320,7 @@ public final class AgentSession: Identifiable {
 
     public func interrupt() {
         guard !isBetweenHarnesses else { return giveUp("Stopped waiting for a usage limit to reset.") }
+        withdrawRequests()
         guard let connection else { return }
         enqueue(on: connection) { try await connection.harness.interrupt() }
     }
@@ -324,6 +330,7 @@ public final class AgentSession: Identifiable {
     func disconnect() async {
         failover?.cancel()
         failover = nil
+        withdrawRequests()
         let harness = connection?.harness
         connection = nil
         await harness?.stop()
@@ -447,6 +454,7 @@ public final class AgentSession: Identifiable {
         default: break
         }
         transcript.apply(event)
+        permissions.follow(transcript)
         if case .fileChange = event { fileChanges += 1 }
         if event.isPersisted { log.append(event) }
         if case .sessionStarted(let ref, _) = event, record.sessionID != ref.id || record.branch != nil {

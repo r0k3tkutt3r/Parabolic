@@ -113,17 +113,60 @@ final class BridgeServer: Sendable {
         let reader = PipeReader(connection)
         defer { reader.close() }
         var lines = LineSplitter()
-        var session: MCPSession?
+        var agent: AgentConnection?
         for await chunk in reader.chunks {
             for line in lines.split(chunk) {
-                guard let session else {
-                    guard let agent = UUID(uuidString: line).map(AgentID.init) else { return }
-                    session = MCPSession { tool, arguments async throws(BridgeError) in try await handler(agent, tool, arguments) }
+                guard let agent else {
+                    guard let caller = UUID(uuidString: line).map(AgentID.init) else { return }
+                    agent = AgentConnection(connection, MCPSession { tool, arguments async throws(BridgeError) in
+                        try await handler(caller, tool, arguments)
+                    })
                     continue
                 }
-                guard let answer = await session.answer(line) else { continue }
-                do { try connection.write(contentsOf: Data((answer.compactText + "\n").utf8)) } catch { return }
+                await agent.receive(line)
             }
         }
+        await agent?.finish()
+    }
+}
+
+/// One agent's requests. Its tool calls run one at a time, in order. Anything else is answered at
+/// once, because a call can wait for the user a long time.
+private actor AgentConnection {
+    private let connection: FileHandle
+    private let session: MCPSession
+    private var calls: [JSONValue: Task<Void, Never>] = [:]
+    private var last: Task<Void, Never>?
+
+    init(_ connection: FileHandle, _ session: MCPSession) {
+        self.connection = connection
+        self.session = session
+    }
+
+    func receive(_ line: String) async {
+        let message = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
+        switch message?["method"] {
+        case "notifications/cancelled":
+            if let id = message?["params"]?["requestId"] { calls[id]?.cancel() }
+        case "tools/call":
+            guard let id = message?["id"] else { return }
+            let previous = last
+            let call = Task {
+                await previous?.value
+                if !Task.isCancelled { await answer(line) }
+                calls[id] = nil
+            }
+            calls[id] = call
+            last = call
+        default:
+            await answer(line)
+        }
+    }
+
+    func finish() async { await last?.value }
+
+    private func answer(_ line: String) async {
+        guard let answer = await session.answer(line), !Task.isCancelled else { return }
+        try? connection.write(contentsOf: Data((answer.compactText + "\n").utf8))
     }
 }

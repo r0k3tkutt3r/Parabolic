@@ -7,6 +7,10 @@ public struct Grant: Hashable, Codable, Sendable {
         case tool(String)
         /// A folder added to the ones the agent may work in.
         case folder(String)
+        /// Pages of a website, in the agent's own browser.
+        case site(String)
+        /// Messages to an agent, while it's in the mode with this label.
+        case messages(to: String, mode: String)
         /// Network connections to a host.
         case host(String)
         /// The command being asked about, run again in the same folder.
@@ -21,6 +25,8 @@ public struct Grant: Hashable, Codable, Sendable {
         case agentRestart
         /// In the thread on the shared Codex server, which can outlive a restart of the agent.
         case codexSession
+        /// In Parabolic, for as long as the agent has this conversation.
+        case conversation
     }
 
     public let scopes: [Scope]
@@ -35,7 +41,7 @@ public struct Grant: Hashable, Codable, Sendable {
         scopes.contains {
             switch $0 {
             case .tool, .folder: true
-            case .rule, .host, .sameCommand, .sameFiles: false
+            case .rule, .site, .messages, .host, .sameCommand, .sameFiles: false
             }
         }
     }
@@ -60,6 +66,8 @@ private extension Grant.Scope {
         case .rule(let tool, let pattern): "\(tool) calls matching “\(pattern)”"
         case .tool(let tool): "every use of \(tool)"
         case .folder(let path): "access to the folder “\(path)”"
+        case .site(let site): "its browser on \(site)"
+        case .messages(let name, let mode): "messages to \(name) while it’s in “\(mode)”"
         case .host(let host): "network connections to \(host)"
         case .sameCommand: "this same command in this folder"
         case .sameFiles: "later changes to these same files"
@@ -72,6 +80,7 @@ private extension Grant.Lifetime {
         switch self {
         case .agentRestart: "until Parabolic restarts this agent"
         case .codexSession: "until this agent's Codex session ends"
+        case .conversation: "until you clear this conversation or quit Parabolic"
         }
     }
 }

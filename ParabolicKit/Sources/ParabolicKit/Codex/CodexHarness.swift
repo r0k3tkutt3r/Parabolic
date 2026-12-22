@@ -114,6 +114,7 @@ actor CodexHarness: Harness {
         let asking = BridgeTool.allCases.filter(\.needsApproval).map { ($0.rawValue, ["approval_mode": "prompt"] as JSONValue) }
         return ["mcp_servers.\(BridgeTool.server)": [
             "command": .string(bridge.shim), "env": .object(bridge.environment.mapValues(JSONValue.string)),
+            "tool_timeout_sec": .number(BridgeAccess.patience / .seconds(1)),
             "default_tools_approval_mode": "approve", "tools": .object(Dictionary(uniqueKeysWithValues: asking)),
         ]]
     }

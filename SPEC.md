@@ -171,7 +171,7 @@ Tools (server name `parabolic`):
 | Tool | Effect |
 |---|---|
 | `list_agents` | id, name, harness, model, status, folder of every agent |
-| `send_message(to, text)` | delivers `[from <name>]: text` as a user message to the target; queued if the target is mid-turn |
+| `send_message(to, text)` | delivers `[from <name>]: text` as a user message to the target; queued if the target is mid-turn. If the target asks the user about less than the caller does, the user approves it first, on a card in the caller's transcript |
 | `read_transcript(agent, last_n)` | final assistant messages of another agent |
 | `open_pane(kind, agent?, url?)` | opens an agent or diff pane in the grid; for `browser`, opens the page in the caller's own browser, which stays hidden until the user shows it |
 | `spawn_agent(harness, model, folder, prompt)` | creates and starts a new agent in a new pane |
@@ -193,6 +193,8 @@ Each agent gets its own `WKWebView` instance with a persistent `WKWebsiteDataSto
 `browser_navigate(url)`, `browser_read()` (visible text + title + URL), `browser_snapshot()` (interactive elements as `[ref] role "label"` lines), `browser_click(ref)`, `browser_type(ref, text)`, `browser_eval(js)`, `browser_screenshot()` (PNG path the agent can read).
 
 All calls act on the caller's own browser, shown or hidden; using it never opens a pane.
+
+Outside auto mode, the user approves each website that isn't on this Mac, once or until the conversation is cleared or Parabolic quits. That covers every tool above, and pages reached by a redirect, a link or a script. A site is one host name, on any port, with or without `www.`; subdomains are sites of their own. `localhost`, `*.localhost` and loopback addresses are free. The user's own browsing in the pane never asks and allows the agent nothing. This decides which pages open and what the agent is shown; a script on an allowed page can still send requests elsewhere.
 
 **Done when** an agent told to "start a dev server and check the page title in your browser" does it through the bridge with its browser hidden, toggling the browser shows that page in the side panel, and two agents logged into the same site hold separate sessions.
 
