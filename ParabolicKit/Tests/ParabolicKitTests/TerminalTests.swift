@@ -22,7 +22,7 @@ import Testing
         store.toggleTerminal()
         #expect(shown == [.agent(agent.id), .terminal(agent.id)])
         #expect(store.layout.focused.content == .terminal(agent.id))
-        guard case .split(.column, _) = store.layout.root else { Issue.record("not below the agent"); return }
+        guard case .split(.column, _, _) = store.layout.root else { Issue.record("not below the agent"); return }
 
         store.toggleTerminal()
         #expect(shown == [.agent(agent.id)])

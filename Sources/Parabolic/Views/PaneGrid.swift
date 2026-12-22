@@ -58,13 +58,86 @@ extension AgentStore {
 /// flat list placed by frame, so no rearranging recreates a pane and its message box.
 struct PaneGrid: View {
     let layout: PaneLayout
+    @Environment(AgentStore.self) private var store
+    /// The divider being dragged, and where to. The sizes are saved when it is let go.
+    @GestureState private var drag: (divider: PaneLayout.Divider, position: CGFloat)?
 
     var body: some View {
-        PaneFrames(layout: layout) {
-            ForEach(layout.panes) { pane in
-                PaneView(pane: pane).layoutValue(key: PaneKey.self, value: pane.id)
+        GeometryReader { proxy in
+            let shown = dragged(in: proxy.size)
+            ZStack(alignment: .topLeading) {
+                PaneFrames(layout: shown) {
+                    ForEach(shown.panes) { pane in
+                        PaneView(pane: pane).layoutValue(key: PaneKey.self, value: pane.id)
+                    }
+                }
+                ForEach(shown.arrangement(in: proxy.size).dividers) { divider in
+                    handle(divider, in: proxy.size)
+                }
             }
+            .coordinateSpace(.named(Self.space))
         }
+    }
+
+    private nonisolated static let space = "panes"
+    /// Wider than the gap it sits in, so it can be caught.
+    private static let hitWidth: CGFloat = 12
+    private static let accessibilityStep: CGFloat = 40
+
+    private func dragged(in size: CGSize) -> PaneLayout {
+        var shown = layout
+        if let drag { shown.move(drag.divider, to: drag.position, in: size) }
+        return shown
+    }
+
+    private func handle(_ divider: PaneLayout.Divider, in size: CGSize) -> some View {
+        let upright = divider.axis == .row
+        func along(_ point: CGPoint) -> CGFloat { upright ? point.x : point.y }
+        func move(to position: CGFloat) { store.arrange { $0.move(divider, to: position, in: size) } }
+        return DividerHandle(upright: upright, isDragged: drag?.divider.id == divider.id)
+            .frame(width: upright ? Self.hitWidth : divider.frame.width,
+                   height: upright ? divider.frame.height : Self.hitWidth)
+            .contentShape(.rect)
+            .pointerStyle(upright ? .columnResize : .rowResize)
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
+                .updating($drag) { value, drag, _ in drag = (divider, along(value.location)) }
+                .onEnded { move(to: along($0.location)) })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { store.arrange { $0.evenOut(divider) } })
+            .accessibilityElement()
+            .accessibilityLabel("Divider between \(title(divider.before)) and \(title(divider.after))")
+            .accessibilityValue("\(divider.fraction.formatted(.percent.precision(.fractionLength(0)))) for \(title(divider.before))")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: move(to: divider.position + Self.accessibilityStep)
+                case .decrement: move(to: divider.position - Self.accessibilityStep)
+                @unknown default: break
+                }
+            }
+            .accessibilityAction(named: "Make Sizes Equal") { store.arrange { $0.evenOut(divider) } }
+            .position(x: divider.frame.midX, y: divider.frame.midY)
+    }
+
+    private func title(_ pane: UUID) -> String {
+        layout.panes.first { $0.id == pane }.map { store.title(of: $0.content) } ?? "pane"
+    }
+}
+
+/// A line in the gap while the pointer is on it or dragging it; nothing otherwise, as the panes have borders.
+private struct DividerHandle: View {
+    let upright: Bool
+    let isDragged: Bool
+    @State private var isHovered = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Capsule()
+            .fill(theme[.accent])
+            .frame(width: upright ? 2 : nil, height: upright ? nil : 2)
+            .padding(upright ? .vertical : .horizontal, 12)
+            .opacity(isHovered || isDragged ? 1 : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(.rect)
+            .onHover { isHovered = $0 }
     }
 }
 

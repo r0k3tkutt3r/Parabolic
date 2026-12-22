@@ -8,7 +8,7 @@ import Testing
     private func shape(_ node: PaneLayout.Node, _ names: [AgentID: String]) -> String {
         switch node {
         case .pane(let pane): pane.agent.flatMap { names[$0] } ?? "_"
-        case .split(let axis, let children):
+        case .split(let axis, let children, _):
             "\(axis)(" + children.map { shape($0, names) }.joined(separator: " ") + ")"
         }
     }

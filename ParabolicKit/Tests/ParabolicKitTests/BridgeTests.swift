@@ -204,7 +204,7 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         #expect(shown == [.agent(first.id), .diff(folder: app.folder), .agent(second.id),
                           .browser(first.id)], "no pane twice")
         #expect(app.store.layout.focusedID == focused)
-        guard case .split(.row, let columns) = app.store.layout.root else { Issue.record("not a row"); return }
+        guard case .split(.row, let columns, _) = app.store.layout.root else { Issue.record("not a row"); return }
         #expect(columns.map(\.panes.count) == [2, 2], "no agent is squeezed while another has a column to itself")
         _ = app.agent()
         app.store.paneRoom = CGSize(width: 600, height: 500)

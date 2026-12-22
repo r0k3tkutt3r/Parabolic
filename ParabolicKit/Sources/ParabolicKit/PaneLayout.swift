@@ -58,7 +58,9 @@ public struct PaneLayout: Codable, Equatable, Sendable {
 
     public indirect enum Node: Codable, Equatable, Sendable, Identifiable {
         case pane(Pane)
-        case split(Axis, [Node])
+        /// `shares` is each child's part of the room, in any unit; nil is equal parts, and what older
+        /// saved layouts hold.
+        case split(Axis, [Node], shares: [Double]? = nil)
 
         /// The first pane's id: unique among siblings, and stable while that pane stays.
         public var id: UUID { panes[0].id }
@@ -66,7 +68,7 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         public var panes: [Pane] {
             switch self {
             case .pane(let pane): [pane]
-            case .split(_, let children): children.flatMap(\.panes)
+            case .split(_, let children, _): children.flatMap(\.panes)
             }
         }
     }
@@ -103,7 +105,7 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         guard canSplit else { return .paneLimit }
         // The roomiest pane gives up half, the agent's own among equals.
         let own = panes.first { $0.agent == agent }?.id ?? focusedID
-        let frames = root.frames(in: CGRect(x: 0, y: 0, width: 10_000, height: 10_000), stacking: false)
+        let frames = root.arrangement(in: CGRect(x: 0, y: 0, width: 10_000, height: 10_000), stacking: false).frames
         let order = panes.map(\.id).enumerated().sorted { a, b in
             func rank(_ pane: (offset: Int, element: UUID)) -> (CGFloat, Int, Int) {
                 let frame = frames[pane.element] ?? .zero
@@ -208,21 +210,67 @@ extension PaneLayout {
     /// What the saved arrangement takes with every pane at its minimum.
     public var minimumSize: CGSize { root.minimumSize }
 
+    /// The gap between two neighbours of a split, which can be dragged.
+    public struct Divider: Identifiable, Equatable, Sendable {
+        /// The split's place in the tree, as child indices from the root.
+        public let path: [Int]
+        /// It follows the split's child at this index.
+        public let index: Int
+        /// The split's: side by side has upright dividers.
+        public let axis: Axis
+        public let frame: CGRect
+        /// How far its centre can go without a pane losing its minimum.
+        public let range: ClosedRange<CGFloat>
+        /// The first pane on each side.
+        public let before, after: UUID
+        /// The size of each of the split's children along its axis.
+        fileprivate let lengths: [CGFloat]
+
+        public var id: [Int] { path + [index] }
+        public var position: CGFloat { axis == .row ? frame.midX : frame.midY }
+        /// The part the side before it has of the two it separates, from 0 to 1.
+        public var fraction: Double { Double(lengths[index] / max(lengths[index] + lengths[index + 1], 1)) }
+    }
+
+    public struct Arrangement: Sendable {
+        public var frames: [UUID: CGRect] = [:]
+        public var dividers: [Divider] = []
+    }
+
     /// Where each pane goes in a grid of `size`: as saved when every pane gets its minimum. Otherwise
     /// side-by-side splits that don't fit are stacked, and if that's too tall, the panes are regrouped
     /// into columns in reading order. The saved layout is never changed, so more room brings it back.
-    public func frames(in size: CGSize) -> [UUID: CGRect] {
+    public func arrangement(in size: CGSize) -> Arrangement {
         let bounds = CGRect(origin: .zero, size: size)
-        var best = root.frames(in: bounds, stacking: false)
-        var bestFit = Self.fit(best)
+        var best = root.arrangement(in: bounds, stacking: false)
+        var bestFit = Self.fit(best.frames)
         let ids = panes.map(\.id)
-        let others = [root.frames(in: bounds, stacking: true)]
-            + (1...ids.count).reversed().map { Self.columns(ids, count: $0, in: bounds) }
+        let others = [root.arrangement(in: bounds, stacking: true)]
+            + (1...ids.count).reversed().map { Arrangement(frames: Self.columns(ids, count: $0, in: bounds)) }
         for candidate in others where bestFit < 1 {
-            let fit = Self.fit(candidate)
+            let fit = Self.fit(candidate.frames)
             if fit > bestFit { (best, bestFit) = (candidate, fit) }
         }
         return best
+    }
+
+    public func frames(in size: CGSize) -> [UUID: CGRect] { arrangement(in: size).frames }
+
+    /// Moves a divider's centre to `position`, as far as the panes' minimums let it, resizing the two
+    /// sides it separates. Nothing happens when a grid of `size` no longer has that divider.
+    public mutating func move(_ divider: Divider, to position: CGFloat, in size: CGSize) {
+        guard let current = arrangement(in: size).dividers.first(where: { $0.id == divider.id && $0.axis == divider.axis }) else { return }
+        let delta = min(max(position, current.range.lowerBound), current.range.upperBound) - current.position
+        guard delta != 0 else { return }
+        var lengths = current.lengths
+        lengths[current.index] += delta
+        lengths[current.index + 1] -= delta
+        root = root.sharing(lengths.map(Double.init), at: current.path[...])
+    }
+
+    /// Gives every side of the divider's split an equal part again.
+    public mutating func evenOut(_ divider: Divider) {
+        root = root.sharing(nil, at: divider.path[...])
     }
 
     /// The panes as they read on screen, top to bottom and then left to right; ⌘1 is the first. nil
@@ -281,50 +329,114 @@ extension PaneLayout {
 extension CGRect {
     /// Equal parts side by side or stacked, a gap between each.
     fileprivate func divided(along axis: PaneLayout.Axis, into count: Int) -> [CGRect] {
-        let gaps = PaneLayout.gap * CGFloat(count - 1)
-        let part = ((axis == .row ? width : height) - gaps) / CGFloat(count)
-        return (0..<count).map { index in
-            let offset = CGFloat(index) * (part + PaneLayout.gap)
+        let room = length(along: axis) - PaneLayout.gap * CGFloat(count - 1)
+        return divided(along: axis, lengths: Array(repeating: room / CGFloat(count), count: count))
+    }
+
+    fileprivate func divided(along axis: PaneLayout.Axis, lengths: [CGFloat]) -> [CGRect] {
+        var offset: CGFloat = 0
+        return lengths.map { part in
+            defer { offset += part + PaneLayout.gap }
             return axis == .row ? CGRect(x: minX + offset, y: minY, width: part, height: height)
                                 : CGRect(x: minX, y: minY + offset, width: width, height: part)
         }
     }
+
+    fileprivate func length(along axis: PaneLayout.Axis) -> CGFloat { axis == .row ? width : height }
+}
+
+extension CGSize {
+    fileprivate func length(along axis: PaneLayout.Axis) -> CGFloat { axis == .row ? width : height }
 }
 
 extension PaneLayout.Node {
-    /// Children share a split equally, so each needs as much as the neediest.
     fileprivate var minimumSize: CGSize {
-        guard case .split(let axis, let children) = self else { return PaneLayout.minPaneSize }
+        guard case .split(let axis, let children, _) = self else { return PaneLayout.minPaneSize }
         let sizes = children.map(\.minimumSize)
-        let width = sizes.map(\.width).max() ?? 0, height = sizes.map(\.height).max() ?? 0
-        let count = CGFloat(children.count), gaps = PaneLayout.gap * (count - 1)
-        return axis == .row ? CGSize(width: width * count + gaps, height: height)
-                            : CGSize(width: width, height: height * count + gaps)
+        let gaps = PaneLayout.gap * CGFloat(children.count - 1)
+        return axis == .row
+            ? CGSize(width: sizes.map(\.width).reduce(gaps, +), height: sizes.map(\.height).max() ?? 0)
+            : CGSize(width: sizes.map(\.width).max() ?? 0, height: sizes.map(\.height).reduce(gaps, +))
     }
 
-    /// With `stacking`, a row split too narrow for its children is stacked instead.
-    fileprivate func frames(in rect: CGRect, stacking: Bool) -> [UUID: CGRect] {
+    /// With `stacking`, a row split too narrow for its children is stacked instead, in equal parts.
+    fileprivate func arrangement(in rect: CGRect, stacking: Bool, path: [Int] = []) -> PaneLayout.Arrangement {
         switch self {
         case .pane(let pane):
-            return [pane.id: rect]
-        case .split(let own, let children):
+            return PaneLayout.Arrangement(frames: [pane.id: rect])
+        case .split(let own, let children, let shares):
             let axis: PaneLayout.Axis = stacking && rect.width < minimumSize.width ? .column : own
-            return zip(children, rect.divided(along: axis, into: children.count)).reduce(into: [:]) { frames, child in
-                frames.merge(child.0.frames(in: child.1, stacking: stacking)) { $1 }
+            let room = rect.length(along: axis) - PaneLayout.gap * CGFloat(children.count - 1)
+            let minimums = children.map { $0.minimumSize.length(along: axis) }
+            let fits = minimums.reduce(0, +) <= room
+            let lengths = fits ? Self.lengths(of: room, shares: axis == own ? shares : nil, minimums: minimums)
+                : Array(repeating: room / CGFloat(children.count), count: children.count)
+            let frames = rect.divided(along: axis, lengths: lengths)
+            var result = PaneLayout.Arrangement()
+            for (index, child) in children.enumerated() {
+                let part = child.arrangement(in: frames[index], stacking: stacking, path: path + [index])
+                result.frames.merge(part.frames) { $1 }
+                result.dividers += part.dividers
+                guard fits, axis == own, index + 1 < children.count else { continue }
+                result.dividers.append(Self.divider(path: path, index: index, axis: axis, frames: frames,
+                                                    lengths: lengths, minimums: minimums,
+                                                    before: child.id, after: children[index + 1].id))
             }
+            return result
         }
+    }
+
+    private static func divider(path: [Int], index: Int, axis: PaneLayout.Axis, frames: [CGRect],
+                                lengths: [CGFloat], minimums: [CGFloat], before: UUID, after: UUID) -> PaneLayout.Divider {
+        let one = frames[index], next = frames[index + 1], half = PaneLayout.gap / 2
+        let gap = axis == .row ? CGRect(x: one.maxX, y: one.minY, width: PaneLayout.gap, height: one.height)
+                               : CGRect(x: one.minX, y: one.maxY, width: one.width, height: PaneLayout.gap)
+        let centre = axis == .row ? gap.midX : gap.midY
+        let back = max(lengths[index] - minimums[index], 0), forward = max(lengths[index + 1] - minimums[index + 1], 0)
+        return PaneLayout.Divider(path: path, index: index, axis: axis, frame: gap,
+                                  range: (centre - back)...(centre + forward),
+                                  before: before, after: after, lengths: lengths)
+    }
+
+    /// `room` in proportion to `shares`, except that no part goes under its minimum. The minimums must fit.
+    private static func lengths(of room: CGFloat, shares: [Double]?, minimums: [CGFloat]) -> [CGFloat] {
+        // Shares that don't match the children come only from a hand-edited save.
+        let usable = shares.flatMap { $0.count == minimums.count && $0.allSatisfy { $0 > 0 } ? $0 : nil }
+        let weights = (usable ?? Array(repeating: 1, count: minimums.count)).map { CGFloat($0) }
+        var lengths = minimums
+        var free = Array(minimums.indices)
+        while !free.isEmpty {
+            let held = minimums.indices.filter { !free.contains($0) }.reduce(0) { $0 + minimums[$1] }
+            let total = free.reduce(0) { $0 + weights[$1] }
+            for i in free { lengths[i] = (room - held) * weights[i] / total }
+            let short = free.filter { lengths[$0] < minimums[$0] }
+            if short.isEmpty { break }
+            for i in short { lengths[i] = minimums[i] }
+            free.removeAll(where: short.contains)
+        }
+        return lengths
+    }
+
+    /// The split at `path` with its shares replaced.
+    fileprivate func sharing(_ new: [Double]?, at path: ArraySlice<Int>) -> Self {
+        guard case .split(let axis, var children, let shares) = self else { return self }
+        guard let next = path.first else { return .split(axis, children, shares: new) }
+        if children.indices.contains(next) { children[next] = children[next].sharing(new, at: path.dropFirst()) }
+        return .split(axis, children, shares: shares)
     }
 
     fileprivate func inserting(_ new: PaneLayout.Pane, after id: UUID, along axis: PaneLayout.Axis) -> Self {
         switch self {
         case .pane(let pane):
             return pane.id == id ? .split(axis, [self, .pane(new)]) : self
-        case .split(let own, var children):
+        case .split(let own, var children, var shares):
             if own == axis, let index = children.firstIndex(where: { if case .pane(let p) = $0 { p.id == id } else { false } }) {
                 children.insert(.pane(new), at: index + 1)
-                return .split(own, children)
+                // The newcomer takes an average part, and the others keep their proportions.
+                if let held = shares, index < held.count { shares?.insert(held.reduce(0, +) / Double(held.count), at: index + 1) }
+                return .split(own, children, shares: shares)
             }
-            return .split(own, children.map { $0.inserting(new, after: id, along: axis) })
+            return .split(own, children.map { $0.inserting(new, after: id, along: axis) }, shares: shares)
         }
     }
 
@@ -333,30 +445,44 @@ extension PaneLayout.Node {
         switch self {
         case .pane(let pane):
             return pane.id == id ? nil : self
-        case .split(let axis, let children):
-            let kept = children.compactMap { $0.removing(id) }
+        case .split(let axis, let children, let shares):
+            let kept = children.enumerated().compactMap { index, child in
+                child.removing(id).map { (node: $0, share: shares.flatMap { index < $0.count ? $0[index] : nil }) }
+            }
             switch kept.count {
             case 0: return nil
-            case 1: return kept[0]
-            default: return .split(axis, kept)
+            case 1: return kept[0].node
+            default: return .split(axis, kept.map(\.node), shares: shares.map { _ in kept.compactMap(\.share) })
             }
         }
     }
 
-    /// Lifts a split's children into a parent split along the same axis, so siblings share space equally.
+    /// Lifts a split's children into a parent split along the same axis, so they are its siblings. With
+    /// no shares set they share space equally; otherwise they divide up their parent's part.
     fileprivate var flattened: Self {
-        guard case .split(let axis, let children) = self else { return self }
-        return .split(axis, children.flatMap { child -> [Self] in
-            let child = child.flattened
-            if case .split(axis, let grandchildren) = child { return grandchildren }
-            return [child]
-        })
+        guard case .split(let axis, let children, let shares) = self else { return self }
+        var lifted: [Self] = [], parts: [Double] = []
+        var isShared = shares != nil
+        for (index, child) in children.map(\.flattened).enumerated() {
+            let part = shares.flatMap { index < $0.count ? $0[index] : nil } ?? 1
+            if case .split(axis, let grandchildren, let inner) = child {
+                isShared = isShared || inner != nil
+                let inner = inner ?? Array(repeating: 1, count: grandchildren.count)
+                let total = inner.reduce(0, +)
+                lifted += grandchildren
+                parts += inner.map { part * $0 / total }
+            } else {
+                lifted.append(child)
+                parts.append(part)
+            }
+        }
+        return .split(axis, lifted, shares: isShared ? parts : nil)
     }
 
     fileprivate func mapPanes(_ transform: (PaneLayout.Pane) -> PaneLayout.Pane) -> Self {
         switch self {
         case .pane(let pane): .pane(transform(pane))
-        case .split(let axis, let children): .split(axis, children.map { $0.mapPanes(transform) })
+        case .split(let axis, let children, let shares): .split(axis, children.map { $0.mapPanes(transform) }, shares: shares)
         }
     }
 }

@@ -130,6 +130,82 @@ import Testing
         #expect(layout.panes.map(\.agent) == [a, d, b, c])
     }
 
+    private let grid = CGSize(width: 906, height: 600)
+
+    private func widths(_ layout: PaneLayout, _ size: CGSize? = nil) -> [CGFloat] {
+        let frames = layout.frames(in: size ?? grid)
+        return layout.panes.map { frames[$0.id]!.width.rounded() }
+    }
+
+    private func dragged(_ layout: PaneLayout, divider index: Int = 0, to position: CGFloat) -> PaneLayout {
+        var layout = layout
+        layout.move(layout.arrangement(in: grid).dividers[index], to: position, in: grid)
+        return layout
+    }
+
+    @Test func draggingADividerResizesItsNeighboursAndStopsAtTheirMinimum() {
+        let three = row(a, b, c)
+        #expect(widths(three) == [298, 298, 298])
+        #expect(widths(dragged(row(a, b), to: 603)) == [600, 300])
+        #expect(widths(dragged(row(a, b), to: 5_000)) == [630, 270])
+        #expect(widths(dragged(row(a, b), to: 0)) == [270, 630])
+        // The third pane keeps its width: only the two sides of the divider trade.
+        #expect(widths(dragged(three, to: 281)) == [278, 318, 298])
+    }
+
+    @Test func sizesAreProportionsThatNeverGoUnderTheMinimum() {
+        let layout = dragged(row(a, b), to: 603)
+        #expect(widths(layout, CGSize(width: 1506, height: 600)) == [1000, 500])
+        #expect(widths(layout, CGSize(width: 606, height: 600)) == [330, 270])
+        // Stacked in a narrow window the parts are equal, and they come back when it widens.
+        let stacked = layout.arrangement(in: CGSize(width: 400, height: 606))
+        #expect(stacked.frames.values.map(\.height) == [300, 300] && stacked.dividers.isEmpty)
+        #expect(widths(layout) == [600, 300])
+    }
+
+    @Test func evenningASplitAndSavingIt() throws {
+        var layout = dragged(row(a, b), to: 603)
+        let saved = try JSONDecoder().decode(PaneLayout.self, from: JSONEncoder().encode(layout))
+        #expect(saved == layout && widths(saved) == [600, 300])
+        layout.evenOut(layout.arrangement(in: grid).dividers[0])
+        #expect(widths(layout) == [450, 450])
+    }
+
+    @Test func aLayoutSavedBeforeSizesLoadsAsEqualParts() throws {
+        let saved = try JSONEncoder().encode(row(a, b))
+        #expect(!String(decoding: saved, as: UTF8.self).contains("shares"))
+        #expect(widths(try JSONDecoder().decode(PaneLayout.self, from: saved)) == [450, 450])
+    }
+
+    @Test func openingAndClosingKeepTheOthersProportions() {
+        var layout = dragged(row(a, b), to: 603)
+        layout.split(.row, content: .agent(c))
+        // b's and c's: an average part for the newcomer, two to one for those there.
+        #expect(widths(layout, CGSize(width: 1362, height: 600)) == [600, 300, 450])
+        layout.close(layout.focused.id)
+        #expect(widths(layout) == [600, 300])
+
+        // Closing what's beside a nested split lifts its panes into the row, dividing its part.
+        var nested = dragged(row(a, b), to: 603)
+        nested.split(.column, content: .agent(c))
+        nested.split(.row, content: .agent(d))
+        nested.focus(index: 1)
+        #expect(nested.focusedAgent == b)
+        nested.close(nested.focused.id)
+        #expect(widths(nested, CGSize(width: 1812, height: 600)) == [1200, 300, 300])
+    }
+
+    @Test func aDividerInANestedSplitStopsAtThePanesItWouldSqueeze() {
+        var layout = row(a, b)
+        layout.split(.row, content: .agent(c))
+        layout.focus(index: 0)
+        layout.split(.column, content: .agent(d))
+        let dividers = layout.arrangement(in: grid).dividers
+        #expect(dividers.map(\.axis) == [.column, .row, .row])
+        // The column of a and d and pane b each keep 270.
+        #expect(dividers[1].range.lowerBound == 273 && dividers[1].range.upperBound == 329)
+    }
+
     @Test func theSidePanelYieldsBeforePanesAreStacked() {
         let layout = row(a, b)
         // Two panes, their gap and padding, and the panel's least width.
