@@ -39,15 +39,17 @@ import Testing
         #expect(texts(b).count == 2)
     }
 
-    @Test func aCircleHaltsAtTheHopLimitUntilTheNextMessage() async throws {
+    @Test func aCircleHaltsAtTheUsersLimitUntilTheNextMessage() async throws {
         let (store, folder) = try makeStore()
+        store.passLimit = { 5 }
         let a = store.createAgent(harness: .claude, model: "haiku", folder: folder)
         let b = store.createAgent(harness: .claude, model: "haiku", folder: folder)
         store.chain(a.id, to: b.id)
         store.chain(b.id, to: a.id)
         a.send("go")
         await eventually({ !notices(b).isEmpty }, "the circle halts")
-        #expect(notices(b) == ["Not sent on to Claude 1: this chain stops after 5 hops. Your next message starts the count again."])
+        #expect(notices(b) == ["Not sent on to Claude 1: agents have passed this on 5 times, the limit in Settings > Agents. "
+                               + "Your next message starts the count again."])
         #expect(finishedTurns(a) + finishedTurns(b) == 6)
 
         await eventually({ a.status == .idle && b.status == .idle }, "both agents rest")
@@ -56,15 +58,74 @@ import Testing
         #expect(finishedTurns(a) + finishedTurns(b) == 12)
     }
 
-    @Test func aReplyByMessageCarriesTheHopsOfTheTurnThatSentIt() async throws {
+    @Test func aCircleRunsUntilTheUserStopsIt() async throws {
+        let fakes = FakeHarnesses(FakeBehavior(turn: { text, session in
+            text.contains("wait here") ? [.status(.working)] : FakeBehavior.echo(text, session)
+        }))
+        let (store, folder) = try makeStore(fakes)
+        let a = store.createAgent(harness: .claude, model: "haiku", folder: folder)
+        let b = store.createAgent(harness: .claude, model: "haiku", folder: folder)
+        let c = store.createAgent(harness: .claude, model: "haiku", folder: folder)
+        store.chain(a.id, to: b.id)
+        store.chain(b.id, to: a.id)
+        store.chain(b.id, to: c.id)
+        a.send("go")
+        await eventually({ (store.loop(through: store.chains[0])?.passes ?? 0) >= 12 }, "it goes on, counting")
+        let loop = try #require(store.loop(through: store.chains[1]))
+        #expect(loop.agents == [a.id, b.id])
+        #expect(store.loop(through: store.chains[2]) == nil, "the way out of a circle isn't in it")
+        store.stop(loop)
+        #expect(store.chains == [Chain(source: b.id, target: c.id)])
+        await eventually({ a.status == .idle && b.status == .idle && c.status == .idle }, "all rest")
+        let turns = finishedTurns(a) + finishedTurns(b)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(finishedTurns(a) + finishedTurns(b) == turns)
+    }
+
+    @Test func stoppingALoopSparesTheUsersOwnTurns() async throws {
+        let fakes = FakeHarnesses(FakeBehavior(turn: { _, _ in [.status(.working)] }))
+        let (store, folder) = try makeStore(fakes)
+        let a = store.createAgent(harness: .claude, model: "haiku", folder: folder)
+        let b = store.createAgent(harness: .claude, model: "haiku", folder: folder)
+        let other = store.createAgent(harness: .claude, model: "haiku", folder: folder)
+        store.chain(a.id, to: b.id)
+        store.chain(b.id, to: a.id)
+        a.send("mine")
+        a.deliver(AgentMessage(text: "from the loop", hops: 3, sender: b.id))
+        a.deliver(AgentMessage(text: "from outside", hops: 1, sender: other.id))
+        b.deliver(AgentMessage(text: "looped", hops: 2, sender: a.id))
+        b.send("steered")
+        #expect(b.hops == 0, "the user's word starts the count again")
+        store.stop(try #require(store.loop(through: store.chains[0])))
+        await eventually({ fakes.all.last?.calls.withLock { $0.interrupts } == 1 }, "the loop's turn is stopped, steered or not")
+        #expect(fakes.all.first?.calls.withLock { $0.interrupts } == 0)
+        #expect(a.record.inbox?.map(\.text) == ["from outside"])
+    }
+
+    @Test func aLoopClosedByMessagesCountsAndCanBeStopped() async throws {
         let (store, folder) = try makeStore()
         let a = store.createAgent(harness: .claude, model: "haiku", folder: folder)
         let b = store.createAgent(harness: .claude, model: "haiku", folder: folder)
-        a.deliver(AgentMessage(text: "late in a chain", hops: 5))
+        store.chain(a.id, to: b.id)
+        a.send("go")
+        await eventually({ finishedTurns(b) == 1 && b.status == .idle }, "one way")
+        #expect(store.loop(through: store.chains[0]) == nil)
+        _ = try await store.perform(.sendMessage(to: "Claude 1", text: "redo it"), for: b.id)
+        await eventually({ finishedTurns(b) == 2 && b.status == .idle }, "and back around")
+        #expect(store.loop(through: store.chains[0]) == ChainLoop(agents: [a.id, b.id], passes: 3))
+    }
+
+    @Test func aMessageCountsAsAPassAndHaltsAtTheLimit() async throws {
+        let (store, folder) = try makeStore()
+        store.passLimit = { 5 }
+        let a = store.createAgent(harness: .claude, model: "haiku", folder: folder)
+        let b = store.createAgent(harness: .claude, model: "haiku", folder: folder)
+        a.deliver(AgentMessage(text: "late in a chain", hops: 4))
         await eventually({ finishedTurns(a) == 1 && a.status == .idle }, "the source's turn ends")
-        store.chain(b.id, to: a.id)
-        b.deliver("over to you", from: a)
-        await eventually({ !notices(b).isEmpty }, "the target is already at the limit")
+        _ = try await store.perform(.sendMessage(to: "Claude 2", text: "over to you"), for: a.id)
+        await eventually({ finishedTurns(b) == 1 && b.status == .idle }, "the last pass allowed")
+        await #expect(throws: BridgeError.self) { try await store.perform(.sendMessage(to: "Claude 1", text: "back"), for: b.id) }
+        #expect(notices(b).count == 1)
         #expect(finishedTurns(a) == 1)
     }
 
@@ -85,7 +146,7 @@ import Testing
         let relaunched = AgentStore(root: store.root, makeHarness: fakes.make)
         #expect(relaunched.chains == store.chains)
         let restored = try #require(relaunched.session(b.id))
-        #expect(restored.record.inbox == [AgentMessage(text: "Output from Claude 1:\n\necho one", hops: 1)])
+        #expect(restored.record.inbox == [AgentMessage(text: "Output from Claude 1:\n\necho one", hops: 1, sender: a.id)])
         relaunched.releaseInboxes()
         await eventually({ finishedTurns(restored) == 1 }, "it arrives without a bridge")
     }
@@ -95,6 +156,7 @@ import Testing
             text == "long" ? [.status(.working)] : FakeBehavior.echo(text, session)
         }))
         let (store, folder) = try makeStore(fakes)
+        store.passLimit = { 5 }
         let a = store.createAgent(harness: .claude, model: "haiku", folder: folder)
         let b = store.createAgent(harness: .claude, model: "haiku", folder: folder)
         store.chain(a.id, to: b.id)

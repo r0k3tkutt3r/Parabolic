@@ -52,9 +52,12 @@ struct ChainChips: View {
     var body: some View {
         let sources = store.chains.filter { $0.target == agent }
         let targets = store.chains.filter { $0.source == agent }
+        let loops = Set(targets.compactMap(store.loop))
         if !sources.isEmpty {
             ChainChip(chains: sources, other: \.source, symbol: "arrow.down.left", relation: "Gets output from",
-                      scope: "after every turn they finish", showsNames: showsNames)
+                      scope: "after every turn they finish", showsNames: showsNames,
+                      // The chip beside it says the same.
+                      showsPasses: loops.isEmpty)
         }
         if !targets.isEmpty {
             ChainChip(chains: targets, other: \.target, symbol: "arrow.up.right", relation: "Sends output to",
@@ -71,13 +74,20 @@ private struct ChainChip: View {
     /// When output moves, for the help.
     let scope: String
     let showsNames: Bool
+    var showsPasses = true
     @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
 
     var body: some View {
         let names = chains.map(name)
+        let loops = Set(chains.compactMap(store.loop))
+        let passes = showsPasses ? loops.map(\.passes).max() ?? 0 : 0
+        let count = "\(passes) \(passes == 1 ? "pass" : "passes")"
         Menu {
+            if !loops.isEmpty {
+                Button("Stop Loop", systemImage: "stop.circle") { loops.forEach(store.stop) }
+            }
             Section(relation) {
                 ForEach(chains, id: \.self) { chain in
                     Menu(name(chain)) {
@@ -90,6 +100,7 @@ private struct ChainChip: View {
             HStack(spacing: 3) {
                 Image(systemName: symbol).imageScale(.small)
                 if showsNames { Text(names.count == 1 ? names[0] : "\(names.count) agents").lineLimit(1) }
+                if passes > 0 { Text(showsNames ? count : "\(passes)").monospacedDigit().lineLimit(1) }
             }
             .font(chrome.caption.weight(.medium))
             .foregroundStyle(theme[.accent])
@@ -102,8 +113,8 @@ private struct ChainChip: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .help("\(relation) \(names.formatted()) \(scope). Open this to stop.")
-        .accessibilityLabel("\(relation) \(names.formatted())")
+        .help("\(relation) \(names.formatted()) \(scope).\(passes > 0 ? " \(count) since your last message." : "") Open this to stop.")
+        .accessibilityLabel("\(relation) \(names.formatted())\(passes > 0 ? ", \(count)" : "")")
     }
 
     private func name(_ chain: Chain) -> String { store.session(chain[keyPath: other])?.record.name ?? "" }

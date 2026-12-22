@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
         store.preferredModel = { [settings] in settings.defaultModel(for: $0) }
         store.failoverPolicy = { [settings] in settings.failover }
+        store.passLimit = { [settings] in settings.limitsPasses ? settings.maxPasses : nil }
         store.browse = { [weak store, browsers] agent, action async throws(BridgeError) in
             guard let session = store?.session(agent) else { throw BridgeError("This agent is no longer in Parabolic.") }
             return try await browsers.browser(of: session).perform(action)

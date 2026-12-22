@@ -182,9 +182,9 @@ Inject a short **developer instruction** into every agent (`--append-system-prom
 
 ### M9: Chaining
 
-A chain is an edge `source → target` with a template (default: `Output from {source}:\n\n{final_text}`). On `turnCompleted` from the source, `ChainRouter` sends the rendered template to the target. UI: side panel → "Send Output To" picks a target agent; a chain chip shows in both pane headers; edges persist. Guard: a hop counter in the forwarded message's metadata stops cycles after 5 hops.
+A chain is an edge `source → target` with a template (default: `Output from {source}:\n\n{final_text}`). On `turnCompleted` from the source, `ChainRouter` sends the rendered template to the target. UI: side panel → "Send Output To" picks a target agent; a chain chip shows in both pane headers; edges persist. There is no limit on chains, or on how long a cycle runs. Each forwarded output and each `send_message` carries how many passes in a row led to it, and a message from the user starts that count again. The chip of a chain in a cycle shows the count live ("12 passes") and has "Stop Loop", which removes the cycle's chains and stops the turns it started. Settings → Agents has an optional limit on passes, off by default, which covers chains and `send_message`.
 
-**Done when** a chain Opus agent → Codex agent forwards every finished turn automatically, a cycle A → B → A halts at the hop limit with a visible notice, and the chain survives relaunch.
+**Done when** a chain Opus agent → Codex agent forwards every finished turn automatically, a cycle A → B → A runs until "Stop Loop" with its passes counted on the chip, halts with a visible notice when Settings has a limit, and the chain survives relaunch.
 
 ### M10: Agent browser
 

@@ -392,6 +392,16 @@ private struct AgentSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("Limit how long agents pass work to each other", isOn: $settings.limitsPasses)
+                if settings.limitsPasses {
+                    Stepper("Stop after \(settings.maxPasses) \(settings.maxPasses == 1 ? "pass" : "passes")", value: $settings.maxPasses, in: 1...1000)
+                }
+            } footer: {
+                Text("Each output sent on, and each message from one agent to another, is a pass. A message from you starts the count again.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Default models") {
                 ForEach(HarnessKind.allCases, id: \.self) { kind in
                     DefaultModelRow(kind: kind)

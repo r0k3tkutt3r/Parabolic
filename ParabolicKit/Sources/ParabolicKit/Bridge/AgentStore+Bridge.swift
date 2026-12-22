@@ -27,6 +27,10 @@ extension AgentStore {
         case .sendMessage(let to, let text):
             let target = try agent(named: to)
             guard target !== caller else { throw BridgeError("\"\(to)\" is you.") }
+            guard mayPass(from: caller, to: target) else {
+                throw BridgeError("Not sent: agents have passed this on as many times in a row as the user allows. "
+                    + "End your turn, and say what is left to do.")
+            }
             try await caller.askToMessage(target, text)
             guard session(target.id) != nil else { throw BridgeError("\(target.record.name) is no longer in Parabolic.") }
             return target.deliver(text, from: caller)
@@ -110,9 +114,9 @@ extension AgentStore {
 }
 
 extension AgentSession {
-    /// Passes on the sender's hops, so agents that close a chained circle with a message of their own still halt.
+    /// Counts as a pass, as a chain does, so a circle that agents close with messages of their own counts too.
     @discardableResult
     func deliver(_ text: String, from sender: AgentSession) -> Bool {
-        deliver(AgentMessage(text: "[from \(sender.record.name)]: \(text)", hops: sender.hops))
+        deliver(AgentMessage(text: "[from \(sender.record.name)]: \(text)", hops: sender.hops + 1, sender: sender.id))
     }
 }

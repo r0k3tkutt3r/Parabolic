@@ -26,6 +26,9 @@ extension AgentStore {
         }
         paragraphs.append("Every turn \(sender) finishes from now on is sent to \(receiver). "
                           + "To stop, choose \(receiver) again in Send Output To, or use the arrow chip.")
+        if loop(through: Chain(source: source, target: target)) != nil {
+            paragraphs.append("This closes a loop: they keep passing work around, and using up your limits, until you choose Stop Loop on the arrow chip.")
+        }
         return ForwardingConfirmation(title: "Send \(sender)’s output to \(receiver)?",
                                       message: paragraphs.joined(separator: "\n\n"))
     }

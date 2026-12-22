@@ -168,6 +168,9 @@ final class AppSettings {
     var keepsDisplayOn: Bool { didSet { save(keepsDisplayOn, "keepsDisplayOn") } }
     /// What agents do when a usage limit stops them.
     var failover: FailoverPolicy { didSet { save(failover, "failover") } }
+    /// Stops agents that pass work to each other after `maxPasses` times in a row.
+    var limitsPasses: Bool { didSet { save(limitsPasses, "limitsPasses") } }
+    var maxPasses: Int { didSet { save(maxPasses, "maxPasses") } }
     var notifyOn: Set<AgentAlert.Kind> { didSet { save(notifyOn, "notifyOn") } }
     var notificationSound: Bool { didSet { save(notificationSound, "notificationSound") } }
 
@@ -197,6 +200,8 @@ final class AppSettings {
         keepsAwake = load("keepsAwake", true)
         keepsDisplayOn = load("keepsDisplayOn", false)
         failover = load("failover", .off)
+        limitsPasses = load("limitsPasses", false)
+        maxPasses = load("maxPasses", 20)
         notifyOn = load("notifyOn", Set(AgentAlert.Kind.allCases))
         notificationSound = load("notificationSound", true)
         NSApplication.shared.appearance = appearance.nsAppearance

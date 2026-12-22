@@ -53,8 +53,13 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored private var awaitingTurnEnd = false
     /// Messages sent during a turn that can't be steered, which start the next one; nil while turns can.
     @ObservationIgnored var held: [UserInput]?
-    /// How many chains in a row led to the current turn, or to the last one between turns.
-    @ObservationIgnored private(set) var hops = 0
+    /// How many passes between agents led to the current turn, or to the last one between turns; 0
+    /// when the user had a part in it.
+    var hops = 0
+    /// The agents whose messages started that turn.
+    var senders: Set<AgentID> = []
+    /// When that turn started, or the user joined it.
+    private(set) var turnStart = Date.distantPast
     @ObservationIgnored let permissions = BridgePermissions()
     /// Mode switches the harness hasn't confirmed yet, oldest first.
     @ObservationIgnored private var unconfirmedModes: [PermissionMode] = []
@@ -126,9 +131,13 @@ public final class AgentSession: Identifiable {
     }
 
     /// `continuing` goes on with the task a usage limit stopped, rather than starting another.
-    func runTurn(canSteer: Bool = true, hops: Int = 0, continuing: Bool = false, _ call: @escaping @Sendable (any Harness) async throws -> Void) {
+    func runTurn(canSteer: Bool = true, hops: Int = 0, senders: Set<AgentID> = [], continuing: Bool = false,
+                 _ call: @escaping @Sendable (any Harness) async throws -> Void) {
         awaitingTurnEnd = true
         self.hops = hops
+        // Steering a turn, or going on with it, doesn't change who started it.
+        if !status.isMidTurn { self.senders = senders }
+        turnStart = .now
         if !continuing, record.hasSwitched != nil {
             record.hasSwitched = nil
             recordChanged()
@@ -153,7 +162,20 @@ public final class AgentSession: Identifiable {
         guard !messages.isEmpty else { return }
         // A turn the user had a part in starts the count again.
         let input = UserInput(joining: messages)
-        runTurn(hops: typed.isEmpty ? inbox.map(\.hops).max() ?? 0 : 0) { try await $0.send(input) }
+        let passed = typed.isEmpty ? inbox : []
+        runTurn(hops: passed.map(\.hops).max() ?? 0, senders: Set(passed.compactMap(\.sender))) { try await $0.send(input) }
+    }
+
+    /// Ends the turn these agents started, and drops what they still have waiting here.
+    func stopWork(from senders: Set<AgentID>) {
+        if let inbox = record.inbox {
+            let kept = inbox.filter { !($0.sender.map(senders.contains) ?? false) }
+            if kept != inbox {
+                record.inbox = kept.isEmpty ? nil : kept
+                recordChanged()
+            }
+        }
+        if status.isMidTurn, !self.senders.isDisjoint(with: senders) { interrupt() }
     }
 
     func note(_ text: String) { ingest(.notice(text)) }
@@ -526,6 +548,8 @@ public final class AgentStore {
     @ObservationIgnored public var preferredModel: (@MainActor (HarnessKind) -> String?)?
     /// What agents do when a usage limit stops them.
     @ObservationIgnored public var failoverPolicy: (@MainActor () -> FailoverPolicy)?
+    /// How many times in a row agents may pass work to each other without the user; nil is no limit.
+    @ObservationIgnored public var passLimit: (@MainActor () -> Int?)?
     @ObservationIgnored var modelOptions: @MainActor (HarnessKind) async -> [ModelOption] = {
         await ModelCatalog.shared.loadedOptions(for: $0)
     }
@@ -643,6 +667,33 @@ public final class AgentStore {
     public func chain(_ source: AgentID, to target: AgentID) { rewire { $0.connect(source, to: target) } }
     public func unchain(_ source: AgentID, from target: AgentID) { rewire { $0.disconnect(source, from: target) } }
 
+    /// The circle a chain is part of, if it is; its other links can be messages agents send by themselves.
+    public func loop(through chain: Chain) -> ChainLoop? {
+        let messages = sessions.flatMap { session in session.senders.map { (from: $0, to: session.id) } }
+        let agents = router.circle(through: chain, messages: messages)
+        guard let latest = sessions.filter({ agents.contains($0.id) }).max(by: { $0.turnStart < $1.turnStart }) else { return nil }
+        return ChainLoop(agents: agents, passes: latest.hops)
+    }
+
+    /// Removes the chains inside the loop and stops the turns it started.
+    public func stop(_ loop: ChainLoop) {
+        // First, so nothing that ends now is passed on.
+        rewire { router in
+            for chain in router.chains where loop.agents.contains(chain.source) && loop.agents.contains(chain.target) {
+                router.disconnect(chain.source, from: chain.target)
+            }
+        }
+        for session in sessions where loop.agents.contains(session.id) { session.stopWork(from: loop.agents) }
+    }
+
+    /// Whether `agent` may pass its work on to `target`; says so in its transcript if not.
+    func mayPass(from agent: AgentSession, to target: AgentSession) -> Bool {
+        guard let limit = passLimit?(), agent.hops >= limit else { return true }
+        agent.note("Not sent on to \(target.record.name): agents have passed this on \(limit) \(limit == 1 ? "time" : "times"), the limit in "
+                   + "Settings > Agents. Your next message starts the count again.")
+        return false
+    }
+
     private func rewire(_ change: (inout ChainRouter) -> Void) {
         var updated = router
         change(&updated)
@@ -660,14 +711,8 @@ public final class AgentStore {
     private func sendOn(_ turn: TurnSummary, of source: AgentSession) {
         if !turn.interrupted { usage.unblock(source.record.harness) }
         for route in router.routes(for: turn, of: source.id, named: source.record.name, hops: source.hops) {
-            switch route {
-            case .forward(let message, let target):
-                session(target)?.deliver(message)
-            case .halted(let target):
-                guard let target = session(target) else { continue }
-                source.note("Not sent on to \(target.record.name): this chain stops after \(ChainRouter.maxHops) hops. "
-                            + "Your next message starts the count again.")
-            }
+            guard let target = session(route.target), mayPass(from: source, to: target) else { continue }
+            target.deliver(route.message)
         }
     }
 

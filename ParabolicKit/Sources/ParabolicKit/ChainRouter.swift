@@ -30,12 +30,14 @@ public struct Chain: Codable, Hashable, Sendable {
 /// A message from another agent, waiting in or on its way to an agent's inbox.
 struct AgentMessage: Codable, Hashable, Sendable {
     let text: String
-    /// How many chains in a row led to this message; 0 when a person's message did.
+    /// How many times in a row agents have passed work on, counting this one, since a person's message.
     let hops: Int
+    /// nil in an inbox saved before senders were kept.
+    let sender: AgentID?
 
-    init(text: String, hops: Int) { self.text = text; self.hops = hops }
+    init(text: String, hops: Int, sender: AgentID? = nil) { self.text = text; self.hops = hops; self.sender = sender }
 
-    private enum CodingKeys: CodingKey { case text, hops }
+    private enum CodingKeys: CodingKey { case text, hops, sender }
 
     /// Before chains, an inbox held plain strings.
     init(from decoder: any Decoder) throws {
@@ -43,19 +45,24 @@ struct AgentMessage: Codable, Hashable, Sendable {
             self.init(text: text, hops: 0)
         } else {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            self.init(text: try fields.decode(String.self, forKey: .text), hops: try fields.decode(Int.self, forKey: .hops))
+            self.init(text: try fields.decode(String.self, forKey: .text), hops: try fields.decode(Int.self, forKey: .hops),
+                      sender: try fields.decodeIfPresent(AgentID.self, forKey: .sender))
         }
     }
 }
 
+/// Agents whose work comes back around to them.
+public struct ChainLoop: Hashable, Sendable {
+    public let agents: Set<AgentID>
+    /// How many times in a row they have passed work on since a person's last message.
+    public let passes: Int
+}
+
 /// The chains between agents, and where a finished turn goes next.
 struct ChainRouter: Equatable, Sendable {
-    /// Keeps agents chained in a circle from passing one request around forever.
-    static let maxHops = 5
-
-    enum Route: Equatable, Sendable {
-        case forward(AgentMessage, to: AgentID)
-        case halted(target: AgentID)
+    struct Route: Equatable, Sendable {
+        let message: AgentMessage
+        let target: AgentID
     }
 
     private(set) var chains: [Chain] = []
@@ -75,14 +82,29 @@ struct ChainRouter: Equatable, Sendable {
         chains.removeAll { !exists($0.source) || !exists($0.target) }
     }
 
-    /// Where a turn that `hops` chains led to goes when it finishes. A turn that was stopped, or
+    /// The agents on a circle that runs through `chain`, or none. `messages` are links between agents
+    /// that write to each other without a chain.
+    func circle(through chain: Chain, messages: [(from: AgentID, to: AgentID)]) -> Set<AgentID> {
+        let links = chains.map { (from: $0.source, to: $0.target) } + messages
+        func reached(from start: AgentID, along links: [(from: AgentID, to: AgentID)]) -> Set<AgentID> {
+            var found: Set = [start], next = [start]
+            while let agent = next.popLast() {
+                next += links.compactMap { $0.from == agent && found.insert($0.to).inserted ? $0.to : nil }
+            }
+            return found
+        }
+        let after = reached(from: chain.target, along: links)
+        guard after.contains(chain.source) else { return [] }
+        return after.intersection(reached(from: chain.source, along: links.map { (from: $0.to, to: $0.from) }))
+    }
+
+    /// Where a turn that came of `hops` passes goes when it finishes. A turn that was stopped, or
     /// that ended without a word, has nothing to send on.
     func routes(for turn: TurnSummary, of source: AgentID, named name: String, hops: Int) -> [Route] {
         guard !turn.interrupted, !turn.finalText.allSatisfy(\.isWhitespace) else { return [] }
         return chains.filter { $0.source == source }.map { chain in
-            guard hops < Self.maxHops else { return .halted(target: chain.target) }
             let text = chain.render(source: name, finalText: turn.finalText)
-            return .forward(AgentMessage(text: text, hops: hops + 1), to: chain.target)
+            return Route(message: AgentMessage(text: text, hops: hops + 1, sender: source), target: chain.target)
         }
     }
 }

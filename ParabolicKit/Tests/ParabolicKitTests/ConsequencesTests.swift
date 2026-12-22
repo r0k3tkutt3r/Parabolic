@@ -21,6 +21,13 @@ import Testing
         #expect(store.chains.isEmpty, "asking turns nothing on")
     }
 
+    @Test func closingALoopSaysItRunsUntilStopped() throws {
+        let (store, a) = try agents(["p", "p"])
+        #expect(store.forwardingConfirmation(from: a[1].id, to: a[0].id)?.message.contains("loop") == false)
+        store.chain(a[0].id, to: a[1].id)
+        #expect(store.forwardingConfirmation(from: a[1].id, to: a[0].id)?.message.contains("until you choose Stop Loop") == true)
+    }
+
     @Test func crossingProjectsWithTheSameFolderNameSaysWhichIsWhich() throws {
         let (store, a) = try agents(["acme/api", "other/api"])
         let message = try #require(store.forwardingConfirmation(from: a[0].id, to: a[1].id)).message
