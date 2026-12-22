@@ -24,6 +24,11 @@ public struct LimitWait: Hashable, Codable, Sendable {
     public let until: Date
     /// What the user typed since the limit, to go along when the task goes on.
     var unsent: [UserInput]
+    /// The turn's `hops` and `senders`, which nothing else keeps over a relaunch.
+    var hops: Int?
+    var senders: Set<AgentID>?
+    /// The limit has reset, but another agent started the turn, so it goes on only at the user's word.
+    var isReady: Bool?
 }
 
 enum Failover {

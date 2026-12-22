@@ -69,6 +69,7 @@ import Testing
         let states: [AgentDisplayState] = [
             .idle, .working(.thinking), .needs(.permission, count: 1), .needs(.question, count: 1),
             .needs(.plan, count: 1), .finished, .failed(cause: nil), .waitingForReset(until: nil),
+            .readyToContinue,
         ]
         #expect(Set(states.map(\.symbol)).count == states.count)
     }

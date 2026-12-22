@@ -59,6 +59,7 @@ struct AgentView: View {
                     TodoChecklist(todos: session.transcript.todos)
                         .transition(.opacity)
                 }
+                if session.canContinue { ContinueBar(proceed: { session.continueTurn() }) }
                 if let setAside = draft.setAside {
                     SetAsideBar(setAside: setAside,
                                 restore: { draft.restoreSetAside() },
@@ -165,6 +166,34 @@ private struct PendingRewind {
     let row: String
     let attachments: [Attachment]
     let explanation: String
+}
+
+/// Asks whether a turn another agent started goes on now that its usage limit has reset.
+private struct ContinueBar: View {
+    let proceed: () -> Void
+    @Environment(\.theme) private var theme
+    @Environment(\.chrome) private var chrome
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "play.circle")
+                .foregroundStyle(theme[.textSecondary])
+                .accessibilityHidden(true)
+            Text("The usage limit has reset")
+                .foregroundStyle(theme[.textSecondary])
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button("Continue", action: proceed)
+                .buttonStyle(.bordered)
+                .help("Go on with the turn another agent started")
+        }
+        .font(chrome.status)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(theme[.surface], in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme[.cardStroke]))
+        .composerColumn()
+    }
 }
 
 /// Offers back what a rewind pushed out of the message box.

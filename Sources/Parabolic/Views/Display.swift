@@ -212,7 +212,7 @@ extension AgentDisplayState {
         switch self {
         case .idle: .statusIdle
         case .working, .waitingForReset: .statusWorking
-        case .needs: .statusAwaiting
+        case .needs, .readyToContinue: .statusAwaiting
         case .finished: .statusFinished
         case .failed: .statusError
         }

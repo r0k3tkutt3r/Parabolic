@@ -182,9 +182,9 @@ Inject a short **developer instruction** into every agent (`--append-system-prom
 
 ### M9: Chaining
 
-A chain is an edge `source → target` with a template (default: `Output from {source}:\n\n{final_text}`). On `turnCompleted` from the source, `ChainRouter` sends the rendered template to the target. UI: side panel → "Send Output To" picks a target agent; a chain chip shows in both pane headers; edges persist. There is no limit on chains, or on how long a cycle runs. Each forwarded output and each `send_message` carries how many passes in a row led to it, and a message from the user starts that count again. The chip of a chain in a cycle shows the count live ("12 passes") and has "Stop Loop", which removes the cycle's chains and stops the turns it started. Settings → Agents has an optional limit on passes, off by default, which covers chains and `send_message`.
+A chain is an edge `source → target` with a template (default: `Output from {source}:\n\n{final_text}`). On `turnCompleted` from the source, `ChainRouter` sends the rendered template to the target. UI: side panel → "Send Output To" picks a target agent; a chain chip shows in both pane headers; edges persist. There is no limit on chains, or on how long a cycle runs. Each forwarded output and each `send_message` carries how many passes in a row led to it, and a message from the user starts that count again. The chip of a chain in a cycle shows the count live ("12 passes") and has "Stop Loop", which removes the cycle's chains and stops the turns it started. Settings → Agents has an optional limit on passes, off by default, which covers chains and `send_message`. A turn that another agent started and a usage limit stopped doesn't go on by itself after the reset: it says so and waits for Continue, or for a message from the user.
 
-**Done when** a chain Opus agent → Codex agent forwards every finished turn automatically, a cycle A → B → A runs until "Stop Loop" with its passes counted on the chip, halts with a visible notice when Settings has a limit, and the chain survives relaunch.
+**Done when** a chain Opus agent → Codex agent forwards every finished turn automatically, a cycle A → B → A runs until "Stop Loop" with its passes counted on the chip, halts with a visible notice when Settings has a limit, and the chain survives relaunch; and a chained turn waiting out a usage limit goes on after the reset only when the user chooses Continue.
 
 ### M10: Agent browser
 
@@ -255,7 +255,7 @@ When an agent's turn stops on a usage limit, the task continues on the other har
 - **Detect**: a limit signal triggers a switch; any other `turnFailed` stays failed. Codex reports `usageLimitExceeded`. Claude's limit-reached shape is uncaptured (every fixture shows `status: "allowed"`) and can't be forced, so build the rest against an injected limit, add Claude detection once a real one is captured, and state in the milestone commit whether it is in.
 - **Hand off**: a session can't be resumed across harnesses. `Failover` starts a new session on the other harness in the same pane and folder, using that harness's default model and the closest permission mode that is no looser than the current one. The first message is built from our normalized event log, since the limited CLI can't summarize itself: the original request, recent messages, the todo list, and files changed.
 - **Continuity**: the pane keeps one transcript, with a divider naming the switch and why.
-- **Both exhausted**: wait for the earliest reset (from `UsageStore`), then resume. Switch only to a harness whose window has reset.
+- **Both exhausted**: wait for the earliest reset (from `UsageStore`), then resume, except a turn another agent started, which waits for the user's Continue (M9). Switch only to a harness whose window has reset.
 
 **Done when**, with limits and their reset times injected from a debug menu: an agent limited mid-task finishes it on the other harness in the same pane; in Ping-pong a second limit switches it back; and with both limited it waits, then resumes unprompted at the earlier reset.
 

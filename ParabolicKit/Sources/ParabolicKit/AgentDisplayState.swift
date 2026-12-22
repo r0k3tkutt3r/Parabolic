@@ -12,16 +12,19 @@ public enum AgentDisplayState: Hashable, Sendable {
     /// The last turn failed. `cause` is its first line.
     case failed(cause: String?)
     case waitingForReset(until: Date?)
+    /// The limit has reset, and the turn waits for the user's Continue.
+    case readyToContinue
 
     static let maxCauseLength = 60
 
-    public init(transcript: Transcript, hasUnseenResult: Bool = false, waitingUntil: Date? = nil, verb: String? = nil) {
+    public init(transcript: Transcript, hasUnseenResult: Bool = false, waitingUntil: Date? = nil,
+                canContinue: Bool = false, verb: String? = nil) {
         // Only a waiting turn can hold requests, and finding them reads every row.
         let pending = transcript.status == .awaitingApproval ? transcript.pendingRequests : []
         if let first = pending.first {
             self = .needs(first.kind, count: pending.count)
         } else if transcript.status == .waitingForReset {
-            self = .waitingForReset(until: waitingUntil)
+            self = canContinue ? .readyToContinue : .waitingForReset(until: waitingUntil)
         } else if let activity = transcript.activity {
             self = .working(activity, verb: verb)
         } else {
@@ -46,6 +49,7 @@ public enum AgentDisplayState: Hashable, Sendable {
         case .waitingForReset(let until):
             until.map { "Waiting for reset, \($0.formatted(.dateTime.weekday(.abbreviated).hour().minute()))" }
                 ?? "Waiting for reset"
+        case .readyToContinue: "Continue?"
         }
     }
 
@@ -61,11 +65,15 @@ public enum AgentDisplayState: Hashable, Sendable {
         case .finished: "checkmark.circle.fill"
         case .failed: "exclamationmark.circle.fill"
         case .waitingForReset: "clock.fill"
+        case .readyToContinue: "play.circle.fill"
         }
     }
 
     public var needsInput: Bool {
-        if case .needs = self { true } else { false }
+        switch self {
+        case .needs, .readyToContinue: true
+        default: false
+        }
     }
 
     private static func clamped(_ text: String) -> String {
@@ -108,7 +116,7 @@ extension AgentSession {
     /// `verb` stands in for "Thinking", "Reading" and the rest while it works.
     public func displayState(verb: String? = nil) -> AgentDisplayState {
         AgentDisplayState(transcript: transcript, hasUnseenResult: hasUnseenResult,
-                          waitingUntil: record.wait?.until, verb: verb)
+                          waitingUntil: record.wait?.until, canContinue: canContinue, verb: verb)
     }
 
     /// A turn ended out of sight, and nothing since has started or asked for anything.

@@ -237,6 +237,55 @@ import Testing
         #expect(next.claude.all.first?.calls.withLock { $0.starts.first?.resume?.id } == "held")
     }
 
+    /// An agent stopped mid-turn on a turn another agent started, with both harnesses out.
+    private func limitedOnAnothersTurn(_ pair: Pair, resettingIn seconds: TimeInterval) async -> AgentSession {
+        let agent = pair.agent()
+        agent.deliver(AgentMessage(text: "[from Claude 9]: go", hops: 1))
+        await eventually({ agent.record.sessionID == "held" }, "Claude works")
+        pair.store.usage.block(.codex, until: .now + 60)
+        pair.store.injectLimit(on: .claude, until: .now + seconds)
+        return agent
+    }
+
+    @Test func aTurnAnotherAgentStartedWaitsForTheUserAfterTheReset() async throws {
+        let pair = try Pair()
+        let agent = await limitedOnAnothersTurn(pair, resettingIn: 0.1)
+        #expect(!agent.canContinue && pair.store.hasWorkingAgent)
+        await eventually({ agent.canContinue }, "it asks after the reset")
+        #expect(agent.displayState() == .readyToContinue && agent.displayState().needsInput)
+        #expect(!pair.store.hasWorkingAgent, "the Mac may sleep")
+        #expect(sends(pair.claude).count == 1)
+        await agent.disconnect()
+
+        let next = try Pair(root: pair.root)
+        let again = try #require(next.store.session(agent.id))
+        next.store.releaseInboxes()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(again.canContinue && sends(next.claude).isEmpty, "a relaunch doesn't go on by itself either")
+        again.continueTurn()
+        await eventually({ sends(next.claude).count == 1 }, "the user's word does")
+        #expect(sends(next.claude)[0].contains("has reset"))
+        #expect(again.status == .working && again.record.wait == nil)
+    }
+
+    @Test(arguments: [true, false]) func aMessageFromTheUserLetsAnAgentsTurnGoOn(whileWaiting: Bool) async throws {
+        let pair = try Pair()
+        let agent = await limitedOnAnothersTurn(pair, resettingIn: 0.15)
+        if !whileWaiting { await eventually({ agent.canContinue }, "it asks") }
+        agent.send("go on")
+        await eventually({ sends(pair.claude).count == 2 }, "it goes on")
+        #expect(sends(pair.claude)[1].hasSuffix("go on"))
+        #expect(agent.hops == 0)
+    }
+
+    @Test func stoppingEndsAHeldTurn() async throws {
+        let pair = try Pair()
+        let agent = await limitedOnAnothersTurn(pair, resettingIn: 0.05)
+        await eventually({ agent.canContinue }, "it asks")
+        agent.interrupt()
+        #expect(agent.status == .idle && !agent.canContinue)
+    }
+
     @Test(arguments: ["stop", "clear", "off"]) func theUserCanEndAWait(how: String) async throws {
         let pair = try Pair()
         let agent = pair.agent()

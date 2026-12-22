@@ -32,6 +32,25 @@ extension AgentSession {
         return true
     }
 
+    /// The limit that stopped another agent's turn has reset, and the user decides whether it goes on.
+    public var canContinue: Bool { record.wait?.isReady == true }
+
+    /// Goes on with a turn another agent started, which from here on is the user's.
+    public func continueTurn() {
+        guard canContinue else { return }
+        joinWait()
+        // With the setting now off, the user's word still counts.
+        if context.step(record) == .stop { resume() } else { goOn() }
+    }
+
+    /// Makes the waiting turn the user's, so it goes on by itself.
+    func joinWait() {
+        hops = 0
+        record.wait?.hops = 0
+        record.wait?.isReady = nil
+        recordChanged()
+    }
+
     /// Goes on with a wait that quitting cut short.
     func continueWaiting() {
         guard status == .waitingForReset, failover == nil else { return }
@@ -39,7 +58,9 @@ extension AgentSession {
     }
 
     private func goOn() {
-        switch context.step(record) {
+        let step = context.step(record)
+        if case .run = step, record.wait != nil, hops > 0 { return holdForUser() }
+        switch step {
         case .stop:
             giveUp("Continuing past usage limits is off, so this task stopped.")
         case .run(record.harness):
@@ -51,13 +72,21 @@ extension AgentSession {
         }
     }
 
+    private func holdForUser() {
+        guard !canContinue else { return }
+        record.wait?.isReady = true
+        recordChanged()
+        ingest(.notice("The usage limit has reset. Another agent started this turn, so it goes on when you choose Continue."))
+    }
+
     private func wait(until reset: Date) {
         if record.wait?.until != reset {
-            record.wait = LimitWait(until: reset, unsent: held ?? [])
+            record.wait = LimitWait(until: reset, unsent: held ?? [], hops: hops, senders: senders)
             recordChanged()
         }
         if status != .waitingForReset {
-            ingest(.notice("Waiting for a usage limit to reset at \(reset.formatted(date: .abbreviated, time: .shortened)), then going on."))
+            let then = hops > 0 ? "Another agent started this turn, so it then waits for you to continue it." : "Then it goes on."
+            ingest(.notice("Waiting for a usage limit to reset at \(reset.formatted(date: .abbreviated, time: .shortened)). \(then)"))
             ingest(.status(.waitingForReset))
         }
         failover = Task { [weak self] in

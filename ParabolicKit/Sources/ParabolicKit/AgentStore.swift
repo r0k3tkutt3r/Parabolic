@@ -92,6 +92,8 @@ public final class AgentSession: Identifiable {
         abandonTurn("Interrupted: Parabolic quit during this turn.", notify: false)
         if let wait = record.wait {
             held = wait.unsent
+            hops = wait.hops ?? 0
+            senders = wait.senders ?? []
             if status != .waitingForReset { ingest(.status(.waitingForReset)) }
         } else if status == .waitingForReset {
             ingest(.status(.idle))
@@ -107,7 +109,7 @@ public final class AgentSession: Identifiable {
             held?.append(input)
             if record.wait != nil {
                 record.wait?.unsent.append(input)
-                recordChanged()
+                if canContinue { continueTurn() } else { joinWait() }
             }
         } else {
             runTurn { try await $0.send(input) }
@@ -647,8 +649,10 @@ public final class AgentStore {
     }
 
     /// An agent waiting for a usage limit to reset still has work to do. One waiting for the user's
-    /// approval or answer doesn't until they reply.
-    public var hasWorkingAgent: Bool { sessions.contains { $0.status == .working || $0.status == .waitingForReset } }
+    /// approval, answer or Continue doesn't until they reply.
+    public var hasWorkingAgent: Bool {
+        sessions.contains { $0.status == .working || $0.status == .waitingForReset && !$0.canContinue }
+    }
 
     public func session(_ id: AgentID) -> AgentSession? { sessions.first { $0.id == id } }
 
