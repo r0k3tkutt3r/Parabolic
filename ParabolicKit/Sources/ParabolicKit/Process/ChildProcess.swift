@@ -16,8 +16,9 @@ struct ChildProcess: Sendable {
         var description: String { "could not launch \(executable): \(String(cString: strerror(code)))" }
     }
 
+    /// `leadsSession` gives it a session of its own as well, for `ProcessTree` to find its jobs by.
     static func spawn(executable: String, arguments: [String], environment: [String: String],
-                      directory: URL) throws -> ChildProcess {
+                      directory: URL, leadsSession: Bool = false) throws -> ChildProcess {
         let input = try makePipe(), output = try makePipe(), errors = try makePipe()
 
         var actions = posix_spawn_file_actions_t(nil as OpaquePointer?)
@@ -32,7 +33,9 @@ struct ChildProcess: Sendable {
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         // CLOEXEC_DEFAULT: the child inherits only the three dup2'd descriptors.
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK))
+        // A new session's leader leads a group too, and may not be moved to another.
+        let leads = leadsSession ? POSIX_SPAWN_SETSID : POSIX_SPAWN_SETPGROUP
+        posix_spawnattr_setflags(&attributes, Int16(leads | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK))
         posix_spawnattr_setpgroup(&attributes, 0)
         var noSignals = sigset_t()
         sigemptyset(&noSignals)
@@ -205,17 +208,21 @@ enum LoginEnvironment {
         return env
     }
 
-    /// Runs `shell` in a process group of its own and parses what `command` printed, or returns nil
-    /// if it failed or overran `timeout`. Reading stops once the shell exits, and the group is then
-    /// killed: a background job an rc file started would otherwise hold stdout open forever.
+    /// Runs `shell` in a session of its own and parses what `command` printed, or returns nil if it
+    /// failed or overran `timeout`. Reading stops once the shell exits, and any background job an rc
+    /// file started is then killed. A daemon it left behind on purpose, such as `ssh-agent`, stays:
+    /// the variables may point at it.
     static func capture(shell: String, arguments: [String], environment: [String: String],
                         timeout: Duration) -> [String: String]? {
         let home = FileManager.default.homeDirectoryForCurrentUser
         guard let child = try? ChildProcess.spawn(executable: shell, arguments: arguments,
-                                                  environment: environment, directory: home) else { return nil }
+                                                  environment: environment, directory: home,
+                                                  leadsSession: true) else { return nil }
+        // Before anything reaps the shell and frees its pid.
+        let leader = ProcessTree.entry(for: child.pid)
         try? child.stdin.close()
         defer {
-            child.signalGroup(SIGKILL)
+            if let leader { ProcessTree.end(under: [leader], grace: .zero) }
             var status: Int32 = 0
             while waitpid(child.pid, &status, 0) == -1 && errno == EINTR {}
         }
