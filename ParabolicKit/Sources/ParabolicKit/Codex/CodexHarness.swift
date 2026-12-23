@@ -130,7 +130,7 @@ actor CodexHarness: Harness {
     /// Adds the bridge to the MCP servers the user has configured: the dotted key merges with them,
     /// where an `mcp_servers` object would replace them.
     static func overrides(_ bridge: BridgeAccess) -> JSONValue {
-        let asking = BridgeTool.allCases.filter(\.needsApproval).map { ($0.rawValue, ["approval_mode": "prompt"] as JSONValue) }
+        let asking = bridge.tools.filter(\.needsApproval).map { ($0.rawValue, ["approval_mode": "prompt"] as JSONValue) }
         return ["mcp_servers.\(BridgeTool.server)": [
             "command": .string(bridge.shim), "env": .object(bridge.environment.mapValues(JSONValue.string)),
             "tool_timeout_sec": .number(BridgeAccess.patience / .seconds(1)),

@@ -53,10 +53,22 @@ public struct Workspace: Identifiable, Hashable, Codable, Sendable {
     public init(id: UUID = UUID(), folder: URL) { self.id = id; self.folder = folder }
 }
 
+/// Who chose an agent's name, which decides who may change it.
+public enum NameSource: String, Codable, Sendable {
+    /// Parabolic, as in "Claude 5".
+    case automatic
+    case agent
+    case user
+}
+
 /// What persists in workspaces.json for one agent.
 public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     public let id: AgentID
-    public var name: String
+    public private(set) var name: String
+    /// nil only in a record saved before agents could name themselves, until the store has loaded it.
+    public private(set) var nameSource: NameSource?
+    /// What the agent was called before in this conversation: other agents may still write to these.
+    private(set) var earlierNames: [String]?
     public var harness: HarnessKind
     public var model: String
     public var workspaceID: UUID
@@ -83,10 +95,37 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     /// The current task has already moved to another harness.
     var hasSwitched: Bool?
 
-    public init(id: AgentID = AgentID(), name: String, harness: HarnessKind, model: String,
+    public init(id: AgentID = AgentID(), name: String, nameSource: NameSource = .user, harness: HarnessKind, model: String,
                 workspaceID: UUID, sessionID: String? = nil, createdAt: Date = .now) {
-        self.id = id; self.name = name; self.harness = harness; self.model = model
+        self.id = id; self.name = name; self.nameSource = nameSource; self.harness = harness; self.model = model
         self.workspaceID = workspaceID; self.sessionID = sessionID; self.createdAt = createdAt
+    }
+
+    /// Works out who named an agent whose record doesn't say.
+    mutating func settleNameSource() {
+        guard nameSource == nil else { return }
+        nameSource = HarnessKind.allCases.contains { $0.number(inAutomaticName: name) != nil } ? .automatic : .user
+    }
+
+    mutating func rename(to name: String, by source: NameSource) {
+        if name != self.name { earlierNames = (earlierNames ?? []).filter { $0 != name } + [self.name] }
+        self.name = name
+        nameSource = source
+    }
+
+    /// For when the conversation is over. A name the agent gave it stays until the next one gets its own.
+    mutating func forgetNames() {
+        earlierNames = nil
+        if nameSource == .agent { nameSource = .automatic }
+    }
+}
+
+extension HarnessKind {
+    func automaticName(_ number: Int) -> String { "\(displayName) \(number)" }
+
+    /// The 5 of "Claude 5"; nil for a name Parabolic wouldn't have made up.
+    func number(inAutomaticName name: String) -> Int? {
+        name.split(separator: " ").last.flatMap { Int($0) }.flatMap { automaticName($0) == name ? $0 : nil }
     }
 }
 

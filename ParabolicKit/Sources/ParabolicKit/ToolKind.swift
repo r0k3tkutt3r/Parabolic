@@ -25,6 +25,7 @@ public enum ToolKind: Hashable, Sendable {
             case .sendMessage: return .send
             case .openPane: return .pane
             case .spawnAgent: return .spawnAgent
+            case .renameSession: return .edit
             case .browserNavigate, .browserRead, .browserSnapshot: return .browser
             case .browserClick: return .click
             case .browserType: return .type

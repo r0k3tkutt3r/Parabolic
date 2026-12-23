@@ -211,6 +211,7 @@ public final class AgentSession: Identifiable {
         if !transcript.items.isEmpty { ingest(.left(record.harness, model: record.model)) }
         record.sessionID = nil
         record.branch = nil
+        record.forgetNames()
         // Before the save, which keeps it.
         hasUnseenResult = false
         recordChanged()
@@ -310,12 +311,14 @@ public final class AgentSession: Identifiable {
         }
     }
 
-    public func rename(_ name: String) {
+    /// The user's own choice holds even when it's the name the agent already has.
+    public func rename(_ name: String, by source: NameSource = .user) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != record.name else { return }
-        record.name = name
+        let isNew = name != record.name
+        guard !name.isEmpty, isNew || source != record.nameSource else { return }
+        record.rename(to: name, by: source)
         recordChanged()
-        guard let connection else { return }
+        guard isNew, let connection else { return }
         enqueue(on: connection) { try await connection.harness.perform(.rename(name)) }
     }
 
@@ -570,6 +573,8 @@ public final class AgentStore {
     @ObservationIgnored public var limitDisplay: (@MainActor () -> LimitDisplay)?
     /// How many times in a row agents may pass work to each other without the user; nil is no limit.
     @ObservationIgnored public var passLimit: (@MainActor () -> Int?)?
+    /// Whether agents may name their own conversations; they may when this is nil.
+    @ObservationIgnored public var letsAgentsRename: (@MainActor () -> Bool)?
     @ObservationIgnored var modelOptions: @MainActor (HarnessKind) async -> [ModelOption] = {
         await ModelCatalog.shared.loadedOptions(for: $0)
     }
@@ -600,7 +605,9 @@ public final class AgentStore {
         if let saved, snapshot == nil { try? saved.write(to: root.appending(path: "workspaces.unreadable.json")) }
         workspaces = snapshot?.workspaces ?? []
         sessions = (snapshot?.agents ?? []).compactMap { record in
-            workspaces.first { $0.id == record.workspaceID }.map { makeSession(record, folder: $0.folder) }
+            var record = record
+            record.settleNameSource()
+            return workspaces.first { $0.id == record.workspaceID }.map { makeSession(record, folder: $0.folder) }
         }
         layout = snapshot?.layout ?? PaneLayout()
         layout.keepAgents { id in sessions.contains { $0.id == id } }
@@ -792,14 +799,14 @@ public final class AgentStore {
         return workspace
     }
 
-    /// `replaying` seeds the agent's history, as if it had already run those events.
+    /// `nameSource` is who chose `name`. `replaying` seeds the agent's history, as if it had already run those events.
     @discardableResult
-    public func createAgent(harness: HarnessKind, model: String, folder: URL, name: String? = nil,
+    public func createAgent(harness: HarnessKind, model: String, folder: URL, name: String? = nil, nameSource: NameSource = .user,
                             permissionMode: PermissionMode = .default,
                             replaying events: [AgentEvent] = []) -> AgentSession {
         let workspace = addWorkspace(folder: folder)
-        var record = AgentRecord(name: name ?? nextName(for: harness), harness: harness, model: model,
-                                 workspaceID: workspace.id)
+        var record = AgentRecord(name: name ?? nextName(for: harness), nameSource: name == nil ? .automatic : nameSource,
+                                 harness: harness, model: model, workspaceID: workspace.id)
         // Another agent's mode can be one this harness doesn't have.
         if permissionMode != .default, harness.permissionModes.contains(permissionMode) { record.permissionMode = permissionMode }
         let log = EventLog(url: sessionsDir.appending(path: "\(record.id).jsonl"))
@@ -815,7 +822,9 @@ public final class AgentStore {
     public func fork(_ id: AgentID) -> AgentSession? {
         guard let source = session(id), !source.status.isMidTurn else { return nil }
         let forked = createAgent(harness: source.record.harness, model: source.record.model, folder: source.folder,
-                                 name: "\(source.record.name) (fork)", permissionMode: source.permissionMode,
+                                 name: "\(source.record.name) (fork)",
+                                 nameSource: source.record.nameSource == .user ? .user : .automatic,
+                                 permissionMode: source.permissionMode,
                                  replaying: source.log.read())
         forked.record.effort = source.record.effort
         forked.record.fastMode = source.record.fastMode
@@ -893,13 +902,11 @@ public final class AgentStore {
         return preferredModel?(harness) ?? fallback.id
     }
 
-    /// "Claude 3" when Claude 1 and 2 exist; never reuses a number still on screen.
+    /// "Claude 3" when Claude 1 and 2 exist. Never reuses a number still on screen, or one an agent had
+    /// earlier in its conversation, since messages for that agent may still use it.
     private func nextName(for kind: HarnessKind) -> String {
-        let prefix = kind.displayName + " "
-        let taken = sessions.compactMap { s in
-            s.record.name.hasPrefix(prefix) ? Int(s.record.name.dropFirst(prefix.count)) : nil
-        }
-        return prefix + String((taken.max() ?? 0) + 1)
+        let taken = sessions.flatMap { [$0.record.name] + ($0.record.earlierNames ?? []) }.compactMap(kind.number(inAutomaticName:))
+        return kind.automaticName((taken.max() ?? 0) + 1)
     }
 
     private func save() {

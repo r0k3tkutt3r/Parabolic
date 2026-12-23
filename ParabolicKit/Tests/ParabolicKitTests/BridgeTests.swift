@@ -105,7 +105,7 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         #expect(hello?["protocolVersion"] == "2025-06-18")
         #expect(hello?["capabilities"]?["tools"] != nil)
         guard case .array(let tools)? = try await shim.request("tools/list")?["tools"] else { Issue.record("no tools"); return }
-        #expect(tools.compactMap { $0["name"]?.string } == ["list_agents", "send_message", "read_transcript", "open_pane", "spawn_agent",
+        #expect(tools.compactMap { $0["name"]?.string } == ["list_agents", "send_message", "read_transcript", "open_pane", "spawn_agent", "rename_session",
                                                            "browser_navigate", "browser_read", "browser_snapshot", "browser_click",
                                                            "browser_type", "browser_eval", "browser_screenshot"])
         #expect(try await shim.request("resources/list")?["code"] == .number(-32601))
@@ -322,7 +322,7 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         #expect(codex?["tool_timeout_sec"] == .number(86_400))
         #expect(server?["env"]?["PARABOLIC_AGENT_ID"] == .string(agent.id.description))
         #expect(value("--allowedTools") == "mcp__parabolic__list_agents,mcp__parabolic__send_message,"
-                + "mcp__parabolic__read_transcript,mcp__parabolic__open_pane,"
+                + "mcp__parabolic__read_transcript,mcp__parabolic__open_pane,mcp__parabolic__rename_session,"
                 + "mcp__parabolic__browser_navigate,mcp__parabolic__browser_read,mcp__parabolic__browser_snapshot,"
                 + "mcp__parabolic__browser_click,mcp__parabolic__browser_type,mcp__parabolic__browser_eval,"
                 + "mcp__parabolic__browser_screenshot,Read(/\(BrowserAction.screenshots(of: agent.id).path)/**)",
@@ -374,6 +374,160 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         app.store.shutdown()
         #expect(!FileManager.default.fileExists(atPath: path))
         app.close()
+    }
+}
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AgentNameTests {
+    private func rename(_ agent: AgentSession, _ name: String, in app: Bridged) async throws -> String {
+        try await app.store.perform(BridgeCall(tool: "rename_session", arguments: ["name": .string(name)]), for: agent.id)
+    }
+
+    private func reopened(_ agent: AgentSession, in app: Bridged) throws -> AgentSession {
+        try #require(AgentStore(root: app.root, makeHarness: app.fakes.make).session(agent.id))
+    }
+
+    @Test func anAgentNamesItselfAndItsSessionWithoutACard() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent()
+        agent.send("long")
+        let shim = try app.shim(for: agent)
+        #expect(try await shim.call(.renameSession, ["name": "Fix login redirect"]) == "This conversation is now named \"Fix login redirect\".")
+        #expect(agent.record.name == "Fix login redirect")
+        #expect(agent.status == .working, "nothing to approve")
+        await eventually({ app.fakes.all.first?.calls.withLock { $0.actions } == [.rename("Fix login redirect")] }, "the harness hears it")
+        #expect(try await shim.call(.renameSession, ["name": "Write docs"]) == "This conversation is now named \"Write docs\".",
+                "it may change its own name")
+        #expect(try reopened(agent, in: app).record.nameSource == .agent)
+        await shim.hangUp()
+    }
+
+    @Test(arguments: ["Mine", "Claude 1"]) func anAgentCantReplaceANameTheUserTyped(name: String) async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent()
+        agent.rename(name)
+        #expect(try await rename(agent, "Other", in: app) == "The user named this agent \"\(name)\", so it keeps that name.")
+        #expect(agent.record.name == name)
+        #expect(try reopened(agent, in: app).record.nameSource == .user)
+        agent.clear()
+        #expect(agent.record.nameSource == .user, "clearing doesn't undo the user's choice")
+    }
+
+    @Test func theUserCanReplaceAnAgentsName() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent()
+        _ = try await rename(agent, "Fix login", in: app)
+        agent.rename("Fix login")
+        #expect(agent.record.nameSource == .user, "keeping the agent's name makes it the user's")
+    }
+
+    @Test(arguments: [("Claude 5", NameSource.automatic), ("Codex 12", .automatic), ("Claude", .user), ("Claude 5 (fork)", .user),
+                      ("Claude five", .user), ("Parser work", .user), ("Claude 05", .user)])
+    func aRecordFromBeforeNamesHadASource(name: String, source: NameSource) throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent()
+        agent.rename(name)
+        let file = app.root.appending(path: "workspaces.json")
+        var saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var agents = try #require(saved["agents"] as? [[String: Any]])
+        #expect(agents[0].removeValue(forKey: "nameSource") as? String == "user")
+        agents[0]["earlierNames"] = nil
+        saved["agents"] = agents
+        try JSONSerialization.data(withJSONObject: saved).write(to: file)
+        #expect(try reopened(agent, in: app).record.nameSource == source)
+    }
+
+    @Test func clearingLetsTheNextTaskNameTheAgent() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent(), other = app.agent()
+        _ = try await rename(agent, "Fix login", in: app)
+        agent.clear()
+        #expect(agent.record.name == "Fix login" && agent.record.nameSource == .automatic, "the old name stays until then")
+        _ = try await rename(agent, "Add tests", in: app)
+        #expect(try await app.store.perform(.sendMessage(to: "Fix login", text: "hi"), for: other.id) == "Delivered to Add tests.")
+        await #expect(throws: BridgeError.self, "a name from before the clear is gone") {
+            try await app.store.perform(.sendMessage(to: "Claude 1", text: "hi"), for: other.id)
+        }
+    }
+
+    @Test func aForkIsNamedByItsOwnAgentUnlessTheUserNamedTheSource() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent()
+        #expect(app.store.fork(agent.id)?.record.nameSource == .automatic)
+        _ = try await rename(agent, "Fix login", in: app)
+        let fork = try #require(app.store.fork(agent.id))
+        #expect(fork.record.name == "Fix login (fork)" && fork.record.nameSource == .automatic)
+        #expect(try await rename(fork, "Try OAuth", in: app) == "This conversation is now named \"Try OAuth\".")
+        agent.rename("Mine")
+        #expect(app.store.fork(agent.id)?.record.nameSource == .user)
+    }
+
+    @Test func aNameIsOneShortLineThatNoOtherAgentHas() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let first = app.agent(), second = app.agent(), third = app.agent()
+        _ = try await rename(first, "  Fix\nlogin   redirect ", in: app)
+        #expect(first.record.name == "Fix login redirect")
+        #expect(try await rename(second, "fix login redirect", in: app) == "This conversation is now named \"fix login redirect 2\".")
+        #expect(try await rename(third, "Fix login redirect", in: app) == "This conversation is now named \"Fix login redirect 3\".")
+        #expect(try await rename(third, "Claude 1", in: app) == "This conversation is now named \"Claude 1 2\".",
+                "messages to Claude 1 are still the first agent's")
+        _ = try await rename(first, String(repeating: "a", count: 39) + " bcd", in: app)
+        #expect(first.record.name == String(repeating: "a", count: 39), "cut at 40, with no space left at the end")
+        await #expect(throws: BridgeError("rename_session needs `name`.")) { _ = try await rename(first, " \n ", in: app) }
+    }
+
+    @Test func aMessageToAnEarlierNameStillArrives() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let sender = app.agent(), target = app.agent()
+        for name in ["Fix login", "Add tests"] { _ = try await rename(target, name, in: app) }
+        let relaunched = AgentStore(root: app.root, makeHarness: app.fakes.make)
+        for name in ["claude 2", "Fix login", "Add tests"] {
+            #expect(try await relaunched.perform(.sendMessage(to: name, text: "hi"), for: sender.id).contains("Add tests"))
+        }
+        #expect(app.agent().record.name == "Claude 3", "a new agent doesn't take a name still in use")
+        relaunched.shutdown()
+    }
+
+    @Test func aCurrentNameWinsAndASharedEarlierOneNeedsAnID() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let sender = app.agent(), first = app.agent(), second = app.agent()
+        first.rename("Shared")
+        first.rename("One")
+        second.rename("Shared")
+        #expect(try await app.store.perform(.sendMessage(to: "Shared", text: "hi"), for: sender.id) == "Delivered to Shared.")
+        #expect(await userTexts(second) == ["[from Claude 1]: hi"])
+        second.rename("Two")
+        await #expect(throws: BridgeError("2 agents are named \"Shared\". Use an id from list_agents.")) {
+            try await app.store.perform(.sendMessage(to: "Shared", text: "hi"), for: sender.id)
+        }
+    }
+
+    @Test func turnedOffNewConnectionsDontHearOfItAndOldOnesAreRefused() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let agent = app.agent()
+        let before = try #require(app.store.bridgeAccess(for: agent.record))
+        #expect(before.instructions.contains("Name this conversation"))
+
+        app.store.letsAgentsRename = { false }
+        let access = try #require(app.store.bridgeAccess(for: agent.record))
+        #expect(!access.instructions.contains("Name this conversation") && !access.instructions.contains("rename_session"))
+        let config = AgentConfig(agentID: agent.id, folder: app.folder, model: "haiku", resume: nil, bridge: access)
+        #expect(!ClaudeHarness.arguments(for: config).contains { $0.contains("rename_session") })
+        let shim = try app.shim(for: agent)
+        #expect(try await shim.request("tools/list")?.compactText.contains("rename_session") == false)
+        #expect(try await shim.call(.renameSession, ["name": "Fix login"])
+                == "failed: The user doesn't let agents name their conversations, so this one stays \"Claude 1\".")
+        #expect(agent.record.name == "Claude 1")
+        await shim.hangUp()
     }
 }
 

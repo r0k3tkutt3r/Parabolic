@@ -58,7 +58,7 @@ import Testing
         ("Compact", .compact), ("Review", .review), ("CustomTool", .generic),
         ("mcp__parabolic__send_message", .send), ("mcp__parabolic__spawn_agent", .spawnAgent),
         ("mcp__parabolic__list_agents", .conversation), ("mcp__parabolic__read_transcript", .conversation),
-        ("mcp__parabolic__open_pane", .pane),
+        ("mcp__parabolic__open_pane", .pane), ("mcp__parabolic__rename_session", .edit),
         ("mcp__parabolic__browser_navigate", .browser), ("mcp__parabolic__browser_read", .browser),
         ("mcp__parabolic__browser_snapshot", .browser), ("mcp__parabolic__browser_click", .click),
         ("mcp__parabolic__browser_type", .type), ("mcp__parabolic__browser_eval", .evaluate),

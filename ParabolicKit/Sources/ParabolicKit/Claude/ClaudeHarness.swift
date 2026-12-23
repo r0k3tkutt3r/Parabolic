@@ -65,7 +65,7 @@ public actor ClaudeHarness: Harness {
     /// The last rule lets it look at its browser's screenshots, which are outside its folder. A rule's
     /// absolute path starts with two slashes.
     private static func allowedTools(for bridge: BridgeAccess) -> [String] {
-        BridgeTool.allCases.filter { !$0.needsApproval }.map(\.qualifiedName)
+        bridge.tools.filter { !$0.needsApproval }.map(\.qualifiedName)
             + ["Read(/\(BrowserAction.screenshots(of: bridge.agent).path)/**)"]
     }
 

@@ -434,6 +434,7 @@ enum ToolSummary {
         case .readTranscript: joined("agent")
         case .openPane: joined("kind", "agent", "url")
         case .spawnAgent: joined("harness", "prompt")
+        case .renameSession: joined("name")
         case .browserNavigate: joined("url")
         case .browserRead, .browserSnapshot, .browserScreenshot: ""
         case .browserClick: input["ref"].map { "[\($0.string ?? $0.compactText)]" } ?? ""

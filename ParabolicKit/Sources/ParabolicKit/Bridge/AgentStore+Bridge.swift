@@ -4,7 +4,8 @@ extension AgentStore {
     /// Starts the bridge. Agents whose harness starts after this can reach it; `shim` is the
     /// `parabolic-mcp` executable they launch.
     public func openBridge(shim: URL) throws {
-        let server = try BridgeServer(path: root.appending(path: "bridge.sock").path) { [weak self] caller, tool, arguments async throws(BridgeError) in
+        let server = try BridgeServer(path: root.appending(path: "bridge.sock").path,
+                                      tools: { [weak self] in await self?.offeredTools ?? [] }) { [weak self] caller, tool, arguments async throws(BridgeError) in
             let call = try BridgeCall(tool: tool, arguments: arguments)
             guard let self else { throw BridgeError("Parabolic is quitting.") }
             return try await self.perform(call, for: caller)
@@ -15,8 +16,11 @@ extension AgentStore {
     }
 
     func bridgeAccess(for agent: AgentRecord) -> BridgeAccess? {
-        bridge.map { BridgeAccess(shim: $0.shim.path, socket: $0.server.path, agent: agent.id, agentName: agent.name) }
+        bridge.map { BridgeAccess(shim: $0.shim.path, socket: $0.server.path, agent: agent.id, agentName: agent.name, tools: offeredTools) }
     }
+
+    private var mayAgentsRename: Bool { letsAgentsRename?() ?? true }
+    private var offeredTools: [BridgeTool] { BridgeTool.allCases.filter { $0 != .renameSession || mayAgentsRename } }
 
     /// Does what an agent asked and returns what to tell it.
     func perform(_ call: BridgeCall, for callerID: AgentID) async throws(BridgeError) -> String {
@@ -55,7 +59,32 @@ extension AgentStore {
             return try await browse(caller.id, action)
         case .spawnAgent(let harness, let model, let folder, let prompt):
             return try await spawn(harness, model: model, folder: folder, prompt: prompt, for: caller)
+        case .renameSession(let name):
+            return try rename(caller, to: name)
         }
+    }
+
+    private static let longestAgentName = 40
+
+    /// Names an agent as it asked, or as near to that as keeps every agent's name its own.
+    private func rename(_ caller: AgentSession, to asked: String) throws(BridgeError) -> String {
+        guard mayAgentsRename else {
+            throw BridgeError("The user doesn't let agents name their conversations, so this one stays \"\(caller.record.name)\".")
+        }
+        guard caller.record.nameSource != .user else {
+            return "The user named this agent \"\(caller.record.name)\", so it keeps that name."
+        }
+        let line = asked.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let wanted = line.prefix(Self.longestAgentName).trimmingCharacters(in: .whitespaces)
+        // An earlier name counts too: taking it would take the messages still sent to it.
+        let others = sessions.filter { $0 !== caller }.flatMap { [$0.record.name] + ($0.record.earlierNames ?? []) }
+        var name = wanted, number = 1
+        while others.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+            number += 1
+            name = "\(wanted) \(number)"
+        }
+        caller.rename(name, by: .agent)
+        return "This conversation is now named \"\(name)\"."
     }
 
     private func spawn(_ harness: HarnessKind, model: String?, folder: String?, prompt: String,
@@ -96,7 +125,9 @@ extension AgentStore {
 
     private func agent(named name: String) throws(BridgeError) -> AgentSession {
         if let exact = sessions.first(where: { $0.id.description == name.lowercased() }) { return exact }
-        let matches = sessions.filter { $0.record.name.caseInsensitiveCompare(name) == .orderedSame }
+        func isName(_ other: String) -> Bool { other.caseInsensitiveCompare(name) == .orderedSame }
+        var matches = sessions.filter { isName($0.record.name) }
+        if matches.isEmpty { matches = sessions.filter { $0.record.earlierNames?.contains(where: isName) == true } }
         if matches.count == 1 { return matches[0] }
         throw BridgeError(matches.isEmpty ? "No agent is named \"\(name)\". list_agents shows them all."
             : "\(matches.count) agents are named \"\(name)\". Use an id from list_agents.")

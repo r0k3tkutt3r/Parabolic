@@ -3,6 +3,8 @@ import Foundation
 
 /// The MCP side of one agent's connection: JSON-RPC requests in, responses out.
 struct MCPSession: Sendable {
+    /// The tools to offer.
+    let tools: @Sendable () async -> [BridgeTool]
     /// Runs a tool and returns the text to show the agent; what it throws goes to the agent as a failed call.
     let call: @Sendable (_ tool: String, _ arguments: JSONValue) async throws(BridgeError) -> String
 
@@ -22,7 +24,7 @@ struct MCPSession: Sendable {
         case "ping":
             return Self.result(.object([:]), id: id)
         case "tools/list":
-            return Self.result(["tools": .array(BridgeTool.allCases.map(\.definition))], id: id)
+            return Self.result(["tools": .array(await tools().map(\.definition))], id: id)
         case "tools/call":
             guard let tool = params["name"]?.string else { return Self.error(-32602, "tools/call needs a name", id: id) }
             do throws(BridgeError) {
@@ -56,7 +58,7 @@ final class BridgeServer: Sendable {
     let path: String
     private let source: any DispatchSourceRead
 
-    init(path: String, handler: @escaping Handler) throws {
+    init(path: String, tools: @escaping @Sendable () async -> [BridgeTool], handler: @escaping Handler) throws {
         self.path = path
         let listener = try Self.listen(at: path)
         let source = DispatchSource.makeReadSource(fileDescriptor: listener, queue: DispatchQueue(label: "Bridge.accept"))
@@ -66,7 +68,7 @@ final class BridgeServer: Sendable {
             // Writing to an agent that died must fail, not kill the app with SIGPIPE.
             var on: Int32 = 1
             setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            Task { await Self.serve(FileHandle(fileDescriptor: connection, closeOnDealloc: true), handler) }
+            Task { await Self.serve(FileHandle(fileDescriptor: connection, closeOnDealloc: true), tools, handler) }
         }
         source.setCancelHandler { close(listener) }
         source.activate()
@@ -109,7 +111,8 @@ final class BridgeServer: Sendable {
         return listener
     }
 
-    private static func serve(_ connection: FileHandle, _ handler: @escaping Handler) async {
+    private static func serve(_ connection: FileHandle, _ tools: @escaping @Sendable () async -> [BridgeTool],
+                              _ handler: @escaping Handler) async {
         let reader = PipeReader(connection)
         defer { reader.close() }
         var lines = LineSplitter()
@@ -118,7 +121,7 @@ final class BridgeServer: Sendable {
             for line in lines.split(chunk) {
                 guard let agent else {
                     guard let caller = UUID(uuidString: line).map(AgentID.init) else { return }
-                    agent = AgentConnection(connection, MCPSession { tool, arguments async throws(BridgeError) in
+                    agent = AgentConnection(connection, MCPSession(tools: tools) { tool, arguments async throws(BridgeError) in
                         try await handler(caller, tool, arguments)
                     })
                     continue
