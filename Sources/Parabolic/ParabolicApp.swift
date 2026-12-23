@@ -61,7 +61,10 @@ struct ParabolicApp: App {
                 .environment(settings)
                 .environment(themes)
                 .environment(commands)
+                // A Settings scene ignores windowResizability.
+                .background(WindowReader { $0.styleMask.insert(.resizable) })
         }
+        .defaultSize(width: 780, height: 600)
     }
 }
 
