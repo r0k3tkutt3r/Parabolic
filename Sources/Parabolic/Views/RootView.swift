@@ -7,6 +7,7 @@ struct RootView: View {
     @Environment(\.theme) private var theme
     @Environment(AppSettings.self) private var settings
     @State private var rename = RenameDraft()
+    @State private var startRequest: StartRequest?
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var windowWidth: CGFloat = 0
     @State private var sidebarWidth: CGFloat = 0
@@ -74,6 +75,9 @@ struct RootView: View {
         .onChange(of: store.shownPanel) { old, new in explainsPanel = old == nil && new != nil && panelYields }
         .environment(\.requestRename, RenameRequest { startRename($0) })
         .renameAlert($rename)
+        .environment(\.requestStart, StartRequestAction { startRequest = $0 })
+        .sheet(item: $startRequest) { StartSheet(request: $0, store: store, settings: settings) }
+        .focusedSceneValue(\.startWhenFinished, StartWhenFinishedAction { startRequest = StartRequest(source: $0) })
         .focusedSceneValue(\.renameAgent, RenameAgentAction { id in if let session = store.session(id) { startRename(session) } })
         .focusedSceneValue(\.newAgent, NewAgentAction { startNewChat(in: nil) })
         .focusedSceneValue(store)

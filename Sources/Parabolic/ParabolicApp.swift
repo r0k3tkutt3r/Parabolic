@@ -159,6 +159,7 @@ private struct PaneCommands: View {
     let mainStore: AgentStore
     @FocusedValue(AgentStore.self) private var store
     @FocusedValue(\.renameAgent) private var renameAgent
+    @FocusedValue(\.startWhenFinished) private var startWhenFinished
 
     var body: some View {
         Divider()
@@ -204,6 +205,8 @@ private struct PaneCommands: View {
             if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
         }
         .disabled(store?.availability(of: .sendOutput).isAvailable != true)
+        Button("When This Finishes…") { if let agent = store?.layout.focusedAgent { startWhenFinished?.perform(agent) } }
+            .disabled(startWhenFinished == nil || store?.availability(of: .startWhenFinished).isAvailable != true)
     }
 
     /// A split that isn't possible says why in its title.

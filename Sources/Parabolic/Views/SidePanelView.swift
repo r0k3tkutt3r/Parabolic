@@ -69,6 +69,7 @@ private struct PanelHeader: View {
 private struct ToolList: View {
     @Environment(AgentStore.self) private var store
     @Environment(\.requestRename) private var requestRename
+    @Environment(\.requestStart) private var requestStart
 
     var body: some View {
         if let subject {
@@ -133,6 +134,11 @@ private struct ToolList: View {
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
+                }
+                row(.startWhenFinished) {
+                    Button { if let agent { requestStart(after: agent.id) } } label: {
+                        ToolRow(title: "When This Finishes…", symbol: "clock")
+                    }
                 }
                 row(.rename) {
                     Button { if let agent { requestRename(agent) } } label: {
