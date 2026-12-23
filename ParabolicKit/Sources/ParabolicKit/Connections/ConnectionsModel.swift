@@ -414,6 +414,12 @@ extension Connection {
         scope == .account ? URL(string: "https://claude.ai/settings/connectors") : nil
     }
 
+    /// What an opened row leaves out.
+    public var argumentsNote: String? {
+        guard case .stdio = transport, scope != .builtIn else { return nil }
+        return "Its arguments aren't shown, because they can hold secrets."
+    }
+
     public var removalWarning: String {
         let base = "\(name) is removed from \(harness.displayName)'s \(scope.label.lowercased()) scope."
         return scope == .project ? "\(base) That file is in the project, so your team may share it." : base

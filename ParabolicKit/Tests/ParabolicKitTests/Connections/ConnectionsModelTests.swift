@@ -209,5 +209,14 @@ private func plugin(_ name: String, installed: Bool) -> ConnectionPlugin {
         let server = Connection(harness: .claude, name: "a", scope: .project, transport: .other("x"),
                                 status: .off, tools: nil, secretNames: [])
         #expect(server.removalWarning.contains("team may share"))
+        #expect(server.argumentsNote == nil)
+    }
+
+    @Test func aCommandsRowSaysItsArgumentsAreLeftOut() throws {
+        let config: JSONValue = ["command": "npx", "args": .array(["--token", "s3cret"])]
+        let server = Connection(harness: .claude, name: "a", scope: .user, transport: .init(config: config, fallback: "x"),
+                                status: .connected, tools: nil, secretNames: [])
+        #expect(server.argumentsNote == "Its arguments aren't shown, because they can hold secrets.")
+        #expect(!String(reflecting: server).contains("s3cret"))
     }
 }

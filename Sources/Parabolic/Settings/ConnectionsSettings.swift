@@ -272,6 +272,7 @@ private struct ConnectionsList: View {
             case .http(let url): field("Address", url.absoluteString)
             case .other(let raw): field("Transport", raw)
             }
+            if let arguments = server.argumentsNote { note(arguments) }
             ForEach(names, id: \.self) { field($0, "••••••") }
             if let tools = server.tools {
                 field("Tools (\(tools.count))", tools.isEmpty ? "None" : tools.joined(separator: ", "))
