@@ -43,6 +43,9 @@ struct ConnectionTests {
         #expect(lines[19]["type"] == "command_lifecycle")
         #expect(parser.parse(line: lines[19].compactText).isEmpty)
         #expect(!parser.parse(line: #"{"type":"future_event"}"#).isEmpty)
+        // A mod's own words for the user, which the CLI shows as a dim line under its name.
+        let log = parser.parse(line: lines[20].compactText)
+        #expect(log == [.notice("example: Hello from a mod.")])
     }
 
     @Test func claudePluginCatalogAndApproval() throws {

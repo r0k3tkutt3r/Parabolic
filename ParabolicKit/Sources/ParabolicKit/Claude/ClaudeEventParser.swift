@@ -247,6 +247,10 @@ public struct ClaudeEventParser: Sendable {
             return events
         }
         if subtype == "status" { return status(line) }
+        if subtype == "ui_log", let log = try? JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8)),
+           let text = log["text"]?.string {
+            return [.notice([log["plugin"]?.string, text].compactMap(\.self).joined(separator: ": "))]
+        }
         if Self.ignoredSystemSubtypes.contains(subtype) || subtype.hasPrefix("hook_") { return [] }
         return [.unknown(type: "system/\(subtype)", raw: raw)]
     }
