@@ -519,11 +519,17 @@ private struct ServerSheet: View {
                 }
                 Section(form.secretsTitle) {
                     ForEach($form.secrets) { $secret in
-                        HStack {
-                            TextField("Name", text: $secret.name).labelsHidden().accessibilityLabel("Name")
-                            SecureField("Value", text: $secret.value, prompt: Text("Value"))
-                                .labelsHidden()
-                                .accessibilityLabel("Value of \(secret.name)")
+                        HStack(alignment: .bottom) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                caption(form.secretNameTitle).accessibilityHidden(true)
+                                TextField(form.secretNameTitle, text: $secret.name).labelsHidden()
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                caption("Value").accessibilityHidden(true)
+                                SecureField("Value", text: $secret.value)
+                                    .labelsHidden()
+                                    .accessibilityLabel("Value of \(secret.name)")
+                            }
                             Button { form.secrets.removeAll { $0.id == secret.id } } label: {
                                 Image(systemName: "minus.circle")
                             }

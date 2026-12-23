@@ -197,7 +197,9 @@ private func plugin(_ name: String, installed: Bool) -> ConnectionPlugin {
         form.secrets = [.init(name: "TOKEN", value: "s3cret"), .init()]
         let command = try form.draft(scope: .user).configuration(for: .claude)
         #expect(command["env"] == ["TOKEN": "s3cret"])
+        #expect(form.secretNameTitle == "Variable name")
         form.kind = .address
+        #expect(form.secretNameTitle == "Header name")
         form.address = "https://example.com/mcp"
         let address = try form.draft(scope: .user).configuration(for: .codex)
         #expect(address["http_headers"] == ["TOKEN": "s3cret"])

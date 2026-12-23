@@ -300,6 +300,8 @@ public struct ServerForm: Equatable, Sendable {
 
     public var secretsTitle: String { kind == .command ? "Environment" : "Headers" }
 
+    public var secretNameTitle: String { kind == .command ? "Variable name" : "Header name" }
+
     public var isComplete: Bool {
         !harnesses.isEmpty && !name.isEmpty
             && !(kind == .command ? commandLine : address).trimmingCharacters(in: .whitespaces).isEmpty
