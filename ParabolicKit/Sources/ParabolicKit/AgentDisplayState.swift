@@ -3,12 +3,14 @@ import Foundation
 /// The one thing an agent's sidebar row, pane header, toolbar and notification all say about it.
 /// `AgentStatus` is what's saved; this adds what's waiting on the user and how the last turn went.
 public enum AgentDisplayState: Hashable, Sendable {
-    case idle
+    /// No turn has run in this conversation.
+    case ready
     case working(AgentActivity, verb: String? = nil)
     /// Cards are waiting on the user; `kind` is the oldest one's.
     case needs(PendingRequest.Kind, count: Int)
-    /// A turn ended that the user hasn't looked at.
-    case finished
+    case finished(isUnseen: Bool)
+    /// The user interrupted the last turn.
+    case stopped
     /// The last turn failed. `cause` is its first line.
     case failed(cause: String?)
     case waitingForReset(until: Date?)
@@ -29,23 +31,30 @@ public enum AgentDisplayState: Hashable, Sendable {
             self = .working(activity, verb: verb)
         } else {
             switch transcript.lastTurnEnd {
-            case .failed(let message): self = .failed(cause: AgentAlert.firstLine(of: message).map(Self.clamped))
-            case .interrupted: self = .idle
-            case .finished, nil:
-                if transcript.status == .error { self = .failed(cause: nil) }
-                else { self = hasUnseenResult ? .finished : .idle }
+            case .failed(let message): self = .failed(cause: AgentAlert.firstLine(of: message))
+            case .interrupted: self = .stopped
+            case _ where transcript.status == .error: self = .failed(cause: nil)
+            case .finished: self = .finished(isUnseen: hasUnseenResult)
+            case nil: self = .ready
             }
         }
     }
 
     public var label: String {
+        guard case .failed(let cause?) = self, cause.count > Self.maxCauseLength else { return fullLabel }
+        return "Error: \(cause.prefix(Self.maxCauseLength - 1))…"
+    }
+
+    /// The label with a long cause left whole, for where there's room to read it.
+    public var fullLabel: String {
         switch self {
-        case .idle: "Idle"
+        case .ready: "Ready"
         case .working(let activity, let verb): activity.label(verb: verb) + "…"
-        case .needs(let kind, 1): kind.title
-        case .needs(let kind, let count): "\(count) requests · \(kind.title)"
+        case .needs(let kind, 1): kind.status
+        case .needs(let kind, let count): "\(kind.status) · \(count) requests"
         case .finished: "Finished"
-        case .failed(let cause): cause.map { "Failed: \($0)" } ?? "Failed"
+        case .stopped: "Stopped"
+        case .failed(let cause): cause.map { "Error: \($0)" } ?? "Error"
         case .waitingForReset(let until):
             until.map { "Waiting for reset, \($0.formatted(.dateTime.weekday(.abbreviated).hour().minute()))" }
                 ?? "Waiting for reset"
@@ -57,12 +66,13 @@ public enum AgentDisplayState: Hashable, Sendable {
     /// animated ring instead where there is room to.
     public var symbol: String {
         switch self {
-        case .idle: "circle"
+        case .ready: "circle"
         case .working: "circle.dotted"
         case .needs(.permission, _): "hand.raised.fill"
         case .needs(.question, _): "questionmark.bubble.fill"
         case .needs(.plan, _): "list.bullet.clipboard.fill"
         case .finished: "checkmark.circle.fill"
+        case .stopped: "stop.circle.fill"
         case .failed: "exclamationmark.circle.fill"
         case .waitingForReset: "clock.fill"
         case .readyToContinue: "play.circle.fill"
@@ -75,14 +85,18 @@ public enum AgentDisplayState: Hashable, Sendable {
         default: false
         }
     }
-
-    private static func clamped(_ text: String) -> String {
-        text.count <= maxCauseLength ? text : text.prefix(maxCauseLength - 1) + "…"
-    }
 }
 
 extension PendingRequest.Kind {
-    /// What the user is asked to do.
+    fileprivate var status: String {
+        switch self {
+        case .permission: "Needs permission"
+        case .question: "Needs an answer"
+        case .plan: "Plan needs review"
+        }
+    }
+
+    /// What a notification asks the user to do.
     public var title: String {
         switch self {
         case .permission: "Review permission"
@@ -98,13 +112,15 @@ extension Transcript {
         case failed(String)
     }
 
-    /// How the newest turn ended; nil when none has since the user's last message.
+    /// How the newest turn ended; nil when none has. The user's next message puts a failure behind,
+    /// but not a turn that ended: a command answered in place writes one without running another.
     var lastTurnEnd: TurnEnding? {
+        var writtenSince = false
         for item in items.reversed() {
             switch item {
-            case .failure(_, let message): return .failed(message)
+            case .failure(_, let message): return writtenSince ? nil : .failed(message)
             case .turnEnd(_, let summary): return summary.interrupted ? .interrupted : .finished
-            case .user: return nil
+            case .user: writtenSince = true
             default: continue
             }
         }
@@ -117,6 +133,19 @@ extension AgentSession {
     public func displayState(verb: String? = nil) -> AgentDisplayState {
         AgentDisplayState(transcript: transcript, hasUnseenResult: hasUnseenResult,
                           waitingUntil: record.wait?.until, canContinue: canContinue, verb: verb)
+    }
+
+    static let maxTooltipPromptLength = 500
+
+    /// The whole status, then what the agent was last asked, which tells agents apart by their work.
+    public var statusTooltip: String {
+        let asked = transcript.items.reversed().lazy.compactMap { item -> String? in
+            if case .user(_, let text, _) = item, !text.isEmpty { text } else { nil }
+        }.first
+        let prompt = asked.map {
+            $0.count <= Self.maxTooltipPromptLength ? $0 : $0.prefix(Self.maxTooltipPromptLength - 1) + "…"
+        }
+        return displayState().fullLabel + "\n" + (prompt ?? "\(record.model) · no messages yet")
     }
 
     /// A turn ended out of sight, and nothing since has started or asked for anything.

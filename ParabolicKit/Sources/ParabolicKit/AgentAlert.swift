@@ -44,9 +44,9 @@ public struct AgentAlert: Hashable, Sendable {
         self.kind = kind
         self.title = agentName
         self.folder = folder
-        // With several waiting, say the same as the sidebar does, which names the oldest.
+        // With several waiting, one detail would speak for all, so name only the oldest's kind.
         if kind == .approval, let first = pending.first, pending.count > 1 {
-            self.body = AgentDisplayState.needs(first.kind, count: pending.count).label
+            self.body = "\(pending.count) requests · \(first.kind.title)"
         } else {
             self.body = Self.clamped(body)
         }

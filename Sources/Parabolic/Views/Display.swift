@@ -218,10 +218,10 @@ extension HarnessKind {
 extension AgentDisplayState {
     var colorToken: ColorToken {
         switch self {
-        case .idle: .statusIdle
+        case .ready, .stopped, .finished(isUnseen: false): .textTertiary
         case .working, .waitingForReset: .statusWorking
         case .needs, .readyToContinue: .statusAwaiting
-        case .finished: .statusFinished
+        case .finished(isUnseen: true): .statusFinished
         case .failed: .statusError
         }
     }

@@ -23,15 +23,15 @@ extension AgentActivity {
         case .reasoning: "Reasoning"
         case .writing: "Writing"
         case .awaitingApproval: "Waiting for you"
-        case .tool(.reading): "Reading"
-        case .tool(.searching): "Searching"
+        case .tool(.reading): "Reading a file"
+        case .tool(.searching): "Searching files"
         case .tool(.browsing): "Searching the web"
-        case .tool(.editing): "Editing"
+        case .tool(.editing): "Editing a file"
         case .tool(.running): "Running a command"
         case .tool(.delegating): "Running a subagent"
         case .tool(.planning): "Planning"
         case .tool(.compacting): "Compacting"
-        case .tool(.other): "Calling a tool"
+        case .tool(.other): "Using a tool"
         }
     }
 }

@@ -104,6 +104,8 @@ struct AgentAvatar: View {
     let state: AgentDisplayState
     var isUnread = false
     var size: CGFloat = 28
+    /// Stands in for the state in the hover text, where a row has more to say.
+    var tooltip: String?
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
 
@@ -128,7 +130,7 @@ struct AgentAvatar: View {
             }
             .animation(motion.spring, value: state.symbol)
             .animation(motion.spring, value: isUnread)
-            .help(state.label)
+            .help(tooltip ?? state.fullLabel)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(isUnread ? "\(state.label), unread" : state.label)
     }
@@ -138,6 +140,7 @@ struct AgentAvatar: View {
 struct StateText: View {
     let state: AgentDisplayState
     let agent: AgentID
+    var tooltip: String?
     @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
@@ -146,17 +149,17 @@ struct StateText: View {
         if state.needsInput {
             Button { store.showRequest(of: agent) } label: { text.contentShape(.rect) }
                 .buttonStyle(.plain)
-                .help("Show what it's waiting for")
+                .help(tooltip ?? "Show what it's waiting for")
                 .accessibilityHint("Shows the request without answering it")
         } else {
-            text.help(state.label)
+            text.help(tooltip ?? state.fullLabel)
         }
     }
 
     private var text: some View {
         Text(state.label)
             .font(chrome.status)
-            .foregroundStyle(theme[state == .idle ? .textTertiary : state.colorToken])
+            .foregroundStyle(theme[state.colorToken])
             .lineLimit(1)
     }
 }

@@ -177,8 +177,9 @@ struct SidebarView: View {
     private func row(_ session: AgentSession) -> some View {
         let isSelected = selection == session.id
         return AgentRow(name: session.record.name, harness: session.record.harness,
-                        state: session.displayState(verb: session.activityVerb(enabled: settings.showsClaudeVerbs)),
-                        isUnread: session.hasUnreadDot, agent: session.id, prompt: lastPrompt(of: session))
+                        // No spinner verb: it doesn't say what the agent is doing.
+                        state: session.displayState(),
+                        isUnread: session.hasUnreadDot, agent: session.id, tooltip: session.statusTooltip)
             .overlay(alignment: .leading) {
                 if isSelected {
                     Capsule().fill(theme[.accent]).frame(width: 3).padding(.vertical, 4).offset(x: -7)
@@ -194,14 +195,6 @@ struct SidebarView: View {
                     pendingRemoval = session
                 }
             }
-    }
-
-    /// The last thing the user asked, so agents are told apart by their work rather than their names.
-    private func lastPrompt(of session: AgentSession) -> String {
-        for item in session.transcript.items.reversed() {
-            if case .user(_, let text, _) = item { return text }
-        }
-        return "\(session.record.model) · no messages yet"
     }
 
     private var rowSize: SidebarRowSize {
@@ -301,29 +294,24 @@ struct AgentRow: View {
     let state: AgentDisplayState
     var isUnread = false
     let agent: AgentID
-    /// What the second line says while the agent is idle.
-    let prompt: String
+    let tooltip: String
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
 
     var body: some View {
         HStack(spacing: 10) {
-            AgentAvatar(harness: harness, state: state, isUnread: isUnread, size: 26)
+            AgentAvatar(harness: harness, state: state, isUnread: isUnread, size: 26, tooltip: tooltip)
             VStack(alignment: .leading, spacing: Layout.metadataSpacing) {
                 Text(name)
                     .font(chrome.name)
                     .foregroundStyle(theme[.textPrimary])
                     .lineLimit(1)
-                if state == .idle {
-                    Text(prompt)
-                        .font(chrome.status)
-                        .foregroundStyle(theme[.textSecondary])
-                        .lineLimit(1)
-                } else {
-                    StateText(state: state, agent: agent)
-                }
+                StateText(state: state, agent: agent, tooltip: tooltip)
             }
         }
         .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+        .help(tooltip)
     }
 }

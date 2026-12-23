@@ -13,10 +13,13 @@ import Testing
     @Test func aWaitingAgentSaysWhatItWaitsFor() {
         let question = AgentEvent.questionAsked(TranscriptParityTests.question)
         let plan = AgentEvent.planProposed(ProposedPlan(id: "p", text: "# Plan", reply: .request))
-        #expect(state([.status(.working), permission]).label == "Review permission")
-        #expect(state([.status(.working), question]).label == "Answer question")
-        #expect(state([.status(.working), plan]).label == "Review plan")
-        #expect(state([.status(.working), question, permission, plan]).label == "3 requests · Answer question")
+        #expect(state([.status(.working), permission]).label == "Needs permission")
+        #expect(state([.status(.working), question]).label == "Needs an answer")
+        #expect(state([.status(.working), plan]).label == "Plan needs review")
+        #expect(state([.status(.working), question, permission, plan]).label == "Needs an answer · 3 requests")
+        let second = AgentEvent.approvalRequested(Approval(id: ApprovalID("b"), tool: "Bash", summary: "ls"))
+        let third = AgentEvent.approvalRequested(Approval(id: ApprovalID("c"), tool: "Bash", summary: "pwd"))
+        #expect(state([.status(.working), permission, second, third]).label == "Needs permission · 3 requests")
     }
 
     @Test func aRequestOutranksTheSpinnerAndAnUnseenResult() {
@@ -25,16 +28,28 @@ import Testing
         #expect(state(resolved) == .working(.thinking))
     }
 
-    @Test func anEndedTurnIsFinishedOnlyUntilItIsSeen() {
-        #expect(state([done, .status(.idle)], unseen: true) == .finished)
-        #expect(state([done, .status(.idle)]) == .idle)
-        #expect(state([]) == .idle)
+    @Test func anEndedTurnStaysFinishedAfterItIsSeen() {
+        #expect(state([done, .status(.idle)], unseen: true) == .finished(isUnseen: true))
+        #expect(state([done, .status(.idle)]) == .finished(isUnseen: false))
+        #expect(state([done, .status(.idle)]).label == "Finished")
+    }
+
+    @Test func aConversationWithNoTurnIsReady() {
+        #expect(state([]) == .ready)
+        #expect(state([]).label == "Ready")
+        #expect(state([done, .status(.idle), .cleared]) == .ready)
+    }
+
+    @Test func aMessageAnsweredInPlaceKeepsHowTheLastTurnEnded() {
+        let answered: [AgentEvent] = [.userMessage(id: "u", text: "/status"), .notice("Idle.")]
+        #expect(state([done, .status(.idle)] + answered) == .finished(isUnseen: false))
+        #expect(state(answered) == .ready)
     }
 
     @Test func aFailedTurnNeverReadsAsFinished() {
         let failed: [AgentEvent] = [.turnFailed("Rate limited\nretry in 5s"), .status(.idle)]
         #expect(state(failed, unseen: true) == .failed(cause: "Rate limited"))
-        #expect(state(failed, unseen: true).label == "Failed: Rate limited")
+        #expect(state(failed, unseen: true).label == "Error: Rate limited")
         #expect(state(failed) == .failed(cause: "Rate limited"), "seeing it doesn't fix it")
         #expect(state(failed + [.notice("Waiting.")]) == .failed(cause: "Rate limited"))
         #expect(state([.status(.error)], unseen: true) == .failed(cause: nil))
@@ -42,13 +57,27 @@ import Testing
 
     @Test func theNextMessagePutsAFailureBehind() {
         let again: [AgentEvent] = [.turnFailed("No"), .status(.idle), .userMessage(id: "u", text: "again")]
-        #expect(state(again) == .idle)
+        #expect(state(again) == .ready)
         #expect(state(again + [.status(.working)]) == .working(.thinking))
     }
 
-    @Test func aStoppedTurnIsIdle() {
+    @Test func aStoppedTurnSaysSo() {
         let stopped: [AgentEvent] = [.turnCompleted(TurnSummary(finalText: "Half", interrupted: true)), .status(.idle)]
-        #expect(state(stopped, unseen: true) == .idle)
+        #expect(state(stopped, unseen: true) == .stopped)
+        #expect(state(stopped).label == "Stopped")
+    }
+
+    @Test func aWorkingAgentNamesTheStep() {
+        let steps: [(AgentActivity, String)] = [
+            (.thinking, "Thinking…"), (.reasoning, "Reasoning…"), (.writing, "Writing…"),
+            (.tool(.reading), "Reading a file…"), (.tool(.searching), "Searching files…"),
+            (.tool(.browsing), "Searching the web…"), (.tool(.editing), "Editing a file…"),
+            (.tool(.running), "Running a command…"), (.tool(.delegating), "Running a subagent…"),
+            (.tool(.planning), "Planning…"), (.tool(.compacting), "Compacting…"), (.tool(.other), "Using a tool…"),
+        ]
+        for (activity, label) in steps {
+            #expect(AgentDisplayState.working(activity).label == label)
+        }
     }
 
     @Test func aWaitForAResetNamesIt() {
@@ -57,19 +86,72 @@ import Testing
         #expect(waiting == .waitingForReset(until: until))
         #expect(waiting.label.hasPrefix("Waiting for reset, "))
         #expect(state([.status(.waitingForReset)]).label == "Waiting for reset")
+        let held = AgentDisplayState(transcript: Transcript(replaying: [.status(.waitingForReset)]), canContinue: true)
+        #expect(held == .readyToContinue)
+        #expect(held.label == "Continue?")
     }
 
     @Test func aLongCauseIsClamped() {
-        let cause = state([.turnFailed(String(repeating: "x", count: 200))]).label
-        #expect(cause.count == "Failed: ".count + AgentDisplayState.maxCauseLength)
-        #expect(cause.hasSuffix("…"))
+        let long = String(repeating: "x", count: 200)
+        let failed = state([.turnFailed(long)])
+        #expect(failed.label.count == "Error: ".count + AgentDisplayState.maxCauseLength)
+        #expect(failed.label.hasSuffix("…"))
+        #expect(failed.fullLabel == "Error: \(long)")
+    }
+
+    @MainActor @Test func stoppedAndReadyOutliveARelaunch() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        func agent(_ events: [AgentEvent]) -> AgentSession {
+            store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"), replaying: events)
+        }
+        let asked = AgentEvent.userMessage(id: "u", text: "go")
+        let stopped = agent([asked, .turnCompleted(TurnSummary(finalText: "", interrupted: true))])
+        let cleared = agent([asked, done])
+        cleared.clear()
+
+        let reopened = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        #expect(reopened.session(stopped.id)?.displayState() == .stopped)
+        #expect(reopened.session(cleared.id)?.displayState() == .ready)
+    }
+
+    @MainActor @Test func seeingAFinishedAgentClearsItsDotAndKeepsTheWord() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let watched = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        let background = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        store.arrange { $0.show(watched.id) }
+        background.ingest(done)
+        #expect(background.hasUnreadDot && background.displayState() == .finished(isUnseen: true))
+
+        store.arrange { $0.show(background.id) }
+        #expect(!background.hasUnreadDot)
+        #expect(background.displayState().label == "Finished")
+    }
+
+    @MainActor @Test func theTooltipGivesTheWholeStatusThenTheLastPrompt() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        func agent(_ events: [AgentEvent]) -> AgentSession {
+            store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"), replaying: events)
+        }
+        #expect(agent([]).statusTooltip == "Ready\nhaiku · no messages yet")
+
+        let cause = String(repeating: "x", count: 200)
+        let failed = agent([.userMessage(id: "a", text: "first"), done,
+                            .userMessage(id: "b", text: "second"), .turnFailed(cause)])
+        #expect(failed.statusTooltip == "Error: \(cause)\nsecond")
+
+        let pasted = agent([.userMessage(id: "u", text: String(repeating: "y", count: 2000))])
+        let prompt = pasted.statusTooltip.split(separator: "\n").last ?? ""
+        #expect(prompt.count == AgentSession.maxTooltipPromptLength && prompt.hasSuffix("…"))
     }
 
     @Test func everyStateHasItsOwnSymbol() {
         let states: [AgentDisplayState] = [
-            .idle, .working(.thinking), .needs(.permission, count: 1), .needs(.question, count: 1),
-            .needs(.plan, count: 1), .finished, .failed(cause: nil), .waitingForReset(until: nil),
-            .readyToContinue,
+            .ready, .working(.thinking), .needs(.permission, count: 1), .needs(.question, count: 1),
+            .needs(.plan, count: 1), .finished(isUnseen: true), .stopped, .failed(cause: nil),
+            .waitingForReset(until: nil), .readyToContinue,
         ]
         #expect(Set(states.map(\.symbol)).count == states.count)
     }
