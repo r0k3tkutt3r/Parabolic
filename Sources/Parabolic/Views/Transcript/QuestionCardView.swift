@@ -32,13 +32,13 @@ private struct RecordedQuestion: View {
         DecisionRecord(symbol: symbol, label: label, title: title(entries)) {
             ForEach(entries, id: \.id) { entry in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.header)
+                    PlainLinkText(entry.header)
                         .font(chrome.caption.weight(.semibold))
                         .foregroundStyle(theme[.textSecondary])
-                    Text(entry.prompt)
+                    PlainLinkText(entry.prompt)
                         .font(type.secondary)
                         .foregroundStyle(theme[.textSecondary])
-                    Text(entry.answer ?? "No answer")
+                    PlainLinkText(entry.answer ?? "No answer")
                         .font(type.secondary.weight(.semibold))
                         .foregroundStyle(theme[entry.answer == nil ? .textTertiary : .textPrimary])
                 }
@@ -102,7 +102,8 @@ private struct PendingQuestionCard: View {
     private func itemView(_ item: Question.Item) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text(item.header)
+                PlainLinkText(item.header)
+                    .textSelection(.enabled)
                     .font(chrome.caption.weight(.semibold))
                     .foregroundStyle(theme[.textSecondary])
                     .padding(.horizontal, 8)
@@ -114,7 +115,8 @@ private struct PendingQuestionCard: View {
                         .foregroundStyle(theme[.textTertiary])
                 }
             }
-            Text(item.prompt)
+            PlainLinkText(item.prompt)
+                .textSelection(.enabled)
                 .font(type.body.weight(.semibold))
                 .foregroundStyle(theme[.textPrimary])
                 .fixedSize(horizontal: false, vertical: true)

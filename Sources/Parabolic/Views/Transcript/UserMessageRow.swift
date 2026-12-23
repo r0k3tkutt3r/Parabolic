@@ -24,7 +24,7 @@ struct UserMessageRow: View {
                 VStack(alignment: .trailing, spacing: Layout.metadataSpacing) {
                     if !attachments.isEmpty { AttachmentRow(attachments: attachments, alignment: .trailing) }
                     if !text.isEmpty {
-                        Text(text)
+                        PlainLinkText(text)
                             .font(type.body)
                             .lineSpacing(type.bodyLineSpacing)
                             .foregroundStyle(theme[.userBubbleText])

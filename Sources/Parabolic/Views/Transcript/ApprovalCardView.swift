@@ -49,7 +49,7 @@ private struct PendingApprovalCard: View {
         DecisionCard {
             DecisionHeader(symbol: approval.kind.symbol, title: "\(approval.tool) needs your permission",
                            line: approval.waitingLine)
-            MonospacedText(text: approval.request, maxHeight: 180)
+            ApprovalRequest(text: approval.request, maxHeight: 180)
                 .padding(10)
                 .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme[.cardStroke]))
@@ -82,7 +82,7 @@ private struct PendingApprovalCard: View {
                     Image(systemName: "exclamationmark.triangle")
                         .accessibilityHidden(true)
                 }
-                Text(grant.isBroad ? "Broad grant. \(grant.words)" : grant.words)
+                PlainLinkText(grant.isBroad ? "Broad grant. \(grant.words)" : grant.words)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -118,17 +118,41 @@ private struct RecordedApproval: View {
 
     var body: some View {
         DecisionRecord(symbol: approval.kind.symbol, label: label, title: "\(approval.tool)  \(approval.summary)", tint: tint) {
-            MonospacedText(text: approval.request, maxHeight: 360)
+            ApprovalRequest(text: approval.request, maxHeight: 360)
             if let note = approval.note {
                 ApprovalNote(text: note)
             }
             if let grant {
-                Text("Granted: \(grant.words)")
+                PlainLinkText("Granted: \(grant.words)")
                     .font(chrome.status)
                     .foregroundStyle(theme[.textPrimary])
                     .textSelection(.enabled)
             }
         }
+    }
+}
+
+/// Match MonospacedText's display limit and scrolling for long commands.
+private struct ApprovalRequest: View {
+    let text: String
+    let maxHeight: CGFloat
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var type
+
+    var body: some View {
+        let limit = 64_000
+        let shown = text.utf8.count > limit ? String(text.prefix(limit)) + "\n… truncated" : text
+        let label = PlainLinkText(shown)
+            .font(type.codeSmall)
+            .foregroundStyle(theme[.textPrimary])
+            .lineSpacing(2)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        ViewThatFits(in: .vertical) {
+            label
+            ScrollView { label }
+        }
+        .frame(maxHeight: maxHeight)
     }
 }
 
@@ -139,7 +163,7 @@ private struct ApprovalNote: View {
     @Environment(\.chrome) private var chrome
 
     var body: some View {
-        Text(text)
+        PlainLinkText(text)
             .font(chrome.status)
             .foregroundStyle(theme[.textSecondary])
             .fixedSize(horizontal: false, vertical: true)

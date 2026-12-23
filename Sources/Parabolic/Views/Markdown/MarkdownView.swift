@@ -84,23 +84,31 @@ private struct InlineText: View {
     init(_ text: AttributedString) { self.text = text }
 
     var body: some View {
-        Text(styled)
+        content
             .modifier(MatrixDecode(source: { String(text.characters) }))
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var styled: AttributedString {
+    @ViewBuilder private var content: some View {
+        let (text, hasLinks) = styled
+        if hasLinks {
+            LinkedText(text)
+        } else {
+            Text(text)
+        }
+    }
+
+    private var styled: (text: AttributedString, hasLinks: Bool) {
         var s = text
+        var hasLinks = false
         for run in text.runs {
             if run.inlinePresentationIntent?.contains(.code) == true {
                 s[run.range].font = type.codeFont
                 s[run.range].backgroundColor = theme[.inlineCode]
             }
-            if run.link != nil {
-                s[run.range].foregroundColor = theme[.accent]
-            }
+            if run.link != nil { hasLinks = true }
         }
-        return s
+        return (s, hasLinks)
     }
 }
 

@@ -21,6 +21,26 @@ enum MarkdownBlock: Hashable {
 }
 
 enum MarkdownParser {
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    /// Keep the original text, including any Markdown syntax in a prompt or command.
+    static func linkingURLs(in text: String) -> AttributedString? {
+        guard text.utf8.contains(UInt8(ascii: ":")),
+              text.contains("://") || text.range(of: "mailto:", options: .caseInsensitive) != nil,
+              let detector else { return nil }
+        var result = AttributedString(text)
+        var found = false
+        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            // The detector can supply a scheme for a bare domain. Check the literal destination.
+            guard let range = Range(match.range, in: text),
+                  let url = LinkPolicy.url(String(text[range])),
+                  let span = Range(range, in: result) else { continue }
+            result[span].link = url
+            found = true
+        }
+        return found ? result : nil
+    }
+
     static func blocks(from text: String) -> [MarkdownBlock] {
         blocks(in: Document(parsing: text))
     }
@@ -69,7 +89,7 @@ enum MarkdownParser {
     private static func inlineNode(_ markup: any Markup) -> AttributedString {
         switch markup {
         case let t as Markdown.Text:
-            return AttributedString(t.string)
+            return linkingURLs(in: t.string) ?? AttributedString(t.string)
         case is SoftBreak:
             return AttributedString(" ")
         case is LineBreak:
@@ -86,7 +106,8 @@ enum MarkdownParser {
             return adding(.strikethrough, to: inline(s))
         case let l as Markdown.Link:
             var s = inline(l)
-            if let url = LinkPolicy.url(l.destination) { s.link = url }
+            // The explicit destination wins, even when a blocked link has a URL for its label.
+            s.link = LinkPolicy.url(l.destination)
             return s
         case let i as Markdown.Image:
             return AttributedString(i.plainText)
