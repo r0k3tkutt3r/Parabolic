@@ -47,7 +47,7 @@ extension AgentStore {
             else { .available }
         case .showInFinder:
             panelFolder == nil ? .unavailable("Choose a project folder first.") : .available
-        case .rawOutput, .rename:
+        case .rawOutput, .rename, .startWhenFinished:
             focusedSession == nil ? .unavailable("Open an agent first.") : .available
         case .sendOutput:
             if focusedSession == nil { .unavailable("Open an agent first.") }
@@ -95,7 +95,7 @@ extension AgentStore {
 /// Something the side panel and the menu bar offer, whose availability is the same in both.
 public enum PanelAction: CaseIterable, Sendable {
     case changes, browser, terminal, showInFinder
-    case rawOutput, sendOutput, rename, fork
+    case rawOutput, sendOutput, startWhenFinished, rename, fork
 
     public enum Group: Sendable {
         /// About the project the focused pane is in.
@@ -107,7 +107,7 @@ public enum PanelAction: CaseIterable, Sendable {
     public var group: Group {
         switch self {
         case .changes, .browser, .terminal, .showInFinder: .workspace
-        case .rawOutput, .sendOutput, .rename, .fork: .agent
+        case .rawOutput, .sendOutput, .startWhenFinished, .rename, .fork: .agent
         }
     }
 

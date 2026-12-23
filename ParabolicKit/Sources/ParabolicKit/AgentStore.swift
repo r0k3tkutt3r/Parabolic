@@ -690,6 +690,46 @@ public final class AgentStore {
     public func chain(_ source: AgentID, to target: AgentID) { rewire { $0.connect(source, to: target) } }
     public func unchain(_ source: AgentID, from target: AgentID) { rewire { $0.disconnect(source, from: target) } }
 
+    /// The chain between two agents, of which there is at most one each way.
+    func chain(from source: AgentID, to target: AgentID) -> Chain? { router.chain(from: source, to: target) }
+
+    /// Sets a start, creating its agent if it names a new one. It replaces the start being edited, and
+    /// any chain between the two.
+    public func setStart(_ draft: StartDraft) {
+        guard draft.isComplete, session(draft.source) != nil else { return }
+        let target: AgentID
+        switch draft.target {
+        case .agent(let id):
+            guard id != draft.source, session(id) != nil else { return }
+            target = id
+        case .new(let harness, let model, let folder, let mode):
+            target = createAgent(harness: harness, model: model, folder: folder, permissionMode: mode).id
+        }
+        rewire {
+            // Only that very start: once it has run, the two may have another chain.
+            if let old = draft.editing, $0.chains.contains(old) { $0.disconnect(old.source, from: old.target) }
+            $0.connect(Chain(source: draft.source, target: target, prompt: draft.trimmedPrompt,
+                             includesFinalMessage: draft.includesFinalMessage))
+        }
+    }
+
+    /// Runs a start without waiting for the source, on the last thing it said. The user's doing, so it
+    /// is no pass between agents.
+    public func startNow(_ start: Chain) {
+        guard !start.repeats, chains.contains(start), let source = session(start.source), let target = session(start.target) else { return }
+        let lastReply = source.transcript.items.lazy.reversed().compactMap {
+            if case .assistant(_, let text, false) = $0, !text.allSatisfy(\.isWhitespace) { text } else { nil }
+        }.first
+        send(AgentMessage(text: start.render(source: source.record.name, finalText: lastReply), hops: 0), to: target, along: start)
+    }
+
+    private func send(_ message: AgentMessage, to target: AgentSession, along chain: Chain) {
+        // Not through `rewire`, which saves: `deliver` saves the message and the start's end together,
+        // so quitting can't come between them and lose the start or run it twice.
+        if !chain.repeats { router.disconnect(chain.source, from: chain.target) }
+        target.deliver(message)
+    }
+
     /// The circle a chain is part of, if it is; its other links can be messages agents send by themselves.
     public func loop(through chain: Chain) -> ChainLoop? {
         let messages = sessions.flatMap { session in session.senders.map { (from: $0, to: session.id) } }
@@ -702,7 +742,7 @@ public final class AgentStore {
     public func stop(_ loop: ChainLoop) {
         // First, so nothing that ends now is passed on.
         rewire { router in
-            for chain in router.chains where loop.agents.contains(chain.source) && loop.agents.contains(chain.target) {
+            for chain in router.chains where chain.repeats && loop.agents.contains(chain.source) && loop.agents.contains(chain.target) {
                 router.disconnect(chain.source, from: chain.target)
             }
         }
@@ -734,8 +774,8 @@ public final class AgentStore {
     private func sendOn(_ turn: TurnSummary, of source: AgentSession) {
         if !turn.interrupted { usage.unblock(source.record.harness) }
         for route in router.routes(for: turn, of: source.id, named: source.record.name, hops: source.hops) {
-            guard let target = session(route.target), mayPass(from: source, to: target) else { continue }
-            target.deliver(route.message)
+            guard let target = session(route.chain.target), mayPass(from: source, to: target) else { continue }
+            send(route.message, to: target, along: route.chain)
         }
     }
 
