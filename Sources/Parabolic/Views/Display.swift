@@ -245,25 +245,47 @@ extension AgentActivity {
 }
 
 extension ToolCard {
-    /// Filtered, a read looks like one whichever tool made it, matching its title.
-    func symbol(raw: Bool) -> String { !raw && activity == .reading ? "doc.text" : call.symbol }
+    var symbol: String { call.symbol }
 }
 
 extension ToolCall {
+    var symbol: String { kind.symbol }
+}
+
+extension ToolKind {
     var symbol: String {
-        switch name.lowercased() {
-        case let name where name.hasPrefix("mcp__parabolic__"): "bubble.left.and.bubble.right"
-        case "bash", "shell", "command_execution": "terminal"
-        case "read": "doc.text"
-        case "write": "doc.badge.plus"
-        case "edit", "multiedit", "notebookedit": "pencil"
-        case "grep", "glob", "ls": "magnifyingglass"
-        case "webfetch", "websearch": "globe"
-        case "task", "agent": "person.2"
-        case "todowrite", "taskcreate", "taskupdate", "tasklist", "taskget", "goal": "checklist"
-        case "compact": "arrow.down.right.and.arrow.up.left"
-        case "review": "text.magnifyingglass"
-        default: "wrench.and.screwdriver"
+        switch self {
+        case .read: "doc.text"
+        case .write: "doc.badge.plus"
+        case .edit: "pencil"
+        case .search: "magnifyingglass"
+        case .web: "globe"
+        case .agent: "person.2"
+        case .checklist: "checklist"
+        case .compact: "arrow.down.right.and.arrow.up.left"
+        case .review: "text.magnifyingglass"
+        case .test: "testtube.2"
+        case .build: "hammer"
+        case .install: "shippingbox"
+        case .versionControl: "arrow.triangle.branch"
+        case .server: "server.rack"
+        case .network: "network"
+        case .database: "cylinder.split.1x2"
+        case .delete: "trash"
+        case .files: "folder"
+        case .compose: "square.and.pencil"
+        case .send: "paperplane"
+        case .spawnAgent: "person.badge.plus"
+        case .conversation: "bubble.left.and.bubble.right"
+        case .pane: "rectangle.split.2x1"
+        case .browser: "safari"
+        case .click: "cursorarrow.click"
+        case .type: "keyboard"
+        case .evaluate: "curlybraces"
+        case .screenshot: "camera.viewfinder"
+        case .shell: "terminal"
+        case .mcp: "puzzlepiece.extension"
+        case .generic: "wrench.and.screwdriver"
         }
     }
 }

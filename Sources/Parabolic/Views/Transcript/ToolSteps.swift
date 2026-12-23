@@ -39,7 +39,7 @@ struct ToolStep: View {
         Group {
             if !card.children.isEmpty {
                 DisclosureStep(opens: opens) {
-                    StepHeader(symbol: card.symbol(raw: raw), name: title.name, detail: title.detail,
+                    StepHeader(symbol: card.symbol, name: title.name, detail: title.detail,
                                count: card.children.count == 1 ? "1 step" : "\(card.children.count) steps",
                                state: StepState(card), isExpanded: $0)
                 } content: {
@@ -55,7 +55,7 @@ struct ToolStep: View {
                 }
             } else if let editedPath {
                 Button { showChange(editedPath) } label: {
-                    StepHeader(symbol: card.symbol(raw: raw), name: title.name, detail: title.detail, state: StepState(card),
+                    StepHeader(symbol: card.symbol, name: title.name, detail: title.detail, state: StepState(card),
                                accessory: "plus.forwardslash.minus")
                         .contentShape(.rect)
                 }
@@ -63,11 +63,11 @@ struct ToolStep: View {
                 .help("Show this change")
                 .accessibilityHint("Shows the file's changes in a pane")
             } else if case .file(let lines) = shownOutput {
-                StepHeader(symbol: card.symbol(raw: raw), name: title.name,
+                StepHeader(symbol: card.symbol, name: title.name,
                            detail: title.detail, count: lines.map { $0 == 1 ? "1 line" : "\($0) lines" }, state: StepState(card))
             } else {
                 DisclosureStep(opens: opens) {
-                    StepHeader(symbol: card.symbol(raw: raw), name: title.name, detail: title.detail, state: StepState(card), isExpanded: $0)
+                    StepHeader(symbol: card.symbol, name: title.name, detail: title.detail, state: StepState(card), isExpanded: $0)
                 } content: {
                     outputBox.padding(.leading, Timeline.tile + 10)
                 }
@@ -134,7 +134,7 @@ struct ToolGroupStep: View {
         let titles = cards.map { OutputFilter.title(of: $0) }
         let holds = revealed.flatMap { shown in cards.contains { $0.holds(call: shown.target) } ? shown : nil }
         DisclosureStep(opens: holds?.request) { isExpanded in
-            StepHeader(symbol: cards[0].symbol(raw: false),
+            StepHeader(symbol: ToolCard.groupKind(cards).symbol,
                        name: "\(titles[0].name) ×\(cards.count)",
                        detail: titles.map(\.detail).joined(separator: ", "), state: StepState(cards), isExpanded: isExpanded)
                 .findMark(isExpanded ? nil : holds)

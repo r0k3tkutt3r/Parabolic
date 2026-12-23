@@ -28,11 +28,11 @@ struct ApprovalCardView: View {
             PendingApprovalCard(approval: card.approval, isKeyTarget: isKeyTarget)
                 .requestKeyTarget(isKeyTarget, row: card.id)
         case .decided(let decision):
-            RecordedApproval(approval: card.approval, symbol: decision.symbol, label: decision.recordLabel,
+            RecordedApproval(approval: card.approval, label: decision.recordLabel,
                              tint: decision == .deny ? .errorTint : nil,
                              grant: decision == .allowForSession ? card.approval.grant : nil)
         case .expired:
-            RecordedApproval(approval: card.approval, symbol: "clock.badge.xmark", label: "Not answered")
+            RecordedApproval(approval: card.approval, label: "Not answered")
         }
     }
 }
@@ -47,7 +47,7 @@ private struct PendingApprovalCard: View {
 
     var body: some View {
         DecisionCard {
-            DecisionHeader(symbol: "hand.raised.fill", title: "\(approval.tool) needs your permission",
+            DecisionHeader(symbol: approval.kind.symbol, title: "\(approval.tool) needs your permission",
                            line: approval.waitingLine)
             MonospacedText(text: approval.request, maxHeight: 180)
                 .padding(10)
@@ -110,7 +110,6 @@ private struct PendingApprovalCard: View {
 
 private struct RecordedApproval: View {
     let approval: Approval
-    let symbol: String
     let label: String
     var tint: ColorToken?
     var grant: Grant?
@@ -118,7 +117,7 @@ private struct RecordedApproval: View {
     @Environment(\.chrome) private var chrome
 
     var body: some View {
-        DecisionRecord(symbol: symbol, label: label, title: "\(approval.tool)  \(approval.summary)", tint: tint) {
+        DecisionRecord(symbol: approval.kind.symbol, label: label, title: "\(approval.tool)  \(approval.summary)", tint: tint) {
             MonospacedText(text: approval.request, maxHeight: 360)
             if let note = approval.note {
                 ApprovalNote(text: note)
@@ -149,13 +148,6 @@ private struct ApprovalNote: View {
 }
 
 private extension ApprovalDecision {
-    var symbol: String {
-        switch self {
-        case .allowOnce, .allowForSession: "checkmark.shield"
-        case .deny: "xmark.shield"
-        }
-    }
-
     var buttonTitle: String {
         switch self {
         case .allowOnce: "Allow once"
