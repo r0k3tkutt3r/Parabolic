@@ -33,6 +33,8 @@ public struct CodexConnectionManager: ConnectionManager {
         for row in rows {
             if let name = row["name"]?.string { inventory[name] = row }
         }
+        // Codex's own link to the account's ChatGPT apps. Nobody configured it, and `codex mcp list` leaves it out.
+        if inventory["codex_apps"]?["pluginId"]?.string == nil { inventory["codex_apps"] = nil }
         let names = Set(config.servers.keys).union(inventory.keys)
         let connections = names.sorted().map { name -> Connection in
             let status = inventory[name] ?? [:]
@@ -49,6 +51,9 @@ public struct CodexConnectionManager: ConnectionManager {
                 state = .failed("MCP startup or tool discovery failed")
             } else if status["serverInfo"]?.fields != nil || status["tools"]?.keys.isEmpty == false {
                 state = .connected
+            } else if status["pluginId"]?.string != nil {
+                // `config/read` leaves out a plugin's servers. One that Codex started has server info or an error.
+                state = .off
             } else {
                 state = .unknown("unknown")
             }

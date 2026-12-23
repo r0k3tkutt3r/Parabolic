@@ -163,6 +163,12 @@ struct ConnectionTests {
         let pluginRows = try CodexConnectionManager.servers(decode(1, MCPConfiguration.self),
                                                            decode(12, MCPStatusPage.self).data)
         #expect(pluginRows.first { $0.name == "plug" }?.scope == .plugin("sample@sample-market"))
+        // `codex mcp list` says codex_app is disabled, and doesn't list codex_apps, Codex's own link to ChatGPT.
+        let own = try CodexConnectionManager.servers(decode(1, MCPConfiguration.self),
+                                                     decode(20, MCPStatusPage.self).data)
+        #expect(own.map(\.name) == ["codex_app", "sample", "parabolic"])
+        #expect(own.first?.status == .off)
+        #expect(own.first?.isOn == false)
         #expect(try decode(14, JSONValue.self)["status"] == "ok")
         #expect(try decode(15, JSONValue.self) == [:])
         #expect(lines[17]["error"]?["data"]?["config_write_error_code"] == "configLayerReadonly")
@@ -196,6 +202,8 @@ struct ConnectionTests {
         #expect(rows[0].status == .unknown("sleeping"))
         #expect(rows[0].transport == .other("pipe"))
         #expect(rows.allSatisfy { $0.actions.isEmpty })
+        // A switch can't show a state nobody knows.
+        #expect(rows.map(\.isOn) == [nil, true, true])
 
         let config = try JSONDecoder().decode(MCPConfiguration.self, from: Data("""
             {"config":{"mcp_servers":{"new":{"command":"example"}}},
@@ -206,6 +214,10 @@ struct ConnectionTests {
         #expect(codex[0].status == .unknown("sleeping"))
         #expect(codex.last?.scope == .builtIn)
         #expect(codex.allSatisfy { $0.actions.isEmpty })
+        // Codex says this one is enabled, so a missing status doesn't make it off.
+        #expect(CodexConnectionManager.servers(config, []).first?.status == .unknown("unknown"))
+        // A row from nowhere known is neither on nor off.
+        #expect(CodexConnectionManager.servers(config, [["name": "other"]]).first { $0.name == "other" }?.isOn == nil)
     }
 
     @Test func secretsStayInTheRequestBody() throws {

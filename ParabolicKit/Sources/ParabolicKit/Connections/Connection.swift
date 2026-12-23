@@ -72,6 +72,15 @@ public struct Connection: Identifiable, Equatable, Sendable {
     public var toolCount: Int? { tools?.count }
     public let secretNames: [String]
 
+    /// Nil when the CLI didn't say, so no switch can show it.
+    public var isOn: Bool? {
+        switch status {
+        case .unknown: nil
+        case .off: false
+        default: true
+        }
+    }
+
     public var actions: Set<Action> {
         guard name != BridgeTool.server, scope.writableName != nil,
               harness == .claude || scope == .user else { return [] }

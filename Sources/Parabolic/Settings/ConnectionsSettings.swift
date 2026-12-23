@@ -252,11 +252,13 @@ private struct ConnectionsList: View {
                 .buttonStyle(RowButtonStyle())
                 .accessibilityLabel("\(server.name), \(server.scope.label), \(server.status.label)")
                 .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-                Toggle("\(server.name) on", isOn: Binding(get: { server.status != .off },
-                                                          set: { on in Task { await model.setEnabled(on, for: server) } }))
+                let toggle = Toggle("\(server.name) on", isOn: Binding(get: { server.isOn == true },
+                                                                       set: { on in Task { await model.setEnabled(on, for: server) } }))
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .disabled(isBusy || !server.actions.contains(.toggle))
+                // Hidden keeps its space, so the statuses stay in one column.
+                if server.isOn == nil { toggle.hidden() } else { toggle }
             }
             if isOpen { details(server, model, isBusy: isBusy).padding(.leading, 20).padding(.bottom, 8) }
         }
