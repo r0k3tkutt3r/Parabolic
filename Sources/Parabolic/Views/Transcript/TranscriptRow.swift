@@ -438,12 +438,15 @@ private struct TurnEndRow: View {
             HStack(spacing: 6) {
                 Image(systemName: summary.interrupted ? "stop.circle" : "checkmark")
                     .font(.system(size: 9, weight: .bold))
-                Text(parts.joined(separator: "  ·  "))
-                    .monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    Text(parts.joined(separator: "  ·  "))
+                    Text(parts.joined(separator: "\n"))
+                }
+                .monospacedDigit()
             }
             .font(type.caption)
             .foregroundStyle(theme[.textTertiary])
-            .fixedSize()
+            .layoutPriority(1)
             Rectangle().fill(theme[.divider]).frame(height: 1)
         }
         .padding(.vertical, 4)
