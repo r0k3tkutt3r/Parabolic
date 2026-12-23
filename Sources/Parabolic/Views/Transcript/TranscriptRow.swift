@@ -194,8 +194,10 @@ struct TranscriptRow: View, Equatable {
         case .unknown(_, let type, let raw):
             DisclosureCard {
                 IconTile(symbol: "questionmark", size: 22)
-                Text("Unrecognized event").fontWeight(.medium).foregroundStyle(theme[.textPrimary])
-                Text(type).foregroundStyle(theme[.textSecondary]).lineLimit(1)
+                WrappingRow(spacing: 10, lineSpacing: 2) {
+                    Text("Unrecognized event").fontWeight(.medium).foregroundStyle(theme[.textPrimary])
+                    Text(type).foregroundStyle(theme[.textSecondary])
+                }
             } content: {
                 MonospacedText(text: raw)
             }
@@ -277,7 +279,7 @@ private struct FailureRow: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 8) {
+        WrappingRow(spacing: 8, lineSpacing: 8) {
             Button(copied ? "Copied" : "Copy details") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(message, forType: .string)
@@ -293,7 +295,6 @@ private struct FailureRow: View {
             }
         }
         .buttonStyle(.bordered)
-        .fixedSize()
     }
 }
 
@@ -493,6 +494,41 @@ struct MonospacedText: View {
         } else {
             label
         }
+    }
+}
+
+/// A row that goes on to more lines when it runs out of width, so it is never wider than it is offered.
+/// One row wider than the transcript shifts all of them, which cuts them off at both edges.
+private nonisolated struct WrappingRow: SwiftUI.Layout {
+    let spacing: CGFloat
+    let lineSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: SwiftUI.LayoutSubviews, cache: inout ()) -> CGSize {
+        let frames = frames(in: proposal.width ?? .infinity, subviews)
+        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: SwiftUI.LayoutSubviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, frames(in: proposal.width ?? .infinity, subviews)) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(in room: CGFloat, _ subviews: SwiftUI.LayoutSubviews) -> [CGRect] {
+        let widths = subviews.map { $0.sizeThatFits(.unspecified).width }
+        var frames: [CGRect] = []
+        var top: CGFloat = 0
+        for line in LineWrap.lines(widths, spacing: spacing, in: room) {
+            let sizes = line.map { subviews[$0].sizeThatFits(ProposedViewSize(width: min(widths[$0], room), height: nil)) }
+            let height = sizes.map(\.height).max() ?? 0
+            var x: CGFloat = 0
+            for size in sizes {
+                frames.append(CGRect(origin: CGPoint(x: x, y: top + (height - size.height) / 2), size: size))
+                x += size.width + spacing
+            }
+            top += height + lineSpacing
+        }
+        return frames
     }
 }
 
