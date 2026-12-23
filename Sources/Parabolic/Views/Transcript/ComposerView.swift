@@ -335,15 +335,17 @@ struct ComposerView: View {
                     if let onSwitchHarness {
                         Button(action: onSwitchHarness) { HarnessBadge(kind: harness, isSwitchable: true) }
                             .buttonStyle(.plain)
-                            .help("Switch to \(harness.next.displayName)")
+                            .help("\(harness.displayName). Switch to \(harness.next.displayName)")
                     } else {
-                        HarnessBadge(kind: harness)
+                        HarnessBadge(kind: harness).help(harness.displayName)
                     }
                 }
-                // The model's name gives way first.
-                .layoutPriority(1)
             }
-            if let model { ModelPickerButton(choice: model, isDisabled: isWorking, isPresented: $isPickingModel) }
+            if let model {
+                ModelPickerButton(choice: model, isDisabled: isWorking, isPresented: $isPickingModel)
+                    // The harness's name gives way first.
+                    .layoutPriority(1)
+            }
         }
         .lineLimit(1)
     }
@@ -494,7 +496,8 @@ struct ComposerView: View {
     }
 }
 
-/// Which harness runs the agent. Switchable before the chat starts.
+/// Which harness runs the agent, by its symbol alone where the name doesn't fit. Switchable before
+/// the chat starts.
 struct HarnessBadge: View {
     let kind: HarnessKind
     var isSwitchable = false
@@ -504,22 +507,36 @@ struct HarnessBadge: View {
     @Environment(\.motion) private var motion
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            label(showsName: true)
+            label(showsName: false)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(kind.displayName)
+        .onHover { if isSwitchable { isHovered = $0 } }
+        .animation(motion.ease, value: isHovered)
+    }
+
+    private func label(showsName: Bool) -> some View {
         ComposerControlLabel(isHighlighted: isSwitchable && isHovered) {
             Image(systemName: kind.symbol)
-            Text(kind.displayName).lineLimit(1)
+            if showsName { Text(kind.displayName).lineLimit(1) }
             if isSwitchable {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(theme[.textTertiary])
             }
         }
-        .onHover { if isSwitchable { isHovered = $0 } }
-        .animation(motion.ease, value: isHovered)
     }
 }
 
 /// Inside a control, around its label.
-private let controlPadding: CGFloat = 6
+private nonisolated let controlPadding: CGFloat = 6
+
+enum ComposerControl {
+    /// How far a control's words shrink before they are cut, in a pane too narrow for them.
+    static let minimumScale: CGFloat = 0.7
+}
 
 /// A control under the message box: a plain label, with a background only while pointed at or open.
 struct ComposerControlLabel<Content: View>: View {
@@ -585,7 +602,9 @@ private nonisolated struct ComposerControls: SwiftUI.Layout {
         }
         let first = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
         let compactActions = subviews[2].sizeThatFits(ProposedViewSize(width: 0, height: nil))
-        let scope = subviews[1].sizeThatFits(ProposedViewSize(width: max(width - compactActions.width - spacing, 0), height: nil))
+        // The scope's own padding is the rest of the gap.
+        let scopeRoom = max(width - compactActions.width - (spacing - controlPadding), 0)
+        let scope = subviews[1].sizeThatFits(ProposedViewSize(width: scopeRoom, height: nil))
         let line = max(scope.height, compactActions.height), top = first.height + 2
         return [CGRect(x: 0, y: 0, width: min(first.width, width), height: first.height),
                 CGRect(x: 0, y: top + (line - scope.height) / 2, width: scope.width, height: scope.height),

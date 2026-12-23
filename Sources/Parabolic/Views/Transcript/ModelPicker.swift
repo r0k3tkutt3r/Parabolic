@@ -17,10 +17,11 @@ struct ModelChoice {
     var main: [ModelOption] { options.filter { !$0.isOverflow } }
     var more: [ModelOption] { options.filter(\.isOverflow) }
 
-    /// "Opus 5.5 · High": what the composer's button reads.
+    var name: String { currentOption?.displayName ?? current }
+
+    /// "Opus 5.5 · High": what the composer's button reads where it fits, and the name alone where it doesn't.
     var summary: String {
-        let name = currentOption?.displayName ?? current
-        return effort.map { "\(name) · \(EffortLevel.label($0))" } ?? name
+        effort.map { "\(name) · \(EffortLevel.label($0))" } ?? name
     }
 }
 
@@ -56,7 +57,11 @@ struct ModelPickerButton: View {
                         .foregroundStyle(theme[.approvalTint])
                         .accessibilityLabel("Fast mode")
                 }
-                Text(choice.summary).lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Text(choice.summary)
+                    Text(choice.name).minimumScaleFactor(ComposerControl.minimumScale)
+                }
+                .lineLimit(1)
                 ComposerDisclosure()
             }
         }

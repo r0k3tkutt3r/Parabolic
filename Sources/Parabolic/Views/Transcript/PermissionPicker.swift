@@ -23,14 +23,11 @@ struct PermissionPickerButton: View {
         Button {
             isPresented.toggle()
         } label: {
-            ComposerControlLabel(isHighlighted: isPresented || isHovered) {
-                Image(systemName: choice.current.symbol)
-                    .font(.system(size: 10, weight: .semibold))
-                // A mode that asks less reads stronger; its symbol and words say which.
-                Text(choice.harness.label(for: choice.current))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(theme[choice.current == .default ? .textSecondary : .textPrimary])
-                ComposerDisclosure()
+            // The words stay on one line. In a narrow pane the marks around them give way, then their size.
+            ViewThatFits(in: .horizontal) {
+                label(showsSymbol: true, showsDisclosure: true)
+                label(showsSymbol: true, showsDisclosure: false)
+                label(showsSymbol: false, showsDisclosure: false)
             }
         }
         .onHover { isHovered = $0 }
@@ -42,6 +39,21 @@ struct PermissionPickerButton: View {
         .accessibilityLabel("Permissions: \(choice.harness.label(for: choice.current))")
         .popover(isPresented: $isPresented, arrowEdge: .top) {
             PermissionPicker(choice: choice) { isPresented = false }
+        }
+    }
+
+    private func label(showsSymbol: Bool, showsDisclosure: Bool) -> some View {
+        ComposerControlLabel(isHighlighted: isPresented || isHovered) {
+            if showsSymbol {
+                Image(systemName: choice.current.symbol)
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            // A mode that asks less reads stronger; its words say which.
+            Text(choice.harness.label(for: choice.current))
+                .lineLimit(1)
+                .minimumScaleFactor(ComposerControl.minimumScale)
+                .foregroundStyle(theme[choice.current == .default ? .textSecondary : .textPrimary])
+            if showsDisclosure { ComposerDisclosure() }
         }
     }
 }
