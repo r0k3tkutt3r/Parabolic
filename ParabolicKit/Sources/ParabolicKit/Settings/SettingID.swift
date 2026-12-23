@@ -38,7 +38,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
     case transcriptFont, transcriptSize, codeFont, codeSize, interfaceSize
     case newAgentHarness, defaultFolder
     case claudeModel, codexModel, claudePermissions, codexPermissions
-    case claudeVerbs, keepsAwake, keepsDisplayOn
+    case agentsRename, claudeVerbs, keepsAwake, keepsDisplayOn
     case limitDisplay, failover
     case limitsPasses, maxPasses
     case sendKey, commandSet, ownCommands
@@ -52,7 +52,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .appearance, .theme, .glass, .motion, .editColors: .appearance
         case .transcriptFont, .transcriptSize, .codeFont, .codeSize, .interfaceSize: .fonts
         case .newAgentHarness, .defaultFolder, .claudeModel, .codexModel, .claudePermissions, .codexPermissions,
-             .claudeVerbs, .keepsAwake, .keepsDisplayOn, .limitDisplay, .failover, .limitsPasses, .maxPasses: .agents
+             .agentsRename, .claudeVerbs, .keepsAwake, .keepsDisplayOn, .limitDisplay, .failover, .limitsPasses, .maxPasses: .agents
         case .sendKey, .commandSet, .ownCommands: .composer
         case .notificationAccess, .notifyFinished, .notifyFailed, .notifyApproval, .notificationSound: .notifications
         case .mcpServers, .plugins: .connections
@@ -77,6 +77,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .codexModel: "Codex model"
         case .claudePermissions: "Claude permissions"
         case .codexPermissions: "Codex permissions"
+        case .agentsRename: "Let agents name their conversations"
         case .claudeVerbs: "Show Claude's spinner verbs"
         case .keepsAwake: "Keep the Mac awake while agents work"
         case .keepsDisplayOn: "Keep the display on too"
@@ -115,6 +116,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .claudeModel: "default models anthropic opus sonnet haiku"
         case .codexModel: "default models openai gpt"
         case .claudePermissions, .codexPermissions: "default modes ask first accept edits plan auto approve approval"
+        case .agentsRename: "rename titles sessions automatic"
         case .claudeVerbs: "words marinating thinking working status"
         case .keepsAwake: "sleep caffeinate idle lid energy battery"
         case .keepsDisplayOn: "sleep awake screen monitor caffeinate"

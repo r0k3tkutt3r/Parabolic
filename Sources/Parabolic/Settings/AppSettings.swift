@@ -163,6 +163,8 @@ final class AppSettings {
     var sendKey: SendKey { didSet { save(sendKey, "sendKey") } }
     /// The harness whose slash command names every composer takes.
     var commandSet: HarnessKind { didSet { save(commandSet, "commandSet") } }
+    /// Agents name their own conversations, unless the user has.
+    var agentsRename: Bool { didSet { save(agentsRename, "agentsRename") } }
     /// Claude agents' spinners say the verbs Claude's own does ("Marinating") instead of what the agent is doing.
     var showsClaudeVerbs: Bool { didSet { save(showsClaudeVerbs, "showsClaudeVerbs") } }
     /// Holds off idle sleep while an agent works.
@@ -201,6 +203,7 @@ final class AppSettings {
         defaultFolder = load("defaultFolder", URL?.none)
         sendKey = load("sendKey", .commandReturn)
         commandSet = load("commandSet", HarnessKind.allCases[0])
+        agentsRename = load("agentsRename", true)
         showsClaudeVerbs = load("showsClaudeVerbs", false)
         keepsAwake = load("keepsAwake", true)
         keepsDisplayOn = load("keepsDisplayOn", false)

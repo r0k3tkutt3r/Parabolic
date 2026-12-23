@@ -45,6 +45,9 @@ struct AgentSettings: View {
                 }
             }
             SettingGroup("While agents work") {
+                SettingRow(.agentsRename, "Each agent picks a short name once it knows what the work is, and never replaces a name you typed. Turning this on takes effect in new conversations.") {
+                    Toggle($0, isOn: $settings.agentsRename)
+                }
                 SettingRow(.claudeVerbs, "Claude agents say words like \"Marinating\" while they work, as Claude Code does, instead of Thinking or Reading.") {
                     Toggle($0, isOn: $settings.showsClaudeVerbs)
                 }
