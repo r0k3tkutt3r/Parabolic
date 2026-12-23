@@ -215,7 +215,8 @@ struct NewChatView: View {
         let command = commands.table.submission(text, hasAttachments: !attachments.isEmpty,
                                                 set: settings.commandSet, target: harness).command
         switch command?.action {
-        case .app(.model): return .pickModel
+        // These need no agent.
+        case .app(let app) where app.composerRequest != nil: return app.composerRequest
         // There is nothing to clear yet.
         case .app(.clear) where command?.arguments.isEmpty == true: return nil
         default: break

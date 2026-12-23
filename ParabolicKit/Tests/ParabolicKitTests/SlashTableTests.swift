@@ -51,9 +51,16 @@ import Testing
         #expect(SlashTable.bundled.match("/resume", set: .claude, target: target)?.action == .app(.resume))
     }
 
+    @Test(arguments: HarnessKind.allCases) func theConnectionCommandsOpenTheirListFromEitherHarness(target: HarnessKind) {
+        #expect(SlashTable.bundled.match("/mcp", set: .claude, target: target)?.action == .app(.mcp))
+        #expect(SlashTable.bundled.match("/plugins", set: .codex, target: target)?.action == .app(.plugin))
+        #expect(AppCommand.mcp.composerRequest == .openConnections(.servers))
+        #expect(AppCommand.plugin.composerRequest == .openConnections(.plugins))
+    }
+
     @Test func everySeededCommandHasANameAndActionOnEveryHarness() {
         #expect(SlashTable.bundled.commands.map(\.id)
-                == ["clear", "compact", "model", "review", "init", "status", "cost", "resume", "help"])
+                == ["clear", "compact", "model", "review", "init", "status", "cost", "resume", "mcp", "plugin", "help"])
         for command in SlashTable.bundled.commands {
             for kind in HarnessKind.allCases {
                 #expect(command.names[kind]?.isEmpty == false && command.actions[kind] != nil, "\(command.id) on \(kind)")

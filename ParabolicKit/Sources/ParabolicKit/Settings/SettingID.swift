@@ -1,12 +1,12 @@
 /// A page of the Settings window.
 public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     case appearance, fonts
-    case agents, composer, notifications
+    case agents, composer, notifications, connections
 
     public var id: Self { self }
 
     /// The sidebar's order, with a separator between groups.
-    public static let groups: [[SettingsPage]] = [[.appearance, .fonts], [.agents, .composer, .notifications]]
+    public static let groups: [[SettingsPage]] = [[.appearance, .fonts], [.agents, .composer, .notifications, .connections]]
 
     public var title: String {
         switch self {
@@ -15,6 +15,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
         case .agents: "Agents"
         case .composer: "Composer"
         case .notifications: "Notifications"
+        case .connections: "Connections"
         }
     }
 
@@ -25,6 +26,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
         case .agents: "sparkles"
         case .composer: "keyboard"
         case .notifications: "bell"
+        case .connections: "puzzlepiece.extension"
         }
     }
 }
@@ -41,6 +43,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
     case limitsPasses, maxPasses
     case sendKey, commandSet, ownCommands
     case notificationAccess, notifyFinished, notifyFailed, notifyApproval, notificationSound
+    case mcpServers, plugins
 
     public var id: Self { self }
 
@@ -52,6 +55,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
              .claudeVerbs, .keepsAwake, .keepsDisplayOn, .limitDisplay, .failover, .limitsPasses, .maxPasses: .agents
         case .sendKey, .commandSet, .ownCommands: .composer
         case .notificationAccess, .notifyFinished, .notifyFailed, .notifyApproval, .notificationSound: .notifications
+        case .mcpServers, .plugins: .connections
         }
     }
 
@@ -88,6 +92,8 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .notifyFailed: "When a turn fails"
         case .notifyApproval: "When an agent needs approval"
         case .notificationSound: "Play a sound"
+        case .mcpServers: "MCP servers"
+        case .plugins: "Plugins"
         }
     }
 
@@ -124,6 +130,8 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .notifyFailed: "errors stopped alerts banners notify"
         case .notifyApproval: "permissions requests waiting alerts banners notify"
         case .notificationSound: "audio mute chime alert"
+        case .mcpServers: "tools add remove sign in oauth reconnect claude codex"
+        case .plugins: "extensions marketplace install uninstall skills hooks claude codex"
         }
     }
 }

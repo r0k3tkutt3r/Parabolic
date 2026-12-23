@@ -1,10 +1,23 @@
 import Foundation
 
 /// What a command needs from the composer it was typed in.
-public enum ComposerRequest: Sendable {
+public enum ComposerRequest: Equatable, Sendable {
     case pickModel
+    case openConnections(ConnectionsTab)
     /// Nothing was sent, so what's typed stays.
     case keepDraft
+}
+
+extension AppCommand {
+    /// What the composer does itself for this command, with or without an agent.
+    public var composerRequest: ComposerRequest? {
+        switch self {
+        case .model: .pickModel
+        case .mcp: .openConnections(.servers)
+        case .plugin: .openConnections(.plugins)
+        case .clear, .status, .usage, .resume, .help: nil
+        }
+    }
 }
 
 extension AgentSession {
@@ -54,6 +67,8 @@ extension AgentSession {
     private func run(_ command: AppCommand, _ match: SlashTable.Match, typed: String,
                      commands: SlashTable, set: HarnessKind) -> ComposerRequest? {
         switch command {
+        case .mcp, .plugin:
+            return command.composerRequest
         case .clear:
             clear()
             // Text after the command opens the new conversation.

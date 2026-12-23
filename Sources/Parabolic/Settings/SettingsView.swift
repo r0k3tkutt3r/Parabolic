@@ -48,6 +48,7 @@ struct SettingsView: View {
         case .agents: AgentSettings()
         case .composer: ComposerSettings()
         case .notifications: NotificationSettings()
+        case .connections: ConnectionsSettings()
         }
     }
 }

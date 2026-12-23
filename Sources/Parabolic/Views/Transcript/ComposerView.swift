@@ -52,6 +52,7 @@ struct ComposerView: View {
     @Environment(\.glass) private var glass
     @Environment(\.sendKey) private var sendKey
     @Environment(\.motion) private var motion
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.isFocusedPane) private var isFocusedPane
     @Environment(\.paneHeight) private var paneHeight
     @Environment(\.appearsActive) private var windowIsActive
@@ -411,6 +412,10 @@ struct ComposerView: View {
         let request = onSend(trimmed, attachments)
         if request != .keepDraft { draft.clearInput() }
         if request == .pickModel { isPickingModel = true }
+        if case .openConnections(let tab) = request {
+            ConnectionsRoute.set(tab, project: folder)
+            openSettings()
+        }
     }
 
     @discardableResult

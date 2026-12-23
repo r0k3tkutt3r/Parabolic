@@ -31,7 +31,7 @@ public enum HarnessMethod: String, Codable, Sendable {
 }
 
 public enum AppCommand: String, Codable, Sendable {
-    case clear, model, status, usage, resume, help
+    case clear, model, status, usage, resume, help, mcp, plugin
 }
 
 extension SlashAction: Decodable {

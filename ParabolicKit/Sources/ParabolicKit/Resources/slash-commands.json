@@ -35,6 +35,14 @@
       "claude": { "app": "resume" },
       "codex": { "app": "resume" } } },
 
+  { "id": "mcp", "summary": "Manage MCP servers",
+    "aliases": { "claude": "/mcp", "codex": "/mcp" },
+    "actions": { "claude": { "app": "mcp" }, "codex": { "app": "mcp" } } },
+
+  { "id": "plugin", "summary": "Manage plugins",
+    "aliases": { "claude": ["/plugin", "/plugins"], "codex": ["/plugin", "/plugins"] },
+    "actions": { "claude": { "app": "plugin" }, "codex": { "app": "plugin" } } },
+
   { "id": "help", "summary": "List these commands",
     "aliases": { "claude": "/help", "codex": "/help" },
     "actions": { "claude": { "app": "help" }, "codex": { "app": "help" } } }
