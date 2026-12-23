@@ -212,7 +212,12 @@ private struct PaneView: View {
     @ViewBuilder private var content: some View {
         switch pane.content {
         case .agent:
-            if let session { AgentView(session: session, showsRawOutput: pane.showsRawOutput) } else { theme[.surface] }
+            if let session {
+                AgentView(session: session, showsRawOutput: pane.showsRawOutput)
+                    .environment(session)
+            } else {
+                theme[.surface]
+            }
         case .newChat(let folder):
             NewChatView(pane: pane.id, initialFolder: folder) { id in store.arrange { $0.set(.agent(id), in: pane.id) } }
         case .diff(let folder):
@@ -273,9 +278,8 @@ private struct PaneHeader: View {
                 title(store.title(of: pane.content))
             }
             Spacer(minLength: 4)
-            HStack(spacing: Layout.metadataSpacing) {
+            HStack(spacing: Layout.iconSpacing) {
                 if let session {
-                    ContextMeter(session: session)
                     ChainChips(agent: session.id, showsNames: showsChainNames)
                     if pane.agent != nil { EarlierConversationsButton(session: session) }
                 }

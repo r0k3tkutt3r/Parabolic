@@ -172,11 +172,9 @@ struct StatusPill: View {
     var body: some View {
         HStack(spacing: Layout.iconSpacing) {
             StateSymbol(state: state, size: 14)
+                .accessibilityHidden(true)
             StateText(state: state, agent: agent)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
     }
 }
 

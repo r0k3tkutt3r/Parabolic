@@ -39,12 +39,12 @@ struct ComposerView: View {
     @State private var highlighted: String?
     /// Escape hides the suggestions until the text changes.
     @State private var hidesSuggestions = false
-    @State private var hasRoomForHint = true
     @State private var isAttaching = false
     @State private var editorHeight: CGFloat?
     /// The room above the box in its pane, which the suggestions have to fit in.
     @State private var roomAbove = CGFloat.infinity
     @Environment(AppSettings.self) private var settings
+    @Environment(AgentSession.self) private var session: AgentSession?
     @Environment(CommandLibrary.self) private var commands
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
@@ -252,8 +252,6 @@ struct ComposerView: View {
         .fileImporter(isPresented: $isAttaching, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { attach(urls) }
         }
-        // A narrow pane has room for the controls only.
-        .onGeometryChange(for: Bool.self) { [size = type.transcript.size] in $0.size.width > size * 36 } action: { hasRoomForHint = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(paneSpace)).minY } action: { roomAbove = $0 }
         .overlay(alignment: .top) {
             // Zero height at the top edge, so the list grows up from there.
@@ -341,18 +339,40 @@ struct ComposerView: View {
         .lineLimit(1)
     }
 
-    /// Stop and Send at the trailing edge. Stop's place and the hint's are held while they're away, so
-    /// nothing moves as a turn starts or typing begins.
+    /// Keep the buttons at the trailing edge while their metadata gives way.
     private var actions: some View {
-        let isEnabled = hasInput && canSend
-        return HStack(spacing: 8) {
-            if hasRoomForHint {
-                Text("\(sendKey.glyph) to \(isWorking ? "steer" : "send")")
-                    .font(chrome.caption)
-                    .foregroundStyle(theme[.textTertiary])
-                    .opacity(hasInput ? 1 : 0)
-                    .accessibilityHidden(!hasInput)
+        let usage = session?.transcript.contextUsage
+        let cost = usage == nil ? nil : session?.transcript.items.lastTurnCost
+        let meter = ContextMeter(usage: usage, lastTurnCost: cost)
+        return HStack(spacing: Layout.iconSpacing) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Layout.iconSpacing) {
+                    if usage != nil { meter }
+                    Text("\(sendKey.glyph) to \(isWorking ? "steer" : "send")")
+                        .font(chrome.caption)
+                        .foregroundStyle(theme[.textTertiary])
+                        .opacity(hasInput ? 1 : 0)
+                        .accessibilityHidden(!hasInput)
+                }
+                if usage != nil {
+                    meter
+                    ContextMeter(usage: usage, lastTurnCost: cost, showsLabel: false)
+                } else {
+                    // Reserve the compact meter's width so the first usage report can't wrap the row.
+                    Color.clear.frame(width: ContextMeter.ringSize, height: 0)
+                        .accessibilityHidden(true)
+                }
             }
+            .frame(minWidth: ContextMeter.ringSize)
+            actionButtons
+                .fixedSize()
+        }
+        .lineLimit(1)
+    }
+
+    private var actionButtons: some View {
+        let isEnabled = hasInput && canSend
+        return HStack(spacing: Layout.iconSpacing) {
             if isWorking {
                 Button(action: onStop) {
                     Image(systemName: "stop.fill")
@@ -383,7 +403,6 @@ struct ComposerView: View {
             .accessibilityLabel(isWorking ? "Steer" : "Send")
             .accessibilityHint(blockedReason ?? "")
         }
-        .lineLimit(1)
         .animation(motion.ease, value: isEnabled)
     }
 
@@ -537,19 +556,28 @@ private nonisolated struct ComposerControls: SwiftUI.Layout {
     /// The configuration, the permission scope and the actions, in that order.
     private func frames(_ width: CGFloat, _ subviews: SwiftUI.LayoutSubviews) -> [CGRect] {
         guard subviews.count == 3 else { return [] }
-        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
-        let actions = ideal[2]
-        if ideal[0].width + scopeSpacing + ideal[1].width + spacing + actions.width <= width {
-            let height = ideal.map(\.height).max() ?? 0
-            let x = [0, ideal[0].width + scopeSpacing, width - actions.width]
-            return ideal.indices.map { CGRect(x: x[$0], y: (height - ideal[$0].height) / 2, width: ideal[$0].width, height: ideal[$0].height) }
+        let configuration = subviews[0].sizeThatFits(.unspecified)
+        let permission = subviews[1].sizeThatFits(.unspecified)
+        let permissionX = configuration.width + scopeSpacing
+        let actionRoom = max(0, width - permissionX - permission.width - spacing)
+        let actions = subviews[2].sizeThatFits(ProposedViewSize(width: actionRoom, height: nil))
+        if permissionX + permission.width + spacing + actions.width <= width {
+            let height = max(configuration.height, permission.height, actions.height)
+            return [CGRect(x: 0, y: (height - configuration.height) / 2,
+                           width: configuration.width, height: configuration.height),
+                    CGRect(x: permissionX, y: (height - permission.height) / 2,
+                           width: permission.width, height: permission.height),
+                    CGRect(x: width - actions.width, y: (height - actions.height) / 2,
+                           width: actions.width, height: actions.height)]
         }
         let first = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
-        let scope = subviews[1].sizeThatFits(ProposedViewSize(width: max(width - actions.width - spacing, 0), height: nil))
-        let line = max(scope.height, actions.height), top = first.height + 2
+        let compactActions = subviews[2].sizeThatFits(ProposedViewSize(width: 0, height: nil))
+        let scope = subviews[1].sizeThatFits(ProposedViewSize(width: max(width - compactActions.width - spacing, 0), height: nil))
+        let line = max(scope.height, compactActions.height), top = first.height + 2
         return [CGRect(x: 0, y: 0, width: min(first.width, width), height: first.height),
                 CGRect(x: 0, y: top + (line - scope.height) / 2, width: scope.width, height: scope.height),
-                CGRect(x: width - actions.width, y: top + (line - actions.height) / 2, width: actions.width, height: actions.height)]
+                CGRect(x: width - compactActions.width, y: top + (line - compactActions.height) / 2,
+                       width: compactActions.width, height: compactActions.height)]
     }
 }
 

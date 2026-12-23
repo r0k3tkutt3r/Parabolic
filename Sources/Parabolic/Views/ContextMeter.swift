@@ -16,15 +16,8 @@ extension [TranscriptItem] {
 struct ContextMeter: View {
     let usage: ContextUsage?
     var lastTurnCost: Double?
-
-    init(usage: ContextUsage?, lastTurnCost: Double? = nil) {
-        self.usage = usage
-        self.lastTurnCost = lastTurnCost
-    }
-
-    init(session: AgentSession) {
-        self.init(usage: session.transcript.contextUsage, lastTurnCost: session.transcript.items.lastTurnCost)
-    }
+    var showsLabel = true
+    static let ringSize: CGFloat = 13
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
     @Environment(\.motion) private var motion
@@ -33,12 +26,16 @@ struct ContextMeter: View {
         if let usage {
             let fraction = usage.fraction
             HStack(spacing: Layout.metadataSpacing) {
-                if let fraction {
-                    Ring(fraction: fraction, tint: tint(fraction))
-                        .frame(width: 13, height: 13)
-                    Text(fraction.formatted(.percent.precision(.fractionLength(0))))
-                } else {
-                    Text(usage.usedTokens.formatted(.number.notation(.compactName)))
+                if fraction != nil || !showsLabel {
+                    Ring(fraction: fraction, tint: fraction.map(tint) ?? .textSecondary)
+                        .frame(width: Self.ringSize, height: Self.ringSize)
+                }
+                if showsLabel {
+                    if let fraction {
+                        Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+                    } else {
+                        Text(usage.usedTokens.formatted(.number.notation(.compactName)))
+                    }
                 }
             }
             .font(chrome.caption.weight(.medium).monospacedDigit())
@@ -67,17 +64,19 @@ struct ContextMeter: View {
     }
 
     private struct Ring: View {
-        let fraction: Double
+        let fraction: Double?
         let tint: ColorToken
         @Environment(\.theme) private var theme
 
         var body: some View {
             ZStack {
                 Circle().stroke(theme[.cardStroke], lineWidth: 2)
-                Circle()
-                    .trim(from: 0, to: max(fraction, 0.02))
-                    .stroke(theme[tint == .textSecondary ? .accent : tint], style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+                if let fraction {
+                    Circle()
+                        .trim(from: 0, to: max(fraction, 0.02))
+                        .stroke(theme[tint == .textSecondary ? .accent : tint], style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
             }
         }
     }

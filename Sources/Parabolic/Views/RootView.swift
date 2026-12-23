@@ -50,25 +50,18 @@ struct RootView: View {
             .navigationTitle(store.title(of: store.layout.focused.content))
             .navigationSubtitle(store.panelFolder?.lastPathComponent ?? "")
             .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    // Split panes each carry their own.
-                    if let focused, !isSplit {
-                        ContextMeter(session: focused)
-                        StatusPill(state: focused.displayState(verb: focused.activityVerb(enabled: settings.showsClaudeVerbs)),
-                                   agent: focused.id)
-                        ChainChips(agent: focused.id)
-                        EarlierConversationsButton(session: focused)
+                ToolbarItem(placement: .primaryAction) {
+                    HStack(spacing: Layout.iconSpacing) {
+                        // Split panes each carry their own.
+                        if let focused, !isSplit {
+                            StatusPill(state: focused.displayState(verb: focused.activityVerb(enabled: settings.showsClaudeVerbs)),
+                                       agent: focused.id)
+                            ChainChips(agent: focused.id)
+                            EarlierConversationsButton(session: focused)
+                        }
+                        sidePanelButton
                     }
-                    Button(store.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel", systemImage: "sidebar.trailing") {
-                        store.show(store.shownPanel == nil ? .tools : nil)
-                    }
-                    .help("\(store.shownPanel == nil ? "Show" : "Hide") Side Panel (\(KeyboardShortcut.sidePanel.symbols))")
-                    .popover(isPresented: $explainsPanel, arrowEdge: .bottom) {
-                        Text("No room for the side panel beside these panes. It appears when you widen the window or close a pane.")
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(12)
-                            .frame(width: 260)
-                    }
+                    .padding(.horizontal, Layout.rowInset)
                 }
             }
         }
@@ -84,6 +77,25 @@ struct RootView: View {
         .focusedSceneValue(\.renameAgent, RenameAgentAction { id in if let session = store.session(id) { startRename(session) } })
         .focusedSceneValue(\.newAgent, NewAgentAction { startNewChat(in: nil) })
         .focusedSceneValue(store)
+    }
+
+    private var sidePanelButton: some View {
+        Button {
+            store.show(store.shownPanel == nil ? .tools : nil)
+        } label: {
+            Image(systemName: "sidebar.trailing")
+                .frame(width: Layout.compactHitTarget, height: Layout.compactHitTarget)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(store.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel")
+        .help("\(store.shownPanel == nil ? "Show" : "Hide") Side Panel (\(KeyboardShortcut.sidePanel.symbols))")
+        .popover(isPresented: $explainsPanel, arrowEdge: .bottom) {
+            Text("No room for the side panel beside these panes. It appears when you widen the window or close a pane.")
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .frame(width: 260)
+        }
     }
 
     private func fitSidePanel() {
