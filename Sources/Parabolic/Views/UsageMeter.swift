@@ -53,6 +53,7 @@ private struct WindowRow: View {
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
     @Environment(\.motion) private var motion
+    @AllowedHighlights private var highlights
     @Environment(AppSettings.self) private var settings
 
     var body: some View {
@@ -81,7 +82,7 @@ private struct WindowRow: View {
                 .overlay(alignment: .leading) {
                     GeometryReader { bar in
                         Capsule()
-                            .fill(theme[isHigh ? .statusAwaiting : .accent])
+                            .fill(isHigh ? AnyShapeStyle(theme[.statusAwaiting]) : theme.accentFill(highlights))
                             .frame(width: bar.size.width * min(max(shown ?? 0, 0), 1))
                     }
                 }

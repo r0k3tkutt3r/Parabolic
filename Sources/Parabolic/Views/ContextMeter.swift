@@ -67,6 +67,7 @@ struct ContextMeter: View {
         let fraction: Double?
         let tint: ColorToken
         @Environment(\.theme) private var theme
+        @AllowedHighlights private var highlights
 
         var body: some View {
             ZStack {
@@ -74,7 +75,8 @@ struct ContextMeter: View {
                 if let fraction {
                     Circle()
                         .trim(from: 0, to: max(fraction, 0.02))
-                        .stroke(theme[tint == .textSecondary ? .accent : tint], style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .stroke(tint == .textSecondary ? theme.accentFill(highlights) : AnyShapeStyle(theme[tint]),
+                                style: StrokeStyle(lineWidth: 2, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
             }

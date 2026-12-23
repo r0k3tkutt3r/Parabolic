@@ -97,7 +97,7 @@ struct SidebarView: View {
                     .padding(.horizontal, 8)
                     .frame(minHeight: Layout.compactHitTarget)
             }
-            .buttonStyle(RowButtonStyle(rest: .cardFill, hover: .selection))
+            .buttonStyle(RowButtonStyle(rest: .cardFill, hover: .selection, accentsHover: true))
             .help("New Agent (⌘N)")
         }
         .padding(.horizontal, 16)
@@ -186,7 +186,8 @@ struct SidebarView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .modifier(ListRowHighlight(isSelected: isSelected))
+            .modifier(ListRowHighlight(isSelected: isSelected,
+                                       finishedUnseen: session.displayState() == .finished(isUnseen: true)))
             .tag(session.id)
             .contextMenu {
                 SessionControlButtons(session: session)
@@ -210,9 +211,13 @@ struct SidebarView: View {
     }
 }
 
-/// Fills a list row while it is selected or the pointer is over it.
+/// Fills a list row while it is selected or the pointer is over it, and sweeps it once when its turn
+/// finishes out of sight.
 private struct ListRowHighlight: ViewModifier {
     let isSelected: Bool
+    let finishedUnseen: Bool
+    @State private var sweep = 0
+    @AllowedHighlights private var highlights
     // The list insets a row's content from its background, so the row's edges are the background's to watch.
     @State private var isOverContent = false
     @State private var isOverBackground = false
@@ -223,16 +228,45 @@ private struct ListRowHighlight: ViewModifier {
             .contentShape(.rect)
             .onHover { isOverContent = $0 }
             .listRowBackground(
-                ZStack { RowHighlight(fill: fill) }
+                ZStack {
+                    RowHighlight(fill: fill, fades: isSelected && highlights.accents)
+                    FinishedSweep(trigger: sweep)
+                }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(.rect)
                     .onHover { isOverBackground = $0 }
                     .padding(.horizontal, 10)
             )
+            .onChange(of: finishedUnseen) { _, finished in
+                if finished, highlights.sweep { sweep += 1 }
+            }
     }
 
     private var fill: ColorToken? {
         if isSelected { .selection } else { isOverContent || isOverBackground ? .cardFill : nil }
+    }
+}
+
+/// One pass of the finished color from the leading edge to the trailing one, each time `trigger` changes.
+private struct FinishedSweep: View {
+    let trigger: Int
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        GeometryReader { row in
+            let width = row.size.width
+            LinearGradient(colors: [.clear, theme[.statusFinished].opacity(0.35), .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: width * 0.6)
+                .keyframeAnimator(initialValue: 1.0, trigger: trigger) { band, position in
+                    band.offset(x: width * position)
+                } keyframes: { _ in
+                    MoveKeyframe(-0.6)
+                    CubicKeyframe(1.0, duration: 0.8)
+                }
+        }
+        .clipShape(RowButtonStyle.shape)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

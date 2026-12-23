@@ -17,6 +17,34 @@ struct BrandMark: View {
     }
 }
 
+/// The highlights that may show now, by the setting in Appearance and the Mac's accessibility settings.
+@propertyWrapper struct AllowedHighlights: DynamicProperty {
+    @Environment(AppSettings.self) private var settings: AppSettings?
+    @Environment(\.motion) private var motion
+    @Environment(\.accessibilityReduceMotion) private var systemReducesMotion
+    @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var wrappedValue: Highlights {
+        Highlights(isOn: settings?.showsHighlights ?? true, increasesContrast: contrast == .increased,
+                   reducesTransparency: reducesTransparency, reducesMotion: motion.reduced || systemReducesMotion)
+    }
+}
+
+extension Theme {
+    /// The accent's fill: a gradient, or the accent alone without highlights.
+    func accentFill(_ highlights: Highlights, from start: UnitPoint = .leading, to end: UnitPoint = .trailing) -> AnyShapeStyle {
+        guard highlights.accents else { return AnyShapeStyle(self[.accent]) }
+        let pair = file.accentGradientEnd
+        let light = NSColor(hex: pair.light) ?? .textColor, dark = NSColor(hex: pair.dark) ?? .textColor
+        // Resolved on the render thread too, as the theme's own colors are.
+        let last = Color(nsColor: NSColor(name: nil) { @Sendable appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        })
+        return AnyShapeStyle(LinearGradient(colors: [self[.accent], last], startPoint: start, endPoint: end))
+    }
+}
+
 /// A chrome symbol aligned with neighboring action labels and symbols.
 struct InterfaceSymbol: View {
     let symbol: String
@@ -108,10 +136,20 @@ struct AgentAvatar: View {
     var tooltip: String?
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
+    @AllowedHighlights private var highlights
 
     var body: some View {
         let badge = max(size * 0.42, 9)
         IconTile(harness: harness, size: size)
+            .background {
+                if state.needsInput, highlights.glows {
+                    RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+                        .fill(theme[.statusAwaiting].opacity(0.5))
+                        // A wider one is cut off at the edge of a sidebar row.
+                        .blur(radius: 5)
+                        .transition(.opacity)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 StateSymbol(state: state, size: badge)
                     .padding(1.5)
@@ -181,12 +219,15 @@ struct StatusPill: View {
 /// The fill behind a row or a row-like button.
 struct RowHighlight: View {
     let fill: ColorToken?
+    /// Half as strong at the trailing edge.
+    var fades = false
     @Environment(\.theme) private var theme
 
     var body: some View {
         if let fill {
             let shape = RowButtonStyle.shape
-            shape.fill(theme[fill])
+            shape.fill(LinearGradient(colors: [theme[fill], theme[fill].opacity(fades ? 0.5 : 1)],
+                                      startPoint: .leading, endPoint: .trailing))
                 .overlay {
                     // In light mode and in Matrix, the fill alone is the sidebar's color or close to it.
                     if fill == .cardFill { shape.strokeBorder(theme[.cardStroke]) }
@@ -200,21 +241,31 @@ struct RowButtonStyle: ButtonStyle {
     static let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
     var rest: ColorToken?
     var hover = ColorToken.cardFill
+    /// Draws a faint accent border while the pointer is over the button.
+    var accentsHover = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Row(configuration: configuration, rest: rest, hover: hover)
+        Row(configuration: configuration, rest: rest, hover: hover, accentsHover: accentsHover)
     }
 
     private struct Row: View {
         let configuration: Configuration
         let rest: ColorToken?
         let hover: ColorToken
+        let accentsHover: Bool
         @State private var hovering = false
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.theme) private var theme
+        @AllowedHighlights private var highlights
 
         var body: some View {
             configuration.label
                 .background { RowHighlight(fill: fill) }
+                .overlay {
+                    if accentsHover, hovering, isEnabled, highlights.accents {
+                        RowButtonStyle.shape.strokeBorder(theme[.accent].opacity(0.5))
+                    }
+                }
                 .opacity(isEnabled ? 1 : 0.4)
                 .contentShape(RowButtonStyle.shape)
                 .onHover { hovering = $0 }

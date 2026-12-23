@@ -152,6 +152,8 @@ final class AppSettings {
     var themeName: String { didSet { save(themeName, InstallHistory.themeKey) } }
     var glass: GlassStyle { didSet { save(glass, "glass") } }
     var motion: MotionPreference { didSet { save(motion, "motion") } }
+    /// The glows, gradients and the sweep over a finished row.
+    var showsHighlights: Bool { didSet { save(showsHighlights, "showsHighlights") } }
     var typography: Typography {
         didSet { save(typography.transcript, "transcriptFont"); save(typography.code, "codeFont") }
     }
@@ -194,6 +196,7 @@ final class AppSettings {
         themeName = load(InstallHistory.themeKey, ThemeFile.parabolic.name)
         glass = load("glass", .regular)
         motion = load("motion", .system)
+        showsHighlights = load("showsHighlights", true)
         typography = Typography(transcript: load("transcriptFont", fallback.transcript),
                                 code: load("codeFont", fallback.code))
         interfaceSize = load("interfaceSize", .medium)

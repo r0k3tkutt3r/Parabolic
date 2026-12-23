@@ -29,6 +29,7 @@ struct ComposerView: View {
     let onSend: (String, [Attachment]) -> ComposerRequest?
     let onStop: () -> Void
 
+    @FocusState private var isTyping: Bool
     @State private var isDropTarget = false
     @State private var isTextDropTarget = false
     @State private var skillOptions: (scope: SkillScope, options: [SkillOption])?
@@ -58,6 +59,7 @@ struct ComposerView: View {
     @Environment(\.appearsActive) private var windowIsActive
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
+    @AllowedHighlights private var highlights
 
     private static let inset: CGFloat = 16
 
@@ -193,6 +195,7 @@ struct ComposerView: View {
                              onCaret: { draft.caret = $0 }, caretRequest: draft.caretRequest,
                              initialCaret: draft.caret, handle: handle,
                              focusRequests: draft.focusRequests, wantsFocus: isFocusedPane)
+                .focused($isTyping)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text(placeholderText)
@@ -239,7 +242,12 @@ struct ComposerView: View {
         box(suggestions, selection: selection)
             .animation(motion.ease, value: editorHeight)
             .animation(motion.ease, value: attachments)
-            .background(theme[.composer], in: shape)
+            .background {
+                let glows = isTyping && windowIsActive && highlights.glows
+                shape.fill(theme[.composer])
+                    .shadow(color: theme[.accent].opacity(glows ? 0.25 : 0), radius: 12)
+                    .animation(motion.ease, value: glows)
+            }
             .shadow(color: .black.opacity(glass == .solid ? 0.05 : 0), radius: 10, y: 2)
             .overlay { ComposerActivityBand(activity: activity, shape: shape) }
             .overlay {
@@ -394,7 +402,7 @@ struct ComposerView: View {
                     .font(.system(size: 13, weight: .bold))
                     .frame(width: 28, height: 28)
                     .foregroundStyle(theme[isEnabled ? .onAccent : .textTertiary])
-                    .background(theme[.accent].opacity(isEnabled ? 1 : 0), in: Circle())
+                    .background { Circle().fill(theme.accentFill(highlights, from: .topLeading, to: .bottomTrailing)).opacity(isEnabled ? 1 : 0) }
                     .overlay(Circle().strokeBorder(theme[.cardStroke], lineWidth: isEnabled ? 0 : 1.5))
                     .contentShape(Circle())
             }

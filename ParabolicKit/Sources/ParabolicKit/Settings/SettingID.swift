@@ -34,7 +34,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
 /// Every setting in the app. Its row takes its title from here, so the words a search looks for are
 /// the words on screen.
 public enum SettingID: String, CaseIterable, Identifiable, Sendable {
-    case appearance, theme, glass, motion, editColors
+    case appearance, theme, glass, motion, highlights, editColors
     case transcriptFont, transcriptSize, codeFont, codeSize, interfaceSize
     case newAgentHarness, defaultFolder
     case claudeModel, codexModel, claudePermissions, codexPermissions
@@ -49,7 +49,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
 
     public var page: SettingsPage {
         switch self {
-        case .appearance, .theme, .glass, .motion, .editColors: .appearance
+        case .appearance, .theme, .glass, .motion, .highlights, .editColors: .appearance
         case .transcriptFont, .transcriptSize, .codeFont, .codeSize, .interfaceSize: .fonts
         case .newAgentHarness, .defaultFolder, .claudeModel, .codexModel, .claudePermissions, .codexPermissions,
              .agentsRename, .claudeVerbs, .keepsAwake, .keepsDisplayOn, .limitDisplay, .failover, .limitsPasses, .maxPasses: .agents
@@ -65,6 +65,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .theme: "Theme"
         case .glass: "Glass"
         case .motion: "Motion"
+        case .highlights: "Highlights"
         case .editColors: "Edit colors"
         case .transcriptFont: "Transcript font"
         case .transcriptSize: "Transcript size"
@@ -105,6 +106,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .theme: "palette skins presets matrix duplicate restore original json file"
         case .glass: "frosted clear solid transparency translucent blur"
         case .motion: "animations animate reduce accessibility effects"
+        case .highlights: "glow halo gradient sweep shine accents effects"
         case .editColors: "custom palette contrast terminal diff status text surfaces"
         case .transcriptFont: "typeface family chat messages reading"
         case .transcriptSize: "font text bigger smaller points zoom"

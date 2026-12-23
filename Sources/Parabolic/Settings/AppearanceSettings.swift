@@ -55,6 +55,9 @@ struct AppearanceSettings: View {
                             ForEach(MotionPreference.allCases) { Text($0.label).tag($0) }
                         }
                     }
+                    SettingRow(.highlights, "Glows, gradients and a sweep of color where something happens. Increase Contrast and Reduce Transparency turn the glows off, and Reduce Motion the sweep.") { title in
+                        Toggle(title, isOn: $settings.showsHighlights)
+                    }
                 }
                 ColorEditor(themeName: settings.themeName, isExpanded: $showsColors)
             }
