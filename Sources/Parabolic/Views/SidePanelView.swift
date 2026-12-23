@@ -76,7 +76,7 @@ private struct ToolList: View {
                 content(subject)
                 ScrollView { content(subject) }
             }
-            .buttonStyle(ToolRowStyle())
+            .buttonStyle(RowButtonStyle())
         } else {
             NoProject(choose: chooseFolder)
         }
@@ -330,26 +330,6 @@ private struct ToolRow: View {
         .foregroundStyle(theme[.textPrimary])
         .padding(.horizontal, Layout.rowInset)
         .frame(minHeight: 34)
-    }
-}
-
-private struct ToolRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
-
-    private struct Row: View {
-        let configuration: Configuration
-        @State private var hovering = false
-        @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.theme) private var theme
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-            configuration.label
-                .background(hovering && isEnabled ? theme[.cardFill] : .clear, in: shape)
-                .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.7 : 1)
-                .contentShape(shape)
-                .onHover { hovering = $0 }
-        }
     }
 }
 

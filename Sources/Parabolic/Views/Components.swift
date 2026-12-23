@@ -177,6 +177,54 @@ struct StatusPill: View {
     }
 }
 
+/// The fill behind a row or a row-like button.
+struct RowHighlight: View {
+    let fill: ColorToken?
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if let fill {
+            let shape = RowButtonStyle.shape
+            shape.fill(theme[fill])
+                .overlay {
+                    // In light mode and in Matrix, the fill alone is the sidebar's color or close to it.
+                    if fill == .cardFill { shape.strokeBorder(theme[.cardStroke]) }
+                }
+        }
+    }
+}
+
+/// A button whose whole frame highlights and takes clicks: sidebar rows, tool rows and small icon buttons.
+struct RowButtonStyle: ButtonStyle {
+    static let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+    var rest: ColorToken?
+    var hover = ColorToken.cardFill
+
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration, rest: rest, hover: hover)
+    }
+
+    private struct Row: View {
+        let configuration: Configuration
+        let rest: ColorToken?
+        let hover: ColorToken
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .background { RowHighlight(fill: fill) }
+                .opacity(isEnabled ? 1 : 0.4)
+                .contentShape(RowButtonStyle.shape)
+                .onHover { hovering = $0 }
+        }
+
+        private var fill: ColorToken? {
+            if !isEnabled { nil } else if configuration.isPressed { .selection } else { hovering ? hover : rest }
+        }
+    }
+}
+
 /// A button that lifts a tint on hover, for cards and chips that aren't standard controls.
 struct HoverCardStyle: ButtonStyle {
     var radius: CGFloat = 12

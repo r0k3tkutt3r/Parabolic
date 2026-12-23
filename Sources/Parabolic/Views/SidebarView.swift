@@ -89,9 +89,16 @@ struct SidebarView: View {
                 .foregroundStyle(theme[.textPrimary])
                 .lineLimit(1)
             Spacer(minLength: 0)
-            Button("New Agent", systemImage: "square.and.pencil") { onNewAgent(nil) }
-                .controlSize(.small)
-                .help("New Agent (⌘N)")
+            Button { onNewAgent(nil) } label: {
+                Label("New Agent", systemImage: "square.and.pencil")
+                    .font(chrome.status.weight(.medium))
+                    .foregroundStyle(theme[.textPrimary])
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: Layout.compactHitTarget)
+            }
+            .buttonStyle(RowButtonStyle(rest: .cardFill, hover: .selection))
+            .help("New Agent (⌘N)")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -118,22 +125,23 @@ struct SidebarView: View {
                 Label("Settings", systemImage: "gearshape")
                     .font(chrome.status)
                     .foregroundStyle(theme[.textSecondary])
-                    .frame(height: 28)
-                    .contentShape(.rect)
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RowButtonStyle())
             .help("Settings (⌘,)")
-            Spacer(minLength: 0)
             if keepAwake.isHeld {
                 Label("Awake", systemImage: "cup.and.saucer.fill")
                     .font(chrome.caption)
                     .foregroundStyle(theme[.textSecondary])
                     .help("Your Mac won't idle to sleep while agents work. Turn this off in Settings > Agents.")
                     .accessibilityLabel("Keeping your Mac awake")
+                    .fixedSize()
+                    .padding(.trailing, 6)
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .animation(motion.spring, value: keepAwake.isHeld)
     }
@@ -177,9 +185,7 @@ struct SidebarView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .listRowBackground(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isSelected ? theme[.selection] : .clear)
-                .padding(.horizontal, 10))
+            .modifier(ListRowHighlight(isSelected: isSelected))
             .tag(session.id)
             .contextMenu {
                 SessionControlButtons(session: session)
@@ -211,6 +217,32 @@ struct SidebarView: View {
     }
 }
 
+/// Fills a list row while it is selected or the pointer is over it.
+private struct ListRowHighlight: ViewModifier {
+    let isSelected: Bool
+    // The list insets a row's content from its background, so the row's edges are the background's to watch.
+    @State private var isOverContent = false
+    @State private var isOverBackground = false
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            .onHover { isOverContent = $0 }
+            .listRowBackground(
+                ZStack { RowHighlight(fill: fill) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(.rect)
+                    .onHover { isOverBackground = $0 }
+                    .padding(.horizontal, 10)
+            )
+    }
+
+    private var fill: ColorToken? {
+        if isSelected { .selection } else { isOverContent || isOverBackground ? .cardFill : nil }
+    }
+}
+
 private struct WorkspaceHeader: View {
     let name: String
     let folder: URL
@@ -236,9 +268,8 @@ private struct WorkspaceHeader: View {
                 Image(systemName: "plus")
                     .font(.system(size: 11, weight: .semibold))
                     .frame(width: Layout.compactHitTarget, height: Layout.compactHitTarget)
-                    .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RowButtonStyle())
             .help("New Agent in \(name)")
             .accessibilityLabel("New Agent in \(name)")
         }
