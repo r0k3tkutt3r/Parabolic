@@ -52,9 +52,7 @@ struct RootView: View {
             // content past its edges. So neither the panes nor the panel has a say in the least height.
             .frame(minHeight: 0, maxHeight: .infinity)
             .background { theme[isSplit ? .sidebar : .surface].ignoresSafeArea() }
-            // Hiding it to make room isn't the user closing it.
-            .inspector(isPresented: Binding(get: { store.shownPanel != nil && !panelYields },
-                                            set: { if !$0 && !panelYields { store.show(nil) } })) {
+            .inspector(isPresented: Binding(get: { store.shownPanel != nil && !panelYields }, set: sidePanelMoved)) {
                 SidePanelView()
                     .frame(minHeight: 0, maxHeight: .infinity)
                     .inspectorColumnWidth(min: PaneLayout.minSidePanelWidth, ideal: 320, max: 1000)
@@ -110,6 +108,18 @@ struct RootView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(12)
                 .frame(width: 260)
+        }
+    }
+
+    /// Dragging the window's right edge opens and closes the panel too, and SwiftUI repeats each change made here.
+    private func sidePanelMoved(isPresented: Bool) {
+        if isPresented {
+            // Already on screen, and the window widens for it when it can.
+            panelYields = false
+            if store.shownPanel == nil { store.show(.tools) }
+        } else if !panelYields {
+            // Hiding it to make room isn't the user closing it.
+            store.show(nil)
         }
     }
 
