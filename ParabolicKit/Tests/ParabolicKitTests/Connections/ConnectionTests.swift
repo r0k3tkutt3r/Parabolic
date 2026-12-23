@@ -67,6 +67,72 @@ struct ConnectionTests {
         #expect(throws: ConnectionError.rejected) {
             try ClaudeConnectionManager.pluginResult(lines[15], key: "other@example")
         }
+        // A refused acceptance asks for the same command again.
+        #expect(try ClaudeConnectionManager.pluginResult(lines[21], key: command.key) == challenge)
+    }
+
+    @Test func claudeListWaitsForTheAccountsServers() async throws {
+        let rows = try await fakeClaudeList(account: true)
+        #expect(rows.map(\.name) == ["claude.ai Example", "rocket", "parabolic"])
+        let account = try #require(rows.first)
+        #expect(account.status == .connected)
+        #expect(account.managementURL?.host == "claude.ai")
+    }
+
+    @Test func claudeListWithoutAnAccountEndsSoon() async throws {
+        let start = ContinuousClock.now
+        #expect(try await fakeClaudeList(account: false).map(\.name) == ["rocket", "parabolic"])
+        #expect(ContinuousClock.now - start < .seconds(5))
+    }
+
+    /// As the CLI was seen to answer: the account's servers join, pending, a moment after the first reply.
+    private func fakeClaudeList(account: Bool) async throws -> [Connection] {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appending(path: "claude")
+        try """
+            #!/usr/bin/python3
+            import json, sys, time
+            first = None
+            for line in sys.stdin:
+                message = json.loads(line)
+                body = {}
+                if message["request"]["subtype"] == "mcp_status":
+                    now = time.monotonic()
+                    first = first or now
+                    servers = [{"name": "rocket", "status": "connected", "scope": "user"}]
+                    if \(account ? "True" : "False") and now - first > 0.2:
+                        status = "connected" if now - first > 0.7 else "pending"
+                        servers.insert(0, {"name": "claude.ai Example", "status": status, "scope": "claudeai"})
+                    body = {"mcpServers": servers}
+                print(json.dumps({"type": "control_response", "response": {
+                    "subtype": "success", "request_id": message["request_id"], "response": body}}), flush=True)
+            """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        return try await ClaudeConnectionManager(project: folder, executable: script.path, environment: [:]).list()
+    }
+
+    @Test func aListSettlesOnceNothingIsPendingOrNewAndNeverWaitsForever() {
+        func body(_ names: [String], _ status: String = "connected") -> JSONValue {
+            ["mcpServers": .array(names.map { ["name": .string($0), "status": .string(status)] })]
+        }
+        func answers(_ steps: [(Duration, JSONValue)]) -> [Bool] {
+            let start = ContinuousClock.now
+            var wait = ClaudeServerListWait()
+            return steps.map { wait.isOver($0.1, at: start + $0.0) }
+        }
+        #expect(answers([
+            (.zero, body(["a"])),
+            (.milliseconds(900), body(["a", "b"])),
+            (.milliseconds(1100), body(["a", "b"])),
+            (.seconds(3), body(["a", "b"], "pending")),
+            (.seconds(4), body(["a", "b"]))
+        ]) == [false, false, false, false, true])
+        #expect(answers([
+            (.zero, body(["a"], "pending")),
+            (ClaudeServerListWait.limit, body(["a"], "pending"))
+        ]) == [false, true])
     }
 
     @Test func codexConfigStatusAndLogin() throws {

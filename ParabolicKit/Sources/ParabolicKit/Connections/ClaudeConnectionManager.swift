@@ -1,6 +1,31 @@
 import Darwin
 import Foundation
 
+/// Decides when `mcp_status` has told everything. Claude adds the servers of a claude.ai account a
+/// moment after the session starts, all at once and still pending, and nothing says whether they are
+/// yet to come. Until then a list without them looks finished, so it has to stay the same for a while.
+struct ClaudeServerListWait {
+    /// They were seen to follow 0.1 to 0.2 seconds after the first reply.
+    static let quiet = Duration.seconds(1)
+    /// For a server that stays pending. It then shows as connecting.
+    static let limit = Duration.seconds(8)
+
+    private var first: ContinuousClock.Instant?
+    private var changed: ContinuousClock.Instant?
+    private var names: Set<String> = []
+
+    mutating func isOver(_ body: JSONValue, at now: ContinuousClock.Instant) -> Bool {
+        let servers = body["mcpServers"]?.array ?? []
+        let names = Set(servers.compactMap { $0["name"]?.string })
+        if changed == nil || names != self.names { changed = now }
+        self.names = names
+        let first = first ?? now
+        self.first = first
+        if now - first >= Self.limit { return true }
+        return !servers.contains { $0["status"] == "pending" } && now - (changed ?? now) >= Self.quiet
+    }
+}
+
 public struct ClaudeConnectionManager: ConnectionManager {
     public let harness = HarnessKind.claude
     public let scopes: [Connection.Scope] = [.local, .project, .user]
@@ -186,7 +211,7 @@ public struct ClaudeConnectionManager: ConnectionManager {
                     "--permission-prompt-tool", "stdio", "--no-session-persistence", "--model", "haiku"]
         let request = try ClaudeControl.encode(ClaudeControl.connectionRequest(id, server: name, enabled: enabled)) + [10]
         var result: JSONValue?
-        var retries = 0
+        var wait = ClaudeServerListWait()
         _ = try await process(args, timeout: .seconds(login == nil ? 30 : 300)) { child in
             try child.stdin.write(contentsOf: ClaudeControl.encode(ClaudeInitialization.initialize) + [10])
         } line: { child, line in
@@ -197,9 +222,7 @@ public struct ClaudeConnectionManager: ConnectionManager {
             }
             do {
                 guard let body = try ClaudeControl.connectionReply(message, to: id) else { return }
-                if id == "mcp_status", retries < 8,
-                   body["mcpServers"]?.array?.contains(where: { $0["status"] == "pending" }) == true {
-                    retries += 1
+                if id == "mcp_status", !wait.isOver(body, at: .now) {
                     Task {
                         try? await Task.sleep(for: .milliseconds(250))
                         try? child.stdin.write(contentsOf: request)
