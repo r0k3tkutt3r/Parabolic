@@ -179,6 +179,8 @@ struct StateText: View {
     let state: AgentDisplayState
     let agent: AgentID
     var tooltip: String?
+    /// Stands in for the words where they don't fit.
+    var symbolSize: CGFloat?
     @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
@@ -194,11 +196,17 @@ struct StateText: View {
         }
     }
 
-    private var text: some View {
-        Text(state.label)
-            .font(chrome.status)
-            .foregroundStyle(theme[state.colorToken])
-            .lineLimit(1)
+    @ViewBuilder private var text: some View {
+        if let symbolSize {
+            StateSymbol(state: state, size: symbolSize)
+                .accessibilityHidden(false)
+                .accessibilityLabel(state.fullLabel)
+        } else {
+            Text(state.label)
+                .font(chrome.status)
+                .foregroundStyle(theme[state.colorToken])
+                .lineLimit(1)
+        }
     }
 }
 
@@ -206,12 +214,17 @@ struct StateText: View {
 struct StatusPill: View {
     let state: AgentDisplayState
     let agent: AgentID
+    /// Off, the state is only its symbol, with the label in its help.
+    var showsLabel = true
 
     var body: some View {
-        HStack(spacing: Layout.iconSpacing) {
-            StateSymbol(state: state, size: 14)
-                .accessibilityHidden(true)
-            StateText(state: state, agent: agent)
+        if showsLabel {
+            HStack(spacing: Layout.iconSpacing) {
+                StateSymbol(state: state, size: 14)
+                StateText(state: state, agent: agent)
+            }
+        } else {
+            StateText(state: state, agent: agent, tooltip: state.fullLabel, symbolSize: 14)
         }
     }
 }

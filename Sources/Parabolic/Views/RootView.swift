@@ -16,13 +16,24 @@ struct RootView: View {
     @State private var explainsPanel = false
 
     /// The panes and the side panel together. Measured from outside them, so hiding the panel can't change it.
-    private var detailWidth: CGFloat { windowWidth - (columns == .detailOnly ? 0 : sidebarWidth) }
+    private var detailWidth: CGFloat {
+        // As the window narrows, the sidebar's own width arrives a moment late, and the toolbar can miss
+        // the second of two changes.
+        windowWidth - (columns == .detailOnly ? 0 : min(sidebarWidth, maxSidebarWidth))
+    }
+    private var maxSidebarWidth: CGFloat { HeaderFit.maxSidebarWidth(windowWidth: windowWidth) }
+
+    private var toolbarRoom: CGFloat {
+        HeaderFit.toolbarRoom(detailWidth: detailWidth, hidesSidebar: columns == .detailOnly)
+    }
+    private let sidePanelButtonWidth = Layout.compactHitTarget + Layout.rowInset
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
             SidebarView(selection: selection) { startNewChat(in: $0) }
-                .navigationSplitViewColumnWidth(min: 220, ideal: 260)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarWidth = $0 }
+                // Last: the split view doesn't see the limits from inside another modifier.
+                .navigationSplitViewColumnWidth(min: HeaderFit.minSidebarWidth, ideal: 260, max: maxSidebarWidth)
         } detail: {
             let isSplit = store.layout.panes.count > 1
             // Window-wide notices go above the panes.
@@ -51,18 +62,18 @@ struct RootView: View {
             .navigationTitle(store.title(of: store.layout.focused.content))
             .navigationSubtitle(store.panelFolder?.lastPathComponent ?? "")
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    HStack(spacing: Layout.iconSpacing) {
-                        // Split panes each carry their own.
-                        if let focused, !isSplit {
-                            StatusPill(state: focused.displayState(verb: focused.activityVerb(enabled: settings.showsClaudeVerbs)),
-                                       agent: focused.id)
-                            ChainChips(agent: focused.id)
-                            EarlierConversationsButton(session: focused)
-                        }
-                        sidePanelButton
+                // Split panes each carry their own.
+                let controlled = isSplit ? nil : focused
+                if let focused = controlled {
+                    ToolbarItem(placement: .primaryAction) {
+                        AgentToolbarControls(session: focused, room: max(0, toolbarRoom - sidePanelButtonWidth))
                     }
-                    .padding(.horizontal, Layout.rowInset)
+                }
+                // An item of its own, so nothing beside it can take it along when the toolbar runs out of room.
+                ToolbarItem(placement: .primaryAction) {
+                    sidePanelButton
+                        .padding(.leading, controlled == nil ? Layout.rowInset : 0)
+                        .padding(.trailing, Layout.rowInset)
                 }
             }
         }
@@ -122,5 +133,86 @@ struct RootView: View {
 
     private func startNewChat(in folder: URL?) {
         store.arrange { $0.set(.newChat(folder: folder), in: $0.focusedID) }
+    }
+}
+
+/// The focused agent's state, chains and earlier conversations in the toolbar, never wider than `room`.
+/// They share a capsule with the side panel button after them.
+private struct AgentToolbarControls: View {
+    let session: AgentSession
+    let room: CGFloat
+    @State private var widths: [HeaderFit: CGFloat] = [:]
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        let rest = Layout.rowInset + Layout.iconSpacing + Layout.compactHitTarget + Layout.iconSpacing
+        AtMost(width: room) {
+            HStack(spacing: Layout.iconSpacing) {
+                status(.most(in: room - rest, widths: widths))
+                EarlierConversationsButton(session: session)
+            }
+            .padding(.leading, Layout.rowInset)
+            .padding(.trailing, Layout.iconSpacing)
+        }
+        .clipped()
+        .background {
+            ZStack {
+                ForEach(HeaderFit.allCases, id: \.self) { fit in
+                    status(fit)
+                        .fixedSize()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widths[fit] = $0 }
+                }
+            }
+            .environment(\.motion, Motion(reduced: true))
+            .hidden()
+        }
+        .background(ToolbarItemResizer())
+    }
+
+    private func status(_ fit: HeaderFit) -> some View {
+        HStack(spacing: Layout.iconSpacing) {
+            StatusPill(state: session.displayState(verb: session.activityVerb(enabled: settings.showsClaudeVerbs)),
+                       agent: session.id, showsLabel: fit != .symbols)
+            ChainChips(agent: session.id, showsNames: fit == .whole)
+                .fixedSize()
+        }
+    }
+}
+
+/// Keeps its content within a width, and has that one size whatever it is offered: a toolbar drops an
+/// item too wide for it, and leaves one that could be narrower at its old width when there's more room.
+private nonisolated struct AtMost: SwiftUI.Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: SwiftUI.LayoutSubviews, cache: inout ()) -> CGSize {
+        let size = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: min(size.width, width), height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: SwiftUI.LayoutSubviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// Has the toolbar measure its item again whenever the item's width changes. It misses a change made
+/// while the window resizes, and the item would then cover the one after it.
+private struct ToolbarItemResizer: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ResizerView() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class ResizerView: NSView {
+        override func setFrameSize(_ size: NSSize) {
+            let changes = size.width != frame.width
+            super.setFrameSize(size)
+            guard changes else { return }
+            // Once this layout is over; during it, the toolbar takes no notice.
+            DispatchQueue.main.async { [weak self] in
+                var view: NSView? = self
+                while let current = view {
+                    current.invalidateIntrinsicContentSize()
+                    view = current.superview
+                }
+            }
+        }
     }
 }
