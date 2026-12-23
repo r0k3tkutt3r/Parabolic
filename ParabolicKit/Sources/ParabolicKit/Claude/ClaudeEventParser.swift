@@ -93,6 +93,7 @@ public struct ClaudeEventParser: Sendable {
         case "control_cancel_request":
             line.requestID.map { [.approvalResolved(id: ApprovalID($0), decision: nil)] } ?? [.unknown(type: line.type, raw: raw)]
         case "rate_limit_event": rateLimit(line)
+        case "command_lifecycle": []
         default: [.unknown(type: line.type, raw: raw)]
         }
     }

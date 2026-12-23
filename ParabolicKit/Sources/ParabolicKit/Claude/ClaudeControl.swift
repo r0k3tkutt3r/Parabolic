@@ -161,3 +161,20 @@ struct ClaudeControl {
         return try encoder.encode(message)
     }
 }
+
+extension ClaudeControl {
+    static func connectionRequest(_ subtype: String, server: String? = nil, enabled: Bool? = nil) -> JSONValue {
+        var fields: [String: JSONValue] = ["subtype": .string(subtype)]
+        if let server { fields["serverName"] = .string(server) }
+        if subtype == "mcp_authenticate" { fields["noBrowser"] = .bool(true) }
+        if let enabled { fields["enabled"] = .bool(enabled) }
+        return request(id: subtype, .object(fields))
+    }
+
+    static func connectionReply(_ message: JSONValue, to id: String) throws -> JSONValue? {
+        guard message["type"] == "control_response", let reply = message["response"],
+              reply["request_id"]?.string == id else { return nil }
+        guard reply["subtype"] == "success" else { throw ConnectionError.rejected }
+        return reply["response"] ?? [:]
+    }
+}

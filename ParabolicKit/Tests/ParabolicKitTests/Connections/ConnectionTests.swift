@@ -1,0 +1,159 @@
+import Foundation
+import Testing
+@testable import ParabolicKit
+
+struct ConnectionTests {
+    private func capture(_ harness: HarnessKind) throws -> [JSONValue] {
+        try Fixture.lines("../Connections/\(harness.rawValue).jsonl").map {
+            try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8))
+        }
+    }
+
+    @Test func claudeStatusAndControls() throws {
+        let lines = try capture(.claude)
+        func reply(_ i: Int, _ id: String) throws -> JSONValue {
+            try #require(try ClaudeControl.connectionReply(lines[i], to: id))
+        }
+        func rows(_ i: Int) throws -> [Connection] {
+            try ClaudeConnectionManager.servers(reply(i, "mcp_status"))
+        }
+        #expect(try rows(0).first?.status == .connecting)
+        #expect(try reply(1, "mcp_reconnect") == [:])
+        #expect(try reply(2, "mcp_toggle") == [:])
+        #expect(try rows(3).first?.status == .off)
+        let connected = try #require(rows(4).first)
+        #expect(connected.scope == .local)
+        #expect(connected.status == .connected)
+        #expect(connected.transport == .stdio(command: "python3"))
+        #expect(connected.tools == ["send_message", "spawn_agent"])
+        let web = try rows(5)[1]
+        #expect(web.status == .failed("NETWORK_UNREACHABLE"))
+        #expect(web.secretNames == ["Authorization"])
+        #expect(!String(reflecting: web).contains("REDACTED"))
+        #expect(try reply(9, "reload_plugins")["commands"]?.array?.first?["name"] == "demo:hello")
+        let plugin = try #require(rows(16).first)
+        #expect(plugin.scope == .plugin("demo"))
+        #expect(plugin.actions.isEmpty)
+        let auth = try #require(rows(17).first)
+        #expect(auth.status == .needsSignIn)
+        #expect(auth.actions.contains(.signIn))
+        let url = try Connection.authorizationURL(reply(18, "mcp_authenticate")["authUrl"]?.string)
+        #expect(url.host == "example.invalid")
+        var parser = ClaudeEventParser()
+        #expect(lines[19]["type"] == "command_lifecycle")
+        #expect(parser.parse(line: lines[19].compactText).isEmpty)
+        #expect(!parser.parse(line: #"{"type":"future_event"}"#).isEmpty)
+    }
+
+    @Test func claudePluginCatalogAndApproval() throws {
+        let lines = try capture(.claude)
+        let catalog = try ClaudeConnectionManager.plugins(lines[6])
+        #expect(catalog.first?.canManage == false)
+        #expect(catalog.last?.canInstall == true)
+        #expect(catalog.last?.source == "./demo")
+        #expect(try ClaudeConnectionManager.plugins(lines[8]).first?.enabled == true)
+        #expect(try ClaudeConnectionManager.plugins(lines[11]).first?.enabled == false)
+        for i in [7, 10, 12, 13] {
+            #expect(try ClaudeConnectionManager.pluginResult(lines[i], key: "demo@example") == nil)
+        }
+        let command = try #require(ClaudeConnectionManager.plugins(lines[14]).last)
+        let challenge = try #require(try ClaudeConnectionManager.pluginResult(lines[15], key: command.key))
+        #expect(challenge.command == #"echo "$HOME/example/demo""#)
+        #expect(command.source == challenge.command)
+        #expect(challenge.sha256 == lines[15]["shownCommand"]?["sha256"]?.string)
+        #expect(throws: ConnectionError.rejected) {
+            try ClaudeConnectionManager.pluginResult(lines[15], key: "other@example")
+        }
+    }
+
+    @Test func codexConfigStatusAndLogin() throws {
+        let lines = try capture(.codex)
+        func decode<T: Decodable>(_ id: Int, _ type: T.Type) throws -> T {
+            let reply = try #require(lines.first { $0["id"]?.number == Double(id) })
+            let decoded = try JSONDecoder().decode(RPCResponse<T>.self, from: Data(reply.compactText.utf8))
+            return try #require(decoded.result)
+        }
+        func row(_ config: Int, _ page: Int) throws -> Connection {
+            let rows = try CodexConnectionManager.servers(decode(config, MCPConfiguration.self),
+                                                         decode(page, MCPStatusPage.self).data)
+            return try #require(rows.first)
+        }
+        let sample = try row(1, 2)
+        #expect(sample.scope == .user)
+        #expect(sample.status == .connected)
+        #expect(sample.secretNames == ["DEMO"])
+        #expect(!String(reflecting: sample).contains("REDACTED"))
+        #expect(sample.toolCount == 2)
+        #expect(try row(3, 4).status == .off)
+        let project = try row(5, 6)
+        #expect(project.scope == .project)
+        #expect(project.actions.isEmpty)
+        let web = try row(7, 8)
+        #expect(web.status == .needsSignIn)
+        #expect(web.secretNames == ["X-Example"])
+        let pluginRows = try CodexConnectionManager.servers(decode(1, MCPConfiguration.self),
+                                                           decode(12, MCPStatusPage.self).data)
+        #expect(pluginRows.first { $0.name == "plug" }?.scope == .plugin("sample@sample-market"))
+        #expect(try decode(14, JSONValue.self)["status"] == "ok")
+        #expect(try decode(15, JSONValue.self) == [:])
+        #expect(lines[17]["error"]?["data"]?["config_write_error_code"] == "configLayerReadonly")
+        let login = try decode(19, JSONValue.self)
+        #expect(try Connection.authorizationURL(login["authorizationUrl"]?.string).host == "example.invalid")
+    }
+
+    @Test func codexPluginCatalogAndContents() throws {
+        let results = try capture(.codex).map { $0["result"] ?? .null }
+        let catalog = try CodexConnectionManager.plugins([results[8]])
+        #expect(catalog.first?.canInstall == true)
+        #expect(catalog.first?.version == "1.0.0")
+        let contents = try CodexConnectionManager.contents(results[9])
+        #expect(contents.commands == ["sample:demo"])
+        #expect(contents.servers == ["plug"])
+        let merged = try CodexConnectionManager.plugins([results[8], results[10]])
+        #expect(merged.count == 1)
+        #expect(merged.first?.enabled == true)
+        #expect(try CodexConnectionManager.plugins([results[12]]).first?.enabled == false)
+        #expect(results[15]["authPolicy"] == "ON_INSTALL")
+        #expect(results[16] == [:])
+    }
+
+    @Test func newValuesAndReadOnlyServers() throws {
+        let rows = try ClaudeConnectionManager.servers(["mcpServers": .array([
+            ["name": "new", "status": "sleeping", "scope": "team", "transport": "pipe"],
+            ["name": "cloud", "status": "needs-auth", "scope": "claudeai"],
+            ["name": "parabolic", "status": "connected", "scope": "dynamic"]
+        ])])
+        #expect(rows.map(\.scope) == [.unknown("team"), .account, .builtIn])
+        #expect(rows[0].status == .unknown("sleeping"))
+        #expect(rows[0].transport == .other("pipe"))
+        #expect(rows.allSatisfy { $0.actions.isEmpty })
+
+        let config = try JSONDecoder().decode(MCPConfiguration.self, from: Data("""
+            {"config":{"mcp_servers":{"new":{"command":"example"}}},
+             "origins":{"mcp_servers.new.command":{"name":{"type":"team"}}}}
+            """.utf8))
+        let codex = CodexConnectionManager.servers(config, [["name": "new", "runtimeStatus": "sleeping"]])
+        #expect(codex[0].scope == .unknown("team"))
+        #expect(codex[0].status == .unknown("sleeping"))
+        #expect(codex.last?.scope == .builtIn)
+        #expect(codex.allSatisfy { $0.actions.isEmpty })
+    }
+
+    @Test func secretsStayInTheRequestBody() throws {
+        let url = try #require(URL(string: "https://example.invalid/mcp?key=private"))
+        let web = ServerDraft.Transport.http(url, headers: ["X-Token": "private"])
+        let draft = ServerDraft(name: "sample", scope: .user, transport: web)
+        for kind in HarnessKind.allCases {
+            let body = try draft.configuration(for: kind)
+            #expect(body[kind == .claude ? "headers" : "http_headers"]?["X-Token"] == "private")
+            let display = Connection.Transport(config: body, fallback: "http")
+            #expect(!String(reflecting: display).contains("private"))
+            for invalid in ["parabolic", "--help", "a.enabled"] {
+                #expect(throws: ConnectionError.invalidName) {
+                    try ServerDraft(name: invalid, scope: .user, transport: web).configuration(for: kind)
+                }
+            }
+        }
+        #expect(throws: ConnectionError.invalidReply) { try Connection.authorizationURL("file:///tmp/example") }
+    }
+}

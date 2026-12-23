@@ -481,3 +481,30 @@ struct UserInputRequest: Decodable {
 struct ServerRequestResolved: Decodable {
     let requestId: RPCID
 }
+
+struct MCPStatusPage: Decodable, Sendable {
+    let data: [JSONValue]
+    let nextCursor: String?
+}
+
+struct MCPConfiguration: Decodable, Sendable {
+    struct Config: Decodable {
+        let mcp_servers: [String: JSONValue]?
+    }
+
+    let config: Config
+    let origins: [String: JSONValue]
+    var servers: [String: JSONValue] { config.mcp_servers ?? [:] }
+
+    func scope(of name: String) -> Connection.Scope {
+        let field = servers[name]?["command"] == nil ? "url" : "command"
+        let source = origins["mcp_servers.\(name).\(field)"]?["name"]?["type"]?.string
+        return .init(source ?? "unknown")
+    }
+}
+
+struct ConfigValueWrite: Encodable {
+    let keyPath: String
+    let value: JSONValue
+    let mergeStrategy = "replace"
+}

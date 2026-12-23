@@ -286,3 +286,39 @@ extension CodexAppServer {
         }
     }
 }
+
+extension CodexAppServer {
+    /// Config errors can echo a submitted value. Never forward their text to the page.
+    func connectionRequest<R: Decodable & Sendable>(_ method: String, _ params: some Encodable & Sendable,
+                                                     as: R.Type) async throws -> R {
+        do {
+            return try await request(method, params, as: R.self)
+        } catch Failure.cliNotFound {
+            throw ConnectionError.cliNotFound
+        } catch {
+            throw ConnectionError.rejected
+        }
+    }
+
+    func mcpStatus(project: URL, needsProject: Bool) async throws -> [JSONValue] {
+        // A threadless inventory ignores the folder, even after config/read with cwd.
+        var thread: String?
+        if needsProject {
+            let start: JSONValue = ["cwd": .string(project.path), "ephemeral": .bool(true)]
+            thread = try await connectionRequest("thread/start", start, as: ThreadResult.self).thread.id
+        }
+        defer {
+            if let thread { post("thread/unsubscribe", ThreadParams(threadId: thread)) }
+        }
+        var rows: [JSONValue] = []
+        var cursor: String?
+        repeat {
+            let params: JSONValue = ["threadId": thread.map(JSONValue.string) ?? .null,
+                                     "cursor": cursor.map(JSONValue.string) ?? .null]
+            let page = try await connectionRequest("mcpServerStatus/list", params, as: MCPStatusPage.self)
+            rows += page.data
+            cursor = page.nextCursor
+        } while cursor != nil
+        return rows
+    }
+}
