@@ -435,6 +435,9 @@ private struct InstallSheet: View {
                             install.command = command
                         } else if model.problem == nil {
                             dismiss()
+                        } else {
+                            // The problem takes the question's place. Install asks again from the start.
+                            install.command = nil
                         }
                     }
                 }

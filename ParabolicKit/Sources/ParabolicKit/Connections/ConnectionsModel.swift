@@ -146,6 +146,7 @@ public final class ConnectionsModel {
             let harness = manager.harness
             guard busy.insert(harness).inserted else { continue }
             defer { busy.remove(harness) }
+            var refusal: (any Error)?
             do {
                 let draft = try form.draft(scope: form.scope(in: manager.scopes))
                 // Nothing is removed for a definition that can't be added.
@@ -159,16 +160,27 @@ public final class ConnectionsModel {
                 added.insert(harness)
                 if let old { removedByReplace[old.id] = nil }
             } catch {
-                var failure = Self.words(error, harness)
+                refusal = error
+            }
+            await reloadServers(harness)
+            if var refusal {
+                // Claude gives no reason, so the list has to say whether the name was taken.
+                if old == nil, refusal as? ConnectionError == .rejected, holds(form.name, form.scope(in: manager.scopes), harness) {
+                    refusal = ConnectionError.alreadyExists
+                }
+                var failure = Self.words(refusal, harness)
                 if let old, old.harness == harness, removedByReplace[old.id] != nil {
                     failure += " The old server \(old.name) was already removed. Choose Replace again to add the new one."
                 }
                 failures.append(failure)
             }
-            await reloadServers(harness)
         }
         if !failures.isEmpty { problem = failures.joined(separator: "\n") }
         return added
+    }
+
+    private func holds(_ name: String, _ scope: Connection.Scope, _ harness: HarnessKind) -> Bool {
+        servers[harness]?.items.contains { $0.name == name && $0.scope == scope } == true
     }
 
     /// Where each chosen harness that can't use the picked scope will put the server instead.
@@ -199,7 +211,11 @@ public final class ConnectionsModel {
     /// Returns the command a marketplace wants run first, to be shown and accepted before trying again.
     public func install(_ plugin: ConnectionPlugin, accepting hash: String? = nil) async -> PluginCommand? {
         var command: PluginCommand?
-        await change(plugin.harness, reload: reloadPlugins) { command = try await $0.install(plugin, accepting: hash) }
+        await change(plugin.harness, reload: reloadPlugins) {
+            let next = try await $0.install(plugin, accepting: hash)
+            if let hash, next?.sha256 == hash { throw ConnectionError.commandRefused }
+            command = next
+        }
         return command
     }
 
@@ -227,14 +243,15 @@ public final class ConnectionsModel {
 
     /// The managers drop the CLI's own text, which can echo a submitted value.
     static func words(_ error: any Error, _ harness: HarnessKind) -> String {
-        let name = harness.displayName
+        let name = harness == .claude ? "Claude Code" : harness.displayName
         return switch error as? ConnectionError {
         case .invalidName: "A server name takes letters, digits, - and _, and can't be \(BridgeTool.server)."
         case .invalidTransport: "Enter a command, or a web address starting with http or https."
         case .alreadyExists: "\(name) already has a server of that name."
         case .unsupported: "\(name) can't do that here."
-        case .rejected: "\(name) rejected the request. A server of that name may already exist."
+        case .rejected: "\(name) refused the request."
         case .invalidReply: "\(name) replied in a way Parabolic doesn't understand. Updating it may help."
+        case .commandRefused: "\(name) refused the install, although you accepted its command."
         case .cliNotFound: "Couldn't find the \(name) CLI on your login shell's PATH."
         case nil: "\(name) couldn't be asked."
         }

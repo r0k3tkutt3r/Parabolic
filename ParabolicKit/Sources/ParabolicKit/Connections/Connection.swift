@@ -169,6 +169,8 @@ public struct PluginCommand: Equatable, Sendable {
 
 public enum ConnectionError: Error, Equatable {
     case invalidName, invalidTransport, alreadyExists, unsupported, rejected, invalidReply, cliNotFound
+    /// The CLI asked for the same command again after it was accepted.
+    case commandRefused
 }
 
 /// Bound to the folder the user selected. Listing can start configured processes.

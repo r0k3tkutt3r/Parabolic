@@ -11,6 +11,7 @@ private final class FakeManager: ConnectionManager, @unchecked Sendable {
     var installed: [ConnectionPlugin] = []
     var log: [String] = []
     var failing: ConnectionError?
+    var refusesCommands = false
     /// Limits `failing` to the calls that start with this.
     var failingOnly = ""
 
@@ -38,7 +39,7 @@ private final class FakeManager: ConnectionManager, @unchecked Sendable {
     func contents(of plugin: ConnectionPlugin) async throws -> PluginContents? { nil }
     func install(_ plugin: ConnectionPlugin, accepting hash: String?) async throws -> PluginCommand? {
         try act("install \(hash ?? "unaccepted")")
-        return hash == nil ? PluginCommand(command: "make", sha256: "abc") : nil
+        return hash == nil || refusesCommands ? PluginCommand(command: "make", sha256: "abc") : nil
     }
     func setEnabled(_ enabled: Bool, for plugin: ConnectionPlugin) async throws { try act("plugin \(enabled)") }
     func uninstall(_ plugin: ConnectionPlugin) async throws { try act("uninstall") }
@@ -76,6 +77,27 @@ private func plugin(_ name: String, installed: Bool) -> ConnectionPlugin {
         let model = model
         #expect(await model.add(form()) == [.claude])
         #expect(model.problem == "Codex already has a server of that name.")
+    }
+
+    @Test func aRefusedAddBlamesTheNameOnlyWhenAServerHasIt() async {
+        claude.failing = .rejected
+        var form = form()
+        form.harnesses = [.claude]
+        let model = model
+        #expect(await model.add(form).isEmpty)
+        #expect(model.problem == "Claude Code refused the request.")
+
+        func server(_ scope: Connection.Scope) -> Connection {
+            Connection(harness: .claude, name: "sample", scope: scope, transport: .other("x"),
+                       status: .connected, tools: nil, secretNames: [])
+        }
+        // The same name at another scope is no conflict.
+        claude.rows = [server(.user)]
+        #expect(await model.add(form).isEmpty)
+        #expect(model.problem == "Claude Code refused the request.")
+        claude.rows = [server(.local)]
+        #expect(await model.add(form).isEmpty)
+        #expect(model.problem == "Claude Code already has a server of that name.")
     }
 
     @Test func onlyHarnessesThatCantApplyAChangeSayItWaits() {
@@ -133,6 +155,15 @@ private func plugin(_ name: String, installed: Bool) -> ConnectionPlugin {
         #expect(command.command == "make")
         #expect(await model.install(plugin("tool", installed: false), accepting: command.sha256) == nil)
         #expect(claude.log == ["install unaccepted", "install abc"])
+    }
+
+    @Test func anInstallRefusedAfterItsCommandWasAcceptedSaysSo() async throws {
+        claude.refusesCommands = true
+        let model = model
+        let command = try #require(await model.install(plugin("tool", installed: false)))
+        #expect(model.problem == nil)
+        #expect(await model.install(plugin("tool", installed: false), accepting: command.sha256) == nil)
+        #expect(model.problem == "Claude Code refused the install, although you accepted its command.")
     }
 
     @Test func pluginsOnOfferShowOnlyWhenSearchedAndNeverRepeatAnInstalledOne() async {
