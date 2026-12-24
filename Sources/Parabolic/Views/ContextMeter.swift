@@ -58,7 +58,7 @@ struct ContextMeter: View {
         var lines = [usage.windowTokens.map { "\(usage.usedTokens.formatted()) of \($0.formatted()) tokens used" }
                      ?? "\(usage.usedTokens.formatted()) tokens used"]
         if let cost = lastTurnCost {
-            lines.append("Last turn: " + cost.formatted(.currency(code: "USD").precision(.fractionLength(2...4))))
+            lines.append("Last turn: " + OutputFilter.cost(cost))
         }
         return lines.joined(separator: "\n")
     }

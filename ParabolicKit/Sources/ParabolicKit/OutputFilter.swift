@@ -45,6 +45,15 @@ public enum ToolOutput: Hashable, Sendable {
 public enum OutputFilter {
     public static let shellTail = 20
 
+    // MARK: Costs
+
+    /// Every cost shown anywhere. Something spent never reads as nothing.
+    public static func cost(_ usd: Double, locale: Locale = .current) -> String {
+        let style = FloatingPointFormatStyle<Double>.Currency(code: "USD", locale: locale).precision(.fractionLength(2))
+        let shown = usd.formatted(style)
+        return usd > 0 && shown == 0.0.formatted(style) ? "under \(0.01.formatted(style))" : shown
+    }
+
     // MARK: Rows
 
     /// Runs on every streamed delta, so it looks only at what each card is, never at its output.

@@ -456,7 +456,7 @@ private struct TurnEndRow: View {
     private var parts: [String] {
         var parts: [String] = [summary.interrupted ? "Stopped" : "Done"]
         if let ms = summary.durationMs { parts[0] += " in " + Self.duration(ms) }
-        if let cost = summary.costUSD { parts.append(cost.formatted(.currency(code: "USD").precision(.fractionLength(2...4)))) }
+        if let cost = summary.costUSD { parts.append(OutputFilter.cost(cost)) }
         return parts
     }
 

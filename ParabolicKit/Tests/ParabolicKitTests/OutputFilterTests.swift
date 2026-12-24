@@ -188,3 +188,17 @@ import Testing
         }
     }
 }
+
+/// How a cost reads wherever one is shown.
+@Suite struct CostTextTests {
+    @Test(arguments: [
+        (0, "$0.00"),
+        (0.004, "under $0.01"),
+        (0.0108, "$0.01"),
+        (2.2386, "$2.24"),
+        (1_234.5, "$1,234.50"),
+    ])
+    func aCostHasTwoDecimalsAndSomethingIsNeverNothing(usd: Double, shown: String) {
+        #expect(OutputFilter.cost(usd, locale: Locale(identifier: "en_US")) == shown)
+    }
+}

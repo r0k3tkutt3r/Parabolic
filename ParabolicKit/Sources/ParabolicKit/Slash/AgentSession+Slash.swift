@@ -139,7 +139,7 @@ extension AgentSession {
         }
         let costs = turns.compactMap(\.costUSD)
         if !costs.isEmpty {
-            lines.append("Cost: " + costs.reduce(0, +).formatted(.currency(code: "USD").precision(.fractionLength(2...4))))
+            lines.append("Cost: " + OutputFilter.cost(costs.reduce(0, +)))
         }
         return lines
     }
