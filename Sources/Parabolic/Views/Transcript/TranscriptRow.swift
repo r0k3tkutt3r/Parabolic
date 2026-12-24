@@ -192,15 +192,7 @@ struct TranscriptRow: View, Equatable {
             .font(type.secondary)
             .foregroundStyle(theme[.textSecondary])
         case .unknown(_, let type, let raw):
-            DisclosureCard {
-                IconTile(symbol: "questionmark", size: 22)
-                WrappingRow(spacing: 10, lineSpacing: 2) {
-                    Text("Unrecognized event").fontWeight(.medium).foregroundStyle(theme[.textPrimary])
-                    Text(type).foregroundStyle(theme[.textSecondary])
-                }
-            } content: {
-                MonospacedText(text: raw)
-            }
+            UnknownStep(type: type, raw: raw)
         }
     }
 }

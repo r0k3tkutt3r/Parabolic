@@ -77,13 +77,7 @@ struct ToolStep: View {
         .timelineRail(up: linkUp, down: linkDown)
     }
 
-    private var outputBox: some View {
-        output
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme[.cardStroke]))
-    }
+    private var outputBox: some View { OutputBox { output } }
 
     @ViewBuilder private var output: some View {
         switch shownOutput {
@@ -200,6 +194,33 @@ struct PlanChip: View {
     }
 }
 
+/// An event no parser knows: one quiet line that opens onto its raw text.
+struct UnknownStep: View {
+    let type: String
+    let raw: String
+
+    var body: some View {
+        DisclosureStep {
+            StepHeader(symbol: "questionmark", name: "Unrecognized event", detail: type, isExpanded: $0)
+        } content: {
+            OutputBox { MonospacedText(text: raw, maxHeight: 260) }.padding(.leading, Timeline.tile + 10)
+        }
+    }
+}
+
+private struct OutputBox<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        content
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme[.codeBackground], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme[.cardStroke]))
+    }
+}
+
 /// How a step, or the steps folded into it, came out.
 private enum StepState: Equatable {
     case running, failed(Int), done
@@ -243,7 +264,8 @@ private struct StepHeader: View {
     let name: String
     let detail: String
     var count: String?
-    let state: StepState
+    /// nil for a line that didn't run, so has no outcome.
+    var state: StepState?
     /// nil for a step with nothing to open.
     var isExpanded: Bool?
     /// A symbol in place of the chevron, for a step that opens something elsewhere.
@@ -288,6 +310,8 @@ private struct StepHeader: View {
 
     @ViewBuilder private var statusMark: some View {
         switch state {
+        case nil:
+            EmptyView()
         case .running:
             // Still, so the line at the foot of the transcript is the only thing that moves.
             Image(systemName: "circle.dotted")
