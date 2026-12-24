@@ -38,7 +38,7 @@ private struct BlockView: View {
         case .paragraph(let text):
             InlineText(text).lineSpacing(type.bodyLineSpacing)
         case .heading(let level, let text):
-            InlineText(text).font(type.heading(level)).padding(.top, level <= 2 ? 8 : 4)
+            InlineText(text, weight: .heading).font(type.heading(level)).padding(.top, level <= 2 ? 8 : 4)
         case .code(let language, let code):
             CodeBlockView(language: language, code: code)
         case .quote(let blocks):
@@ -77,11 +77,18 @@ private struct BlockView: View {
 }
 
 private struct InlineText: View {
+    /// Which of the text is bold before its own emphasis.
+    enum Weight { case body, strong, heading }
+
     let text: AttributedString
+    let weight: Weight
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var type
 
-    init(_ text: AttributedString) { self.text = text }
+    init(_ text: AttributedString, weight: Weight = .body) {
+        self.text = text
+        self.weight = weight
+    }
 
     var body: some View {
         content
@@ -101,7 +108,12 @@ private struct InlineText: View {
     private var styled: (text: AttributedString, hasLinks: Bool) {
         var s = text
         var hasLinks = false
+        // A heading's font is already its boldest, at its own size.
+        let bold = weight == .heading ? nil : type.transcript.boldStandIn()
         for run in text.runs {
+            if let bold, weight == .strong || run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
+                s[run.range].font = bold
+            }
             if run.inlinePresentationIntent?.contains(.code) == true {
                 s[run.range].font = type.codeFont
                 s[run.range].backgroundColor = theme[.inlineCode]
@@ -180,7 +192,7 @@ private struct TableView: View {
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
                 GridRow {
                     ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
-                        InlineText(cell).bold()
+                        InlineText(cell, weight: .strong).bold()
                     }
                 }
                 Rectangle().fill(theme[.divider]).frame(height: 1)

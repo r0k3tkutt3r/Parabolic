@@ -99,13 +99,15 @@ struct Typography: Equatable {
     var codeFont: Font { code.font(monospaced: true) }
     var codeSmall: Font { code.font(monospaced: true, scale: 0.92) }
 
-    func heading(_ level: Int) -> Font {
-        switch level {
-        case 1: transcript.font(monospaced: false, scale: 1.45, weight: .bold)
-        case 2: transcript.font(monospaced: false, scale: 1.25, weight: .bold)
-        case 3: transcript.font(monospaced: false, scale: 1.1, weight: .semibold)
-        default: transcript.font(monospaced: false, weight: .semibold)
+    @MainActor func heading(_ level: Int) -> Font {
+        let (scale, weight): (Double, Font.Weight) = switch level {
+        case 1: (1.45, .bold)
+        case 2: (1.25, .bold)
+        case 3: (1.1, .semibold)
+        default: (1, .semibold)
         }
+        return transcript.boldStandIn(scale: scale, weight: weight)
+            ?? transcript.font(monospaced: false, scale: scale, weight: weight)
     }
 }
 
