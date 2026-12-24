@@ -413,20 +413,31 @@ enum ToolSummary {
 
     static func line(tool: String, input: JSONValue, cwd: String?) -> String {
         if let call = BridgeTool(qualifiedName: tool) { return truncated(line(call, input).replacing("\n", with: " ")) }
-        guard let field = primaryField[tool], let value = input[field]?.string else {
-            return truncated(input.compactText)
+        let field = primaryField[tool]
+        let value = if let field { input[field]?.string } else { headline(input) }
+        guard let value else {
+            return input == .object([:]) ? "" : truncated(input.compactText)
         }
         let firstLine = value.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? value
-        if field.hasSuffix("_path"), let cwd, firstLine.hasPrefix(cwd + "/") {
+        if field?.hasSuffix("_path") == true, let cwd, firstLine.hasPrefix(cwd + "/") {
             return truncated(String(firstLine.dropFirst(cwd.count + 1)))
         }
         return truncated(firstLine)
     }
 
-    /// The input's primary value in full, when the one-line summary cuts it short.
+    private static let headlineFields = ["query", "prompt", "description", "name", "path", "url", "content", "text", "message"]
+
+    /// The words that say most about a call to a tool with no primary field.
+    private static func headline(_ input: JSONValue) -> String? {
+        guard case .object(let fields) = input else { return nil }
+        return (headlineFields + fields.keys.sorted()).lazy.compactMap { fields[$0]?.string }.first { !$0.isEmpty }
+    }
+
+    /// What an approval shows beyond its one line: all of an unlisted tool's input, since the line
+    /// picks one field, or else the primary value when the line cuts it short.
     static func overflow(tool: String, input: JSONValue) -> String? {
-        if isMCP(tool) { return fields(input) }
-        let value = primaryField[tool].flatMap { input[$0]?.string } ?? input.compactText
+        guard !isMCP(tool), let field = primaryField[tool] else { return fields(input) }
+        let value = input[field]?.string ?? input.compactText
         return value.contains("\n") || value.count > maxLength ? value : nil
     }
 

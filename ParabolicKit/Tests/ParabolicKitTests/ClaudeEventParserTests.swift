@@ -151,10 +151,23 @@ import Testing
         ("Read", #"{"file_path":"/work/a/b.swift"}"#, "a/b.swift"),
         ("Edit", #"{"file_path":"/elsewhere/c.swift","old_string":"x","new_string":"y"}"#, "/elsewhere/c.swift"),
         ("TodoWrite", #"{"todos":[]}"#, #"{"todos":[]}"#),
+        ("ListAgents", "{}", ""),
+        ("ToolSearch", #"{"max_results":5,"query":"select:SendMessage"}"#, "select:SendMessage"),
+        ("CustomTool", #"{"alpha":"a","prompt":"p\nmore","url":"u"}"#, "p"),
+        ("CustomTool", #"{"zeta":"z","beta":"b","query":""}"#, "b"),
+        ("CustomTool", #"{"count":2}"#, #"{"count":2}"#),
     ])
     func toolSummaries(tool: String, input: String, summary: String) throws {
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(input.utf8))
         #expect(ToolSummary.line(tool: tool, input: value, cwd: "/work") == summary)
+    }
+
+    @Test func anApprovalForAnUnlistedToolShowsItsWholeInput() throws {
+        var parser = ClaudeEventParser()
+        let events = parser.parse(line: #"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"CustomTool","input":{"query":"a","force":true}}}"#)
+        guard case .approvalRequested(let approval)? = events.first else { Issue.record("no approval"); return }
+        #expect(approval.summary == "a")
+        #expect(approval.detail == "force: true\nquery: a")
     }
 }
 
