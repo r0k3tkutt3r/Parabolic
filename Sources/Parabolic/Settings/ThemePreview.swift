@@ -11,7 +11,7 @@ struct ThemePreview: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         HStack(spacing: 0) {
-            sidebar.frame(width: 158)
+            sidebar.frame(width: 188)
             Rectangle().fill(theme[.divider]).frame(width: 1)
             conversation
         }
@@ -30,38 +30,26 @@ struct ThemePreview: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
-            row("Refactor parser", .claude, "Working", .statusWorking, selected: true)
-            row("Fix flaky test", .codex, "Needs your approval", .statusAwaiting)
-            row("Release notes", .claude, "Finished", .statusFinished)
-            row("Upgrade deps", .codex, "Stopped with an error", .statusError)
-            row("Write docs", .claude, "Idle", .statusIdle)
+            row("Refactor parser", .claude, .working(.tool(.editing)), selected: true)
+            row("Fix flaky test", .codex, .needs(.permission, count: 1))
+            row("Release notes", .claude, .finished(isUnseen: true))
+            row("Upgrade deps", .codex, .failed(cause: nil))
+            row("Write docs", .claude, .ready)
         }
         .padding(6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme[.sidebar])
+        .environment(\.motion, Motion(reduced: true))
     }
 
-    private func row(_ name: String, _ harness: HarnessKind, _ state: String, _ tint: ColorToken,
+    private func row(_ name: String, _ harness: HarnessKind, _ state: AgentDisplayState,
                      selected: Bool = false) -> some View {
-        HStack(spacing: 8) {
-            IconTile(harness: harness)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .font(chrome.name)
-                    .foregroundStyle(theme[.textPrimary])
-                Text(state)
-                    .font(chrome.caption)
-                    .foregroundStyle(theme[tint])
+        AgentRow(name: name, harness: harness, state: state, request: nil, agent: AgentID(), tooltip: "")
+            .padding(.horizontal, 8)
+            .background(selected ? theme[.selection] : .clear, in: RowButtonStyle.shape)
+            .overlay(alignment: .leading) {
+                if selected { Capsule().fill(theme[.accent]).frame(width: 3).padding(.vertical, 6) }
             }
-            .lineLimit(1)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selected ? theme[.selection] : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(alignment: .leading) {
-            if selected { Capsule().fill(theme[.accent]).frame(width: 3).padding(.vertical, 6) }
-        }
     }
 
     private var conversation: some View {
