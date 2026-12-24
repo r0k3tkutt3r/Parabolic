@@ -232,6 +232,22 @@ import Testing
         #expect(shown([step("1"), record("p", call: nil)]) == ["1", "approval-p"])
     }
 
+    @Test func aDeniedCallOfASubagentIsOnlyItsRecord() {
+        func call(_ id: String, _ children: [ToolCard]) -> ToolCard {
+            ToolCard(call: ToolCall(id: id, name: "Task", inputJSON: "{}", summary: "look"),
+                     result: ToolResult(output: "", isError: false), children: children)
+        }
+        func denied(_ id: String) -> ToolCard {
+            ToolCard(call: ToolCall(id: id, name: "Bash", inputJSON: "{}", summary: "rm x"),
+                     result: ToolResult(output: "", isError: true))
+        }
+        let rows = [TranscriptItem.tool(call("a", [denied("1"), call("b", [denied("2"), denied("3")])])),
+                    record("p", call: "1"), record("q", call: "2")]
+        #expect(OutputFilter.entries(rows).first == .item(.tool(call("a", [call("b", [denied("3")])]))))
+        #expect(TranscriptSearch.find("rm x", in: rows).map(\.target) == ["3", "approval-p", "approval-q"])
+        #expect(OutputFilter.entries(rows, raw: true).first == .item(rows[0]))
+    }
+
     @Test func rawOutputShowsBoth() {
         let items = [step("1"), record("p", call: "1")]
         #expect(OutputFilter.entries(items, raw: true) == items.map(TranscriptEntry.item))

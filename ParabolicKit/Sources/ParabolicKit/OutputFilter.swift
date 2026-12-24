@@ -61,13 +61,13 @@ public enum OutputFilter {
         raw ? items.map(TranscriptEntry.item) : foldingSteps(gatheringPlanUpdates(droppingDeniedSteps(items)))
     }
 
-    /// Rule: a denied call is its record alone, not also the step that failed for it.
+    /// Rule: a denied call is its record alone, not also the step that failed for it, even among a subagent's.
     static func droppingDeniedSteps(_ items: [TranscriptItem]) -> [TranscriptItem] {
         let denied = Set(items.compactMap { item -> String? in
             if case .approval(let card) = item, card.state == .decided(.deny) { card.approval.call } else { nil }
         })
         guard !denied.isEmpty else { return items }
-        return items.filter { if case .tool(let card) = $0 { !denied.contains(card.call.id) } else { true } }
+        return items.compactMap { if case .tool(let card) = $0 { card.dropping(calls: denied).map(TranscriptItem.tool) } else { $0 } }
     }
 
     /// Rule: a turn's bookkeeping calls become one entry. One that failed stays a row of its own.
@@ -245,6 +245,15 @@ extension ToolCard {
     /// Whether this is the call with the id, or a subagent's call under it is.
     public func holds(call id: String) -> Bool {
         call.id == id || children.contains { $0.holds(call: id) }
+    }
+
+    /// The card without these calls at any depth; nil when it is one of them.
+    fileprivate func dropping(calls ids: Set<String>) -> ToolCard? {
+        guard !ids.contains(call.id) else { return nil }
+        guard !children.isEmpty else { return self }
+        var kept = self
+        kept.children = children.compactMap { $0.dropping(calls: ids) }
+        return kept
     }
 
     /// Done, and neither it nor anything a subagent did under it failed.
