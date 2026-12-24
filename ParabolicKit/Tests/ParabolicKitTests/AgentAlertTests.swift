@@ -63,8 +63,14 @@ import Testing
     @Test func aFailedTurnShowsTheFirstLineOfItsMessage() {
         let result = alert(.turnFailed("Rate limited\nretry in 5s"))
         #expect(result?.kind == .failed)
-        #expect(result?.body == "Failed: Rate limited")
-        #expect(alert(.turnFailed("  "))?.body == "Failed")
+        #expect(result?.body == "Error: Rate limited")
+        #expect(alert(.turnFailed("  "))?.body == "Error")
+    }
+
+    @Test func aKnownFailureShowsTheTitleTheTranscriptGivesIt() {
+        let failure = "Claude exited (status 1):\nfetch failed"
+        #expect(alert(.turnFailed(failure))?.body == "Couldn't reach the service")
+        #expect(alert(.limitReached("429 Too Many Requests", resetsAt: nil))?.body == "The service is busy")
     }
 
     @Test func anApprovalShowsWhatItAsksFor() {

@@ -11,8 +11,8 @@ public enum AgentDisplayState: Hashable, Sendable {
     case finished(isUnseen: Bool)
     /// The user interrupted the last turn.
     case stopped
-    /// The last turn failed. `cause` is its first line.
-    case failed(cause: String?)
+    /// The last turn failed. `cause` is the diagnosis' title, or else the message's first line.
+    case failed(cause: String?, isDiagnosed: Bool = false)
     case waitingForReset(until: Date?)
     /// The limit has reset, and the turn waits for the user's Continue.
     case readyToContinue
@@ -31,7 +31,7 @@ public enum AgentDisplayState: Hashable, Sendable {
             self = .working(activity, verb: verb)
         } else {
             switch transcript.lastTurnEnd {
-            case .failed(let message): self = .failed(cause: AgentAlert.firstLine(of: message))
+            case .failed(let message): self = .failure(message)
             case .interrupted: self = .stopped
             case _ where transcript.status == .error: self = .failed(cause: nil)
             case .finished: self = .finished(isUnseen: hasUnseenResult)
@@ -40,8 +40,15 @@ public enum AgentDisplayState: Hashable, Sendable {
         }
     }
 
+    /// A failed turn, worded as its card in the transcript is wherever the message is recognized.
+    static func failure(_ message: String) -> AgentDisplayState {
+        let diagnosis = FailureDiagnosis.diagnose(message)
+        return diagnosis.cause == .unknown ? .failed(cause: AgentAlert.firstLine(of: message))
+            : .failed(cause: diagnosis.title, isDiagnosed: true)
+    }
+
     public var label: String {
-        guard case .failed(let cause?) = self, cause.count > Self.maxCauseLength else { return fullLabel }
+        guard case .failed(let cause?, false) = self, cause.count > Self.maxCauseLength else { return fullLabel }
         return "Error: \(cause.prefix(Self.maxCauseLength - 1))…"
     }
 
@@ -54,7 +61,8 @@ public enum AgentDisplayState: Hashable, Sendable {
         case .needs(let kind, let count): "\(kind.status) · \(count) requests"
         case .finished: "Finished"
         case .stopped: "Stopped"
-        case .failed(let cause): cause.map { "Error: \($0)" } ?? "Error"
+        case .failed(let cause?, let isDiagnosed): isDiagnosed ? cause : "Error: \(cause)"
+        case .failed: "Error"
         case .waitingForReset(let until):
             until.map { "Waiting for reset, \($0.formatted(.dateTime.weekday(.abbreviated).hour().minute()))" }
                 ?? "Waiting for reset"

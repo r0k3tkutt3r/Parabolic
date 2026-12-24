@@ -147,6 +147,14 @@ import Testing
         #expect(prompt.count == AgentSession.maxTooltipPromptLength && prompt.hasSuffix("…"))
     }
 
+    @Test func aKnownFailureReadsAsItsTitleAndAnUnknownOneAsItsFirstLine() {
+        let known = state([.turnFailed("Claude exited (status 1):\nfetch failed"), .status(.idle)])
+        #expect(known.label == "Couldn't reach the service")
+        #expect(known.fullLabel == "Couldn't reach the service")
+        let unknown = state([.turnFailed("Codex rejected turn/start: bad request\nmore"), .status(.idle)])
+        #expect(unknown.label == "Error: Codex rejected turn/start: bad request")
+    }
+
     @Test func everyStateHasItsOwnSymbol() {
         let states: [AgentDisplayState] = [
             .ready, .working(.thinking), .needs(.permission, count: 1), .needs(.question, count: 1),

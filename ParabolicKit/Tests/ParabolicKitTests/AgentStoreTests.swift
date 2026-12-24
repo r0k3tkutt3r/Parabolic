@@ -593,7 +593,7 @@ func temporaryRoot() throws -> URL {
         agent.send("hi")
         await eventually({ !alerts.isEmpty }, "the failure alerts")
         #expect(alerts.map(\.kind) == [.failed])
-        #expect(alerts.first?.body == "Failed: \(ClaudeHarness.Failure.cliNotFound.description)")
+        #expect(alerts.first?.body == "Can't find the claude CLI")
     }
 
     @Test func aStopReportedTwiceAlertsOnce() async throws {
@@ -608,7 +608,7 @@ func temporaryRoot() throws -> URL {
         let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
         agent.send("go")
         await eventually({ agent.status == .idle }, "the turn ends")
-        #expect(alerts.map(\.body) == ["Failed: Claude exited"])
+        #expect(alerts.map(\.body) == ["Error: Claude exited"])
     }
 
     @Test func anApprovalRequestAlerts() async throws {
