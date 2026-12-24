@@ -111,6 +111,7 @@ struct SidebarView: View {
 
     private var footer: some View {
         VStack(spacing: 0) {
+            needsInputToggle
             UsageSection(readings: store.usage.readings)
                 .padding(.horizontal, 10)
             settingsBar
@@ -147,30 +148,31 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private var filterBar: some View {
-        let waiting = store.agentsNeedingInput
         // A handful of agents can be taken in at a glance.
-        let showsField = store.sessions.count > 5 || !filter.text.isEmpty
-        if showsField || waiting > 0 {
-            VStack(alignment: .leading, spacing: 6) {
-                if showsField {
-                    TextField("Filter agents", text: $filter.text)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("Filter agents by name or project")
-                        .onExitCommand { filter.text = "" }
-                }
-                if waiting > 0 {
-                    Toggle(isOn: $filter.needsInputOnly) {
-                        Label("Needs input · \(waiting)", systemImage: "hand.raised")
-                            .font(chrome.caption.weight(.medium))
-                    }
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .help("Show only agents waiting for you (⌘J goes to the next request)")
-                }
+        if store.sessions.count > 5 || !filter.text.isEmpty {
+            TextField("Filter agents", text: $filter.text)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Filter agents by name or project")
+                .onExitCommand { filter.text = "" }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+    }
+
+    /// In the footer: above the list, its arrival would push every row down.
+    @ViewBuilder private var needsInputToggle: some View {
+        let waiting = store.agentsNeedingInput
+        if waiting > 0 {
+            Toggle(isOn: $filter.needsInputOnly) {
+                Label("Needs input · \(waiting)", systemImage: "hand.raised")
+                    .font(chrome.caption.weight(.medium))
             }
+            .toggleStyle(.button)
+            .controlSize(.small)
+            .help("Show only agents waiting for you (⌘J goes to the next request)")
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.top, 8)
         }
     }
 
