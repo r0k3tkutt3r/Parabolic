@@ -15,8 +15,36 @@ struct SidebarView: View {
     @Environment(\.chrome) private var chrome
     @Environment(AppSettings.self) private var settings
     @Environment(KeepAwake.self) private var keepAwake
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
 
     var body: some View {
+        // Stacked, so nothing scrolls under the bars and the column shares one background.
+        VStack(spacing: 0) {
+            brandBar
+            filterBar
+            agentList
+            footer
+        }
+        .background { theme[.sidebar].opacity(backgroundStrength).ignoresSafeArea() }
+        // Nothing left to filter to, and the toggle that would turn this off is gone.
+        .onChange(of: store.agentsNeedingInput) { _, count in
+            if count == 0 { filter.needsInputOnly = false }
+        }
+        .confirmationDialog("Remove \(pendingRemoval?.record.name ?? "agent")?", isPresented: removalBinding,
+                            presenting: pendingRemoval) { session in
+            Button("Remove \(session.record.name)", role: .destructive) { store.removeAgent(session.id) }
+        } message: { session in
+            Text(store.removalWarning(for: session.id))
+        }
+    }
+
+    /// How much of the theme's color covers the system's sidebar material.
+    private var backgroundStrength: Double {
+        reducesTransparency || contrast == .increased ? GlassStyle.solid.sidebarStrength : glass.sidebarStrength
+    }
+
+    private var agentList: some View {
         // Two folders can share a name.
         let names = ProjectLabel.labels(for: store.workspaces.map(\.folder))
         return List(selection: $selection) {
@@ -37,16 +65,7 @@ struct SidebarView: View {
             }
         }
         .environment(\.sidebarRowSize, rowSize)
-        .scrollContentBackground(glass == .solid ? .hidden : .automatic)
-        .background { if glass == .solid { theme[.sidebar].ignoresSafeArea() } }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                brandBar
-                filterBar
-            }
-            .background { barBackground }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        .scrollContentBackground(.hidden)
         .overlay {
             if store.workspaces.isEmpty {
                 VStack(spacing: 8) {
@@ -68,16 +87,6 @@ struct SidebarView: View {
                         .controlSize(.small)
                 }
             }
-        }
-        // Nothing left to filter to, and the toggle that would turn this off is gone.
-        .onChange(of: store.agentsNeedingInput) { _, count in
-            if count == 0 { filter.needsInputOnly = false }
-        }
-        .confirmationDialog("Remove \(pendingRemoval?.record.name ?? "agent")?", isPresented: removalBinding,
-                            presenting: pendingRemoval) { session in
-            Button("Remove \(session.record.name)", role: .destructive) { store.removeAgent(session.id) }
-        } message: { session in
-            Text(store.removalWarning(for: session.id))
         }
     }
 
@@ -104,11 +113,6 @@ struct SidebarView: View {
         .padding(.vertical, 8)
     }
 
-    /// Always filled: agents scroll under the bars, and would show through their text.
-    @ViewBuilder private var barBackground: some View {
-        if glass == .solid { theme[.sidebar] } else { Rectangle().fill(.bar) }
-    }
-
     private var footer: some View {
         VStack(spacing: 0) {
             needsInputToggle
@@ -116,7 +120,6 @@ struct SidebarView: View {
                 .padding(.horizontal, 10)
             settingsBar
         }
-        .background { barBackground }
         .overlay(alignment: .top) { Rectangle().fill(theme[.divider]).frame(height: 1) }
     }
 

@@ -27,6 +27,14 @@ enum GlassStyle: String, Codable, CaseIterable, Identifiable {
         case .solid: "Off (solid)"
         }
     }
+
+    var sidebarStrength: Double {
+        switch self {
+        case .regular: 0.85
+        case .clear: 0.55
+        case .solid: 1
+        }
+    }
 }
 
 enum MotionPreference: String, Codable, CaseIterable, Identifiable {
