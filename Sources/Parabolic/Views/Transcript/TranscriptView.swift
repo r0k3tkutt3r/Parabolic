@@ -30,6 +30,7 @@ struct TranscriptView: View {
     @State private var inner: RevealTarget?
     /// Where the eagerly laid out rows begin; see `TranscriptTail`.
     @State private var tailStart: Int?
+    @State private var place = ReadingPlace()
     #if DEBUG
     @State private var sweepUp = false
     #endif
@@ -52,7 +53,11 @@ struct TranscriptView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines[..<tail]) { row($0, match: match) }
                 }
-                ForEach(lines[tail...]) { row($0, match: match) }
+                .scrollTargetLayout()
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(lines[tail...]) { row($0, match: match) }
+                }
+                .scrollTargetLayout()
                 // A streaming reasoning row already carries its own orb, so the banner steps aside.
                 if status == .working, activity != .reasoning {
                     let current = activity ?? .thinking
@@ -67,12 +72,14 @@ struct TranscriptView: View {
                     .padding(.vertical, 4)
                     .transition(.opacity)
                 }
+                Color.clear.frame(height: 0).id(ReadingPlace.endID)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .scrollView).maxY }) { [place] in place.end = $0 }
             }
             .animation(motion.spring, value: items.count)
             .animation(motion.spring, value: status == .working && activity != .reasoning)
             .padding(.horizontal, sidePadding)
             .padding(.top, 24)
-            .padding(.bottom, 12)
+            .padding(.bottom, Layout.transcriptEnd)
             .frame(maxWidth: Layout.columnWidth)
             .frame(maxWidth: .infinity)
         }
@@ -86,8 +93,12 @@ struct TranscriptView: View {
         // growth between two layout passes cannot flip it and stop following a streaming reply.
         .onScrollPhaseChange { old, phase, context in
             isScrolling = phase != .idle
-            if phase == .idle, old != .animating { isNearBottom = Self.isNearBottom(context.geometry) }
+            if phase == .idle, old != .animating {
+                isNearBottom = Self.isNearBottom(context.geometry)
+                place.settle(on: lines.map(\.id))
+            }
         }
+        .modifier(KeepsPlace(place: place, followsEnd: isNearBottom, isScrolling: isScrolling, proxy: proxy))
         // The bottom anchor lands on estimated row heights; once rows are measured it can sit past
         // them. Scrolling to the last row by id measures it. While a reply streams, `follow` keeps
         // the edge in view instead.
@@ -178,6 +189,7 @@ struct TranscriptView: View {
     private func show(row: String, _ target: RevealTarget) {
         guard let entry = entries.first(where: { $0.contains(item: row) }) else { return }
         isNearBottom = row == items.last?.id
+        place.row = entry.id
         withAnimation(motion.spring) { position.scrollTo(id: entry.id, anchor: .center) }
         inner = entry.id == target.target ? nil : target
     }
