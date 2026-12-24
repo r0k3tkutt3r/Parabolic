@@ -301,9 +301,11 @@ enum Layout {
     static let columnWidth: CGFloat = 760
     static let columnPadding: CGFloat = 28
 
-    /// The column's side padding in a pane this wide: a narrow pane gives the room to the text.
+    /// The column's side padding in a pane this wide: a narrow pane gives the room to the text. In whole
+    /// points: a row's width is rounded up to the pixel, and what a fraction left over would widen the
+    /// transcript, which would change the padding, without end.
     static func columnPadding(for width: CGFloat) -> CGFloat {
-        min(columnPadding, max(12, 12 + (width - 360) / (640 - 360) * (columnPadding - 12)))
+        min(columnPadding, max(12, 12 + (width - 360) / (640 - 360) * (columnPadding - 12))).rounded()
     }
     static let cardRadius: CGFloat = 10
 }
