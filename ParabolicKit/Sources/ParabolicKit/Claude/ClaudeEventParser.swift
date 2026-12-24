@@ -57,7 +57,7 @@ public struct ClaudeEventParser: Sendable {
     private static let ignoredSystemSubtypes: Set<String> = [
         "commands_changed", "thinking_tokens", "permission_denied", "compact_boundary",
         "task_started", "task_progress", "task_updated", "task_notification", "background_tasks_changed",
-        "session_title_changed",
+        "session_title_changed", "permission_check_status",
     ]
     private static let ignoredStreamEvents: Set<String> = ["content_block_stop", "message_delta", "message_stop"]
     private static let ignoredDeltas: Set<String> = ["input_json_delta", "signature_delta"]

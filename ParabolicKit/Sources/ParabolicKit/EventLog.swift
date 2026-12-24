@@ -25,10 +25,30 @@ struct EventLog: Sendable {
         }
     }
 
-    /// Skips lines that don't decode, such as a half-written last line from a crash.
-    func read() -> [AgentEvent] {
+    /// Skips lines that don't decode, such as a half-written last line from a crash. An event saved as
+    /// unknown is read again, since the parsers may know it now; `folder` shortens the paths it names.
+    func read(folder: String? = nil) -> [AgentEvent] {
         guard let data = try? Data(contentsOf: url) else { return [] }
         let decoder = JSONDecoder()
-        return data.split(separator: 0x0A).compactMap { try? decoder.decode(AgentEvent.self, from: $0) }
+        return data.split(separator: 0x0A).flatMap { line -> [AgentEvent] in
+            guard let event = try? decoder.decode(AgentEvent.self, from: line) else { return [] }
+            guard case .unknown(_, let raw) = event else { return [event] }
+            return Self.reread(raw, folder: folder) ?? [event]
+        }
+    }
+
+    /// nil when the line is still not understood.
+    private static func reread(_ raw: String, folder: String?) -> [AgentEvent]? {
+        let events: [AgentEvent]
+        if let line = CodexLine(raw), line.method != nil {
+            var parser = CodexEventParser(folder: folder)
+            events = parser.parse(line)
+        } else {
+            var parser = ClaudeEventParser()
+            events = parser.parse(line: raw)
+        }
+        if events.contains(where: { if case .unknown = $0 { true } else { false } }) { return nil }
+        // A fresh parser can't know where the turn stood.
+        return events.filter { if case .status = $0 { false } else { true } }
     }
 }

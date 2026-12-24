@@ -92,7 +92,7 @@ public final class AgentSession: Identifiable {
         self.limits = limits
         self.limitDisplay = limitDisplay
         self.context = context
-        transcript = Transcript(replaying: log.read())
+        transcript = Transcript(replaying: log.read(folder: folder.path))
         // Replaying a turn that quitting cut short is not news.
         abandonTurn("Interrupted: Parabolic quit during this turn.", notify: false)
         if let wait = record.wait {
@@ -825,7 +825,7 @@ public final class AgentStore {
                                  name: "\(source.record.name) (fork)",
                                  nameSource: source.record.nameSource == .user ? .user : .automatic,
                                  permissionMode: source.permissionMode,
-                                 replaying: source.log.read())
+                                 replaying: source.log.read(folder: source.folder.path))
         forked.record.effort = source.record.effort
         forked.record.fastMode = source.record.fastMode
         // A source that hasn't yet started its own branch would have gone on from that branch.

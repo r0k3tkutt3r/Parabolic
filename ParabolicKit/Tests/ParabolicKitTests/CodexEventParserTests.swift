@@ -208,8 +208,8 @@ enum CodexFixture {
         var parser = CodexEventParser()
         let notice = try #require(CodexLine(#"{"method":"thread/brandNew","params":{"threadId":"t"}}"#))
         #expect(parser.parse(notice).map(label) == ["unknown thread/brandNew"])
-        let item = try #require(CodexLine(#"{"method":"item/completed","params":{"threadId":"t","item":{"type":"webSearch","id":"w1","query":"swift"}}}"#))
-        #expect(parser.parse(item).map(label) == ["unknown item/webSearch"])
+        let item = try #require(CodexLine(#"{"method":"item/completed","params":{"threadId":"t","item":{"type":"brandNew","id":"w1"}}}"#))
+        #expect(parser.parse(item).map(label) == ["unknown item/brandNew"])
         let ask = try #require(CodexLine(#"{"method":"item/tool/brandNew","id":3,"params":{"threadId":"t"}}"#))
         #expect(parser.parse(ask).map(label) == ["unknown item/tool/brandNew"])
     }

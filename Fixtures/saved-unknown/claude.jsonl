@@ -1,0 +1,3 @@
+{"type":"system","subtype":"permission_check_status","tool_use_id":"toolu_1","status":"checking","uuid":"00000000-0000-0000-0000-000000000001","session_id":"s","written_at":"2026-12-20T00:00:00.000Z"}
+{"type":"system","subtype":"permission_check_status","tool_use_id":"toolu_1","status":"done","uuid":"00000000-0000-0000-0000-000000000002","session_id":"s","written_at":"2026-12-20T00:00:01.000Z"}
+{"type":"command_lifecycle","command_uuid":"00000000-0000-0000-0000-000000000003","state":"started","uuid":"00000000-0000-0000-0000-000000000004","session_id":"s","written_at":"2026-12-20T00:00:01.000Z"}

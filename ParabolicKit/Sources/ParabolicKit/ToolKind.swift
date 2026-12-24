@@ -7,7 +7,7 @@ public enum ToolKind: Hashable, Sendable {
 
     fileprivate static func classify(name: String, command: @autoclosure () -> String?) -> Self {
         switch name {
-        case "read", "notebookread": return .read
+        case "read", "notebookread", "view image": return .read
         case "write": return .write
         case "edit", "multiedit", "notebookedit": return .edit
         case "grep", "glob", "ls", "toolsearch": return .search

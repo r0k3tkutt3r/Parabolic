@@ -52,7 +52,7 @@ import Testing
     private static let toolExamples: [(String, ToolKind)] = [
         ("Read", .read), ("Write", .write), ("Edit", .edit), ("MultiEdit", .edit), ("NotebookEdit", .edit),
         ("Grep", .search), ("Glob", .search), ("LS", .search),
-        ("WebFetch", .web), ("WebSearch", .web), ("Task", .agent), ("Agent", .agent),
+        ("WebFetch", .web), ("WebSearch", .web), ("View Image", .read), ("Task", .agent), ("Agent", .agent),
         ("TodoWrite", .checklist), ("TaskCreate", .checklist), ("TaskUpdate", .checklist),
         ("TaskList", .checklist), ("TaskGet", .checklist), ("Goal", .checklist),
         ("Compact", .compact), ("Review", .review), ("CustomTool", .generic),

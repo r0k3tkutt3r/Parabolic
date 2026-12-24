@@ -15,6 +15,8 @@ struct CodexEventParser: Sendable {
         // The plan shows once whole; the mode and the name are what Parabolic asked for.
         "item/plan/delta", "thread/settings/updated", "thread/name/updated",
         "turn/moderationMetadata", "thread/readState/changed",
+        // Input typed into a running command, whose own step covers it.
+        "item/commandExecution/terminalInteraction",
     ]
 
     /// A request Codex is waiting on, and how its answer is worded.
@@ -220,6 +222,9 @@ struct CodexEventParser: Sendable {
         case "plan":
             // Codex proposes the plan as its turn ends; carrying it out is a turn out of plan mode.
             return [.planProposed(ProposedPlan(id: item.id, text: item.text ?? "", reply: .message(Self.implementPlan)))]
+        case "imageView", "webSearch":
+            // Codex may skip `item/started`, and a search's words arrive only now.
+            return started(item) + [.toolFinished(id: item.id, result: ToolResult(output: "", isError: false))]
         default:
             return [.unknown(type: "item/\(item.type)", raw: raw)]
         }
@@ -250,6 +255,15 @@ struct CodexEventParser: Sendable {
             let input = item.arguments ?? .object([:])
             return ToolCall(id: item.id, name: name, inputJSON: input.compactText,
                             summary: ToolSummary.line(tool: name, input: input, cwd: folder))
+        case "imageView":
+            let path = item.path ?? ""
+            return ToolCall(id: item.id, name: "View Image", inputJSON: JSONValue.object(["path": .string(path)]).compactText,
+                            summary: Self.oneLine(relative(path)))
+        case "webSearch":
+            let opened = item.action?.type == "openPage" ? item.action?.url : nil
+            let query = item.query ?? ""
+            let input = JSONValue.object(opened.map { ["url": .string($0)] } ?? ["query": .string(query)])
+            return ToolCall(id: item.id, name: "WebSearch", inputJSON: input.compactText, summary: Self.oneLine(opened ?? query))
         case "contextCompaction":
             return ToolCall(id: item.id, name: "Compact", inputJSON: "{}", summary: "Compacting the conversation")
         case "enteredReviewMode":

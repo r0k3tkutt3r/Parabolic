@@ -1,0 +1,7 @@
+{"method":"item/started","params":{"item":{"type":"imageView","id":"i1","path":"/work/shots/a.png","startedAtMs":1},"threadId":"t","turnId":"u"},"emittedAtMs":1}
+{"method":"item/completed","params":{"item":{"type":"imageView","id":"i1","path":"/work/shots/a.png","startedAtMs":1,"completedAtMs":2},"threadId":"t","turnId":"u","contentTokenCount":null,"completedAtMs":2},"emittedAtMs":2}
+{"method":"item/completed","params":{"item":{"type":"imageView","id":"i2","path":"/tmp/b.jpg","startedAtMs":1,"completedAtMs":2},"threadId":"t","turnId":"u","completedAtMs":2},"emittedAtMs":2}
+{"method":"item/started","params":{"item":{"type":"webSearch","id":"w1","query":"","action":{"type":"other"}},"threadId":"t","turnId":"u"},"emittedAtMs":1}
+{"method":"item/completed","params":{"item":{"type":"webSearch","id":"w1","query":"https://example.com/docs","action":{"type":"openPage","url":"https://example.com/docs"},"results":[{"type":"text_result","domain":"example.com","title":"Docs","url":"https://example.com/docs"}]},"threadId":"t","turnId":"u","completedAtMs":2},"emittedAtMs":2}
+{"method":"item/completed","params":{"item":{"type":"webSearch","id":"w2","query":"site:example.com granite ...","action":{"type":"search","query":null,"queries":["site:example.com granite","site:example.com palm"]},"results":[]},"threadId":"t","turnId":"u","completedAtMs":2},"emittedAtMs":2}
+{"method":"item/commandExecution/terminalInteraction","params":{"threadId":"t","turnId":"u","itemId":"c1","processId":"1","stdin":""},"emittedAtMs":2}

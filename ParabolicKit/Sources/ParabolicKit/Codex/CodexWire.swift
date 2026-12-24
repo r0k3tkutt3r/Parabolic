@@ -338,6 +338,11 @@ struct ThreadItem: Decodable {
         let diff: String?
     }
 
+    struct WebAction: Decodable {
+        let type: String
+        let url: String?
+    }
+
     let type: String
     let id: String
     let text: String?
@@ -358,6 +363,11 @@ struct ThreadItem: Decodable {
     let arguments: JSONValue?
     let result: MCPResult?
     let error: RPCError?
+    /// The image a view opened.
+    let path: String?
+    /// What a web search looked for, and what it did: searched, or opened a page.
+    let query: String?
+    let action: WebAction?
 
     struct MCPResult: Decodable { let content: [JSONValue] }
 
@@ -381,11 +391,14 @@ struct ThreadItem: Decodable {
         arguments = c.lenient(.arguments)
         result = c.lenient(.result)
         error = c.lenient(.error)
+        path = c.lenient(.path)
+        query = c.lenient(.query)
+        action = c.lenient(.action)
     }
 
     enum CodingKeys: CodingKey {
         case type, id, text, summary, content, command, cwd, commandActions, aggregatedOutput, exitCode, status, changes, review
-        case server, tool, arguments, result, error
+        case server, tool, arguments, result, error, path, query, action
     }
 }
 
