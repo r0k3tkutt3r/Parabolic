@@ -36,14 +36,14 @@ struct NewChatView: View {
 
     var body: some View {
         let readiness = readiness
-        // A split or short pane drops the mark, then scrolls, so the message box stays in view.
-        ViewThatFits(in: .vertical) {
-            page(readiness, showsMark: store.layout.panes.count == 1).padding(24)
-            page(readiness, showsMark: false).padding(12)
-            ScrollView { page(readiness, showsMark: false).padding(12) }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        VStack(spacing: 0) {
+            // A split or short pane drops the mark, then scrolls, so the message box stays in view.
+            ViewThatFits(in: .vertical) {
+                page(readiness, showsMark: store.layout.panes.count == 1).padding(24)
+                page(readiness, showsMark: false).padding(12)
+                ScrollView { page(readiness, showsMark: false).padding(12) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             ComposerView(draft: draft,
                          isWorking: false,
                          harness: harness,

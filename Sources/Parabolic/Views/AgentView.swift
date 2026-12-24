@@ -40,20 +40,22 @@ struct AgentView: View {
 
     var body: some View {
         let pending = pending
-        Group {
-            if items.isEmpty && session.status != .working {
-                AgentWelcome(session: session, folder: workspace.map {
-                    ProjectLabel.labels(for: store.workspaces.map(\.folder))[$0.folder] ?? $0.name
-                })
-            } else {
-                TranscriptView(items: items, showsRawOutput: showsRawOutput, status: session.status, activity: session.transcript.activity,
-                               verb: session.activityVerb(enabled: settings.showsClaudeVerbs),
-                               keyTargetID: selection.target(in: pending), reveal: session.rowReveal,
-                               find: session.find)
-                    .environment(\.pausesActivityOrbs, composerActivity.showsBand)
+        // Stacked, not inset: a row under the message box would show around it and take its clicks.
+        VStack(spacing: 0) {
+            Group {
+                if items.isEmpty && session.status != .working {
+                    AgentWelcome(session: session, folder: workspace.map {
+                        ProjectLabel.labels(for: store.workspaces.map(\.folder))[$0.folder] ?? $0.name
+                    })
+                } else {
+                    TranscriptView(items: items, showsRawOutput: showsRawOutput, status: session.status, activity: session.transcript.activity,
+                                   verb: session.activityVerb(enabled: settings.showsClaudeVerbs),
+                                   keyTargetID: selection.target(in: pending), reveal: session.rowReveal,
+                                   find: session.find)
+                        .environment(\.pausesActivityOrbs, composerActivity.showsBand)
+                }
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(spacing: 0) {
                 if hasTodos {
                     TodoChecklist(todos: session.transcript.todos)

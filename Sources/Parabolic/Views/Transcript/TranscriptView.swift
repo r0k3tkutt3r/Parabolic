@@ -91,8 +91,9 @@ struct TranscriptView: View {
         // The bottom anchor lands on estimated row heights; once rows are measured it can sit past
         // them. Scrolling to the last row by id measures it. While a reply streams, `follow` keeps
         // the edge in view instead.
-        .onScrollGeometryChange(for: [CGFloat].self, of: { [$0.containerSize.height, $0.contentSize.height] }) { _, _ in
-            if !isScrolling, status != .working { follow() }
+        .onScrollGeometryChange(for: [CGFloat].self, of: { [$0.containerSize.height, $0.contentSize.height] }) { old, new in
+            // A growing message box takes room from the rows even while a reply streams.
+            if !isScrolling, status != .working || old[0] != new[0] { follow() }
         }
         .onScrollGeometryChange(for: Bool.self, of: { !Self.isNearBottom($0) }) { _, below in hasMoreBelow = below }
         #if DEBUG
