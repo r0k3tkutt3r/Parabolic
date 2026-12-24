@@ -302,8 +302,9 @@ private struct StepHeader: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(count > 1 ? "\(count) failed" : "Failed")
         case .done:
+            // Unseen, but it keeps the chevrons in one column and still says "Done".
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(theme[.statusFinished])
+                .foregroundStyle(.clear)
                 .accessibilityLabel("Done")
         }
     }
