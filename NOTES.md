@@ -152,7 +152,7 @@ Verified on the real app. A Haiku agent and a Codex agent, told to "start a dev 
 
 ## M9: chaining (branch `m9-chaining`, 2026-12-16)
 
-`ChainRouter` holds the chains and decides where a finished turn goes. `AgentStore` delivers the result through the same inbox `send_message` uses, so a busy target gets it when its turn ends and a quit doesn't lose it. Chains are saved in `workspaces.json`, each with its template. The arrow in an agent's header, or File > Send Output To, picks the targets; chips on both agents show the chain.
+`ChainRouter` holds the chains and decides where a finished turn goes. `AgentStore` delivers the result through the same inbox `send_message` uses, so a busy target gets it when its turn ends and a quit doesn't lose it. Chains are saved in `workspaces.json`, each with its template. The arrow in an agent's header, or Agent > Send Output To, picks the targets; chips on both agents show the chain.
 
 Verified on the real app with a Haiku agent chained to a Codex agent (Haiku stood in for the spec's Opus). Two finished turns went to Codex, the second after a relaunch. With a chain back, one message made five hops, and the sixth turn stopped with a notice. Unchecking the target in the File menu removed the chain and its chips. Not clicked: the pop-up menus in the pane header, which need full-screen control to open. The arrow's menu shows the same list as the File menu; the chip's "Show Agent" and "Stop Sending Output" are untested.
 

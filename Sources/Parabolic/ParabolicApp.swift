@@ -30,8 +30,11 @@ struct ParabolicApp: App {
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdatesCommand(updates: delegate.updates) }
             CommandGroup(replacing: .newItem) { NewAgentCommand() }
-            CommandGroup(after: .newItem) { PaneCommands(notifier: delegate.notifier, mainStore: store) }
+            CommandGroup(after: .newItem) { ClosePaneCommand(notifier: delegate.notifier, mainStore: store) }
             CommandGroup(after: .textEditing) { FindCommands() }
+            SidebarCommands()
+            CommandGroup(after: .sidebar) { ViewCommands() }
+            CommandMenu("Agent") { AgentCommands() }
             CommandGroup(before: .windowArrangement) { FocusPaneCommands() }
             #if DEBUG
             CommandMenu("Debug") {
@@ -155,36 +158,31 @@ private struct NewAgentCommand: View {
     }
 }
 
-private struct PaneCommands: View {
+private struct ClosePaneCommand: View {
     let notifier: Notifier
     let mainStore: AgentStore
     @FocusedValue(AgentStore.self) private var store
-    @FocusedValue(\.renameAgent) private var renameAgent
-    @FocusedValue(\.startWhenFinished) private var startWhenFinished
 
     var body: some View {
-        Divider()
-        Button("Rename Agent…") { if let agent = store?.layout.focusedAgent { renameAgent?.perform(agent) } }
-            .disabled(renameAgent == nil || store?.availability(of: .rename).isAvailable != true)
-        Button("Fork Agent") { if let agent = store?.layout.focusedAgent { store?.forkAndOpen(agent) } }
-            .disabled(store?.availability(of: .fork).isAvailable != true)
-        Divider()
-        Button("Next Request") { store?.showNextRequest() }
-            .keyboardShortcut("j")
-            .disabled((store?.agentsNeedingInput ?? 0) == 0)
-        Divider()
-        splitButton("Split Right", .row)
-            .keyboardShortcut("d")
-        splitButton("Split Down", .column)
-            .keyboardShortcut("d", modifiers: [.command, .shift])
         Button("Close Pane") { closePane() }
             .keyboardShortcut("w")
-        Divider()
-        Button(store?.layout.focused.showsRawOutput == true ? "Filter Tool Output" : "Show Raw Tool Output") {
-            store?.arrange { $0.toggleRawOutput(in: $0.focusedID) }
+    }
+
+    /// The last pane closes the window, as ⌘W does everywhere else.
+    private func closePane() {
+        // The focused store can be missing for a moment while the main window is key, as in the background.
+        let store = store ?? (notifier.isMain(NSApp.keyWindow) ? mainStore : nil)
+        guard let store, store.closePane(store.layout.focusedID) else {
+            NSApp.keyWindow?.performClose(nil)
+            return
         }
-        .keyboardShortcut(.rawOutput)
-        .disabled(store?.availability(of: .rawOutput).isAvailable != true)
+    }
+}
+
+private struct ViewCommands: View {
+    @FocusedValue(AgentStore.self) private var store
+
+    var body: some View {
         Button(store?.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel") {
             store?.show(store?.shownPanel == nil ? .tools : nil)
         }
@@ -202,12 +200,18 @@ private struct PaneCommands: View {
         Button(terminalRefusal.map { "\(terminalTitle) (\($0))" } ?? terminalTitle) { store?.toggleTerminal() }
             .keyboardShortcut(.terminal)
             .disabled(store?.canToggleTerminal != true)
-        Menu("Send Output To") {
-            if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
+        Divider()
+        Button(store?.layout.focused.showsRawOutput == true ? "Filter Tool Output" : "Show Raw Tool Output") {
+            store?.arrange { $0.toggleRawOutput(in: $0.focusedID) }
         }
-        .disabled(store?.availability(of: .sendOutput).isAvailable != true)
-        Button("When This Finishes…") { if let agent = store?.layout.focusedAgent { startWhenFinished?.perform(agent) } }
-            .disabled(startWhenFinished == nil || store?.availability(of: .startWhenFinished).isAvailable != true)
+        .keyboardShortcut(.rawOutput)
+        .disabled(store?.availability(of: .rawOutput).isAvailable != true)
+        Divider()
+        splitButton("Split Right", .row)
+            .keyboardShortcut("d")
+        splitButton("Split Down", .column)
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+        Divider()
     }
 
     /// A split that isn't possible says why in its title.
@@ -216,15 +220,41 @@ private struct PaneCommands: View {
         return Button(refusal.map { "\(title) (\($0))" } ?? title) { store?.split(axis) }
             .disabled(store == nil || refusal != nil)
     }
+}
 
-    /// The last pane closes the window, as ⌘W does everywhere else.
-    private func closePane() {
-        // The focused store can be missing for a moment while the main window is key, as in the background.
-        let store = store ?? (notifier.isMain(NSApp.keyWindow) ? mainStore : nil)
-        guard let store, store.closePane(store.layout.focusedID) else {
-            NSApp.keyWindow?.performClose(nil)
-            return
+private struct AgentCommands: View {
+    @FocusedValue(AgentStore.self) private var store
+    @FocusedValue(\.renameAgent) private var renameAgent
+    @FocusedValue(\.startWhenFinished) private var startWhenFinished
+
+    var body: some View {
+        Button("Next Agent") { store?.showAgent(.next) }
+            .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            .disabled(store?.agent(.next) == nil)
+        Button("Previous Agent") { store?.showAgent(.previous) }
+            .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+            .disabled(store?.agent(.previous) == nil)
+        Button("Next Request") { store?.showNextRequest() }
+            .keyboardShortcut("j")
+            .disabled((store?.agentsNeedingInput ?? 0) == 0)
+        Divider()
+        Button("Rename…") { if let agent = store?.layout.focusedAgent { renameAgent?.perform(agent) } }
+            .disabled(renameAgent == nil || store?.availability(of: .rename).isAvailable != true)
+        Button("Fork") { if let agent = store?.layout.focusedAgent { store?.forkAndOpen(agent) } }
+            .disabled(store?.availability(of: .fork).isAvailable != true)
+        Menu("Send Output To") {
+            if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
         }
+        .disabled(store?.availability(of: .sendOutput).isAvailable != true)
+        Button("When This Finishes…") { if let agent = store?.layout.focusedAgent { startWhenFinished?.perform(agent) } }
+            .disabled(startWhenFinished == nil || store?.availability(of: .startWhenFinished).isAvailable != true)
+        Button("Show in Finder") {
+            if let folder = store?.panelFolder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+        }
+        .disabled(store?.availability(of: .showInFinder).isAvailable != true)
+        Divider()
+        Button("Remove Agent…") { store?.pendingRemoval = store?.layout.focusedAgent }
+            .disabled(store?.layout.focusedAgent == nil)
     }
 }
 

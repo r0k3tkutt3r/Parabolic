@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import ParabolicKit
 
@@ -17,7 +18,7 @@ extension EnvironmentValues {
     @Entry var requestRename = RenameRequest()
 }
 
-/// The File menu's way to the same alert.
+/// The Agent menu's way to the same alert.
 struct RenameAgentAction: Equatable {
     let perform: @MainActor (AgentID) -> Void
     static func == (lhs: Self, rhs: Self) -> Bool { true }
@@ -44,16 +45,25 @@ extension AgentStore {
     }
 }
 
-/// Rename and Fork, as items of whatever menu holds them.
+/// What the Agent menu offers for one agent, as items of its row's menu.
 struct SessionControlButtons: View {
     let session: AgentSession
     @Environment(AgentStore.self) private var store
     @Environment(\.requestRename) private var requestRename
+    @Environment(\.requestStart) private var requestStart
 
     var body: some View {
         Button("Rename…", systemImage: "pencil") { requestRename(session) }
         Button("Fork", systemImage: "arrow.triangle.branch") { store.forkAndOpen(session.id) }
             .disabled(session.status.isMidTurn)
+        Menu("Send Output To", systemImage: "arrowshape.turn.up.right") {
+            ChainTargets(agent: session.id, store: store)
+        }
+        .disabled(store.sessions.count < 2)
+        Button("When This Finishes…", systemImage: "clock") { requestStart(after: session.id) }
+        Button("Show in Finder", systemImage: "folder") {
+            NSWorkspace.shared.activateFileViewerSelecting([session.folder])
+        }
     }
 }
 

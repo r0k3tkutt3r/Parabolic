@@ -87,6 +87,14 @@ struct RootView: View {
         .onChange(of: store.shownPanel) { old, new in explainsPanel = old == nil && new != nil && panelYields }
         .environment(\.requestRename, RenameRequest { startRename($0) })
         .renameAlert($rename)
+        // Here rather than in the sidebar, which can be hidden when the menu asks.
+        .confirmationDialog("Remove \(pendingRemoval?.record.name ?? "agent")?",
+                            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { store.pendingRemoval = nil } }),
+                            presenting: pendingRemoval) { session in
+            Button("Remove \(session.record.name)", role: .destructive) { store.removeAgent(session.id) }
+        } message: { session in
+            Text(store.removalWarning(for: session.id))
+        }
         .environment(\.requestStart, StartRequestAction { startRequest = $0 })
         .sheet(item: $startRequest) { StartSheet(request: $0, store: store, settings: settings) }
         .focusedSceneValue(\.startWhenFinished, StartWhenFinishedAction { startRequest = StartRequest(source: $0) })
@@ -133,6 +141,8 @@ struct RootView: View {
     }
 
     private var focused: AgentSession? { store.layout.focusedAgent.flatMap(store.session) }
+
+    private var pendingRemoval: AgentSession? { store.pendingRemoval.flatMap(store.session) }
 
     /// The sidebar selects the focused pane's agent; picking one already on screen focuses its pane.
     private var selection: Binding<AgentID?> {

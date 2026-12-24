@@ -207,7 +207,7 @@ extension EnvironmentValues {
     @Entry var requestStart = StartRequestAction()
 }
 
-/// The File menu's way to the same sheet.
+/// The Agent menu's way to the same sheet.
 struct StartWhenFinishedAction: Equatable {
     let perform: @MainActor (AgentID) -> Void
     static func == (lhs: Self, rhs: Self) -> Bool { true }

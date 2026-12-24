@@ -1,6 +1,8 @@
 import Foundation
 import Observation
 
+public enum AgentStep: Sendable { case next, previous }
+
 /// Live state for one agent: its record, transcript, and harness connection.
 @MainActor @Observable
 public final class AgentSession: Identifiable {
@@ -531,6 +533,10 @@ public final class AgentStore {
     public var paneRoom: CGSize?
     /// Unsent input of every agent and new chat. Memory only.
     public let drafts = DraftStore()
+    /// What the sidebar's list is narrowed to. Memory only.
+    public var sidebarFilter = AgentFilter()
+    /// The agent whose removal the window is asking about.
+    public var pendingRemoval: AgentID?
     /// What the right-hand panel was last asked to show; nil while it's closed. See `shownPanel`.
     var panel: SidePanel? { didSet { if panel != oldValue { save() } } }
     /// The file the diff for its folder should scroll to.
@@ -681,6 +687,21 @@ public final class AgentStore {
     }
 
     public func session(_ id: AgentID) -> AgentSession? { sessions.first { $0.id == id } }
+
+    /// The listed agent next to the focused one in the sidebar's order, wrapping round. nil when there
+    /// is no other to go to.
+    public func agent(_ step: AgentStep) -> AgentID? {
+        let all = workspaces.flatMap(agents(in:))
+        let listed = Set(workspaces.flatMap { agents(in: $0, matching: sidebarFilter) }.map(\.id))
+        let ordered = step == .next ? all : all.reversed()
+        let focused = panelAgent?.id
+        let start = ordered.firstIndex { $0.id == focused }.map { $0 + 1 } ?? 0
+        return (ordered[start...] + ordered[..<start]).first { $0.id != focused && listed.contains($0.id) }?.id
+    }
+
+    public func showAgent(_ step: AgentStep) {
+        if let id = agent(step) { arrange { $0.show(id) } }
+    }
 
     /// Changes the panes. Focusing an agent's pane marks its result seen.
     public func arrange(_ change: (inout PaneLayout) -> Void) {

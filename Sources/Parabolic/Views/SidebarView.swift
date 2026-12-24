@@ -7,8 +7,6 @@ struct SidebarView: View {
     @Environment(AgentStore.self) private var store
     @Binding var selection: AgentID?
     let onNewAgent: (URL?) -> Void
-    @State private var pendingRemoval: AgentSession?
-    @State private var filter = AgentFilter()
     @Environment(\.theme) private var theme
     @Environment(\.glass) private var glass
     @Environment(\.motion) private var motion
@@ -17,6 +15,8 @@ struct SidebarView: View {
     @Environment(KeepAwake.self) private var keepAwake
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
+
+    private var filter: AgentFilter { store.sidebarFilter }
 
     var body: some View {
         // Stacked, so nothing scrolls under the bars and the column shares one background.
@@ -29,13 +29,7 @@ struct SidebarView: View {
         .background { theme[.sidebar].opacity(backgroundStrength).ignoresSafeArea() }
         // Nothing left to filter to, and the toggle that would turn this off is gone.
         .onChange(of: store.agentsNeedingInput) { _, count in
-            if count == 0 { filter.needsInputOnly = false }
-        }
-        .confirmationDialog("Remove \(pendingRemoval?.record.name ?? "agent")?", isPresented: removalBinding,
-                            presenting: pendingRemoval) { session in
-            Button("Remove \(session.record.name)", role: .destructive) { store.removeAgent(session.id) }
-        } message: { session in
-            Text(store.removalWarning(for: session.id))
+            if count == 0 { store.sidebarFilter.needsInputOnly = false }
         }
     }
 
@@ -83,7 +77,7 @@ struct SidebarView: View {
                     Text("No agents match.")
                         .font(chrome.status)
                         .foregroundStyle(theme[.textSecondary])
-                    Button("Clear Filter") { filter = AgentFilter() }
+                    Button("Clear Filter") { store.sidebarFilter = AgentFilter() }
                         .controlSize(.small)
                 }
             }
@@ -153,10 +147,10 @@ struct SidebarView: View {
     @ViewBuilder private var filterBar: some View {
         // A handful of agents can be taken in at a glance.
         if store.sessions.count > 5 || !filter.text.isEmpty {
-            TextField("Filter agents", text: $filter.text)
+            TextField("Filter agents", text: Bindable(store).sidebarFilter.text)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Filter agents by name or project")
-                .onExitCommand { filter.text = "" }
+                .onExitCommand { store.sidebarFilter.text = "" }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
         }
@@ -166,7 +160,7 @@ struct SidebarView: View {
     @ViewBuilder private var needsInputToggle: some View {
         let waiting = store.agentsNeedingInput
         if waiting > 0 {
-            Toggle(isOn: $filter.needsInputOnly) {
+            Toggle(isOn: Bindable(store).sidebarFilter.needsInputOnly) {
                 Label("Needs input · \(waiting)", systemImage: "hand.raised")
                     .font(chrome.caption.weight(.medium))
             }
@@ -197,8 +191,8 @@ struct SidebarView: View {
             .contextMenu {
                 SessionControlButtons(session: session)
                 Divider()
-                Button("Remove Agent", systemImage: "trash", role: .destructive) {
-                    pendingRemoval = session
+                Button("Remove Agent…", systemImage: "trash", role: .destructive) {
+                    store.pendingRemoval = session.id
                 }
             }
     }
@@ -209,10 +203,6 @@ struct SidebarView: View {
         case .medium: .medium
         case .large: .large
         }
-    }
-
-    private var removalBinding: Binding<Bool> {
-        Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } })
     }
 }
 
