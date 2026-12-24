@@ -147,6 +147,51 @@ import Testing
         #expect(prompt.count == AgentSession.maxTooltipPromptLength && prompt.hasSuffix("…"))
     }
 
+    @Test func aRowSaysWhatItsAgentWasAsked() {
+        let asked = "Fix the race"
+        let words: [AgentDisplayState] = [
+            .working(.thinking), .needs(.permission, count: 1), .needs(.question, count: 2),
+            .needs(.plan, count: 1), .readyToContinue, .waitingForReset(until: nil),
+            .failed(cause: "Rate limited"), .failed(cause: nil),
+        ]
+        for state in words { #expect(state.rowText(request: asked) == state.label) }
+        #expect(AgentDisplayState.finished(isUnseen: true).rowText(request: asked) == "Finished · Fix the race")
+        #expect(AgentDisplayState.finished(isUnseen: false).rowText(request: asked) == asked)
+        #expect(AgentDisplayState.stopped.rowText(request: asked) == "Stopped · Fix the race")
+        #expect(AgentDisplayState.ready.rowText(request: asked) == asked)
+    }
+
+    @Test func aRowPutsARequestOfSeveralLinesOnOne() {
+        let pasted = "Fix the race\r\n\n  in the store\n"
+        #expect(AgentDisplayState.finished(isUnseen: false).rowText(request: pasted) == "Fix the race in the store")
+    }
+
+    @Test func aRowWithNoRequestKeepsTheStatesWord() {
+        #expect(AgentDisplayState.ready.rowText(request: nil) == "Ready")
+        #expect(AgentDisplayState.finished(isUnseen: true).rowText(request: nil) == "Finished")
+        #expect(AgentDisplayState.finished(isUnseen: false).rowText(request: " \n ") == "Finished")
+        #expect(AgentDisplayState.stopped.rowText(request: nil) == "Stopped")
+    }
+
+    @Test func aRowIsSpokenWithItsNameStateAndRequest() {
+        let seen = AgentDisplayState.finished(isUnseen: false)
+        #expect(seen.spokenRow(name: "Claude 4", request: "Fix\nit") == "Claude 4, Finished, Fix it")
+        #expect(AgentDisplayState.ready.spokenRow(name: "Claude 4", request: nil) == "Claude 4, Ready")
+        #expect(AgentDisplayState.finished(isUnseen: true).spokenRow(name: "A", request: "go", isUnread: true)
+                == "A, Finished, unread, go")
+    }
+
+    @MainActor @Test func theLastRequestIsTheNewestMessageWithWords() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root.appending(path: "p"))
+        #expect(agent.lastRequest == nil)
+        agent.ingest(.userMessage(id: "a", text: "first"))
+        agent.ingest(.userMessage(id: "b", text: "second"))
+        agent.ingest(.userMessage(id: "c", text: ""))
+        #expect(agent.lastRequest == "second")
+    }
+
     @Test func aKnownFailureReadsAsItsTitleAndAnUnknownOneAsItsFirstLine() {
         let known = state([.turnFailed("Claude exited (status 1):\nfetch failed"), .status(.idle)])
         #expect(known.label == "Couldn't reach the service")

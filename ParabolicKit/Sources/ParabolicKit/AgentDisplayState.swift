@@ -70,6 +70,27 @@ public enum AgentDisplayState: Hashable, Sendable {
         }
     }
 
+    /// What the sidebar row says under the name. Once a turn is over, what was asked tells more than the state.
+    public func rowText(request: String?) -> String {
+        guard let asked = Self.oneLine(request) else { return label }
+        return switch self {
+        case .ready, .finished(isUnseen: false): asked
+        case .finished, .stopped: "\(label) · \(asked)"
+        default: label
+        }
+    }
+
+    /// The row as VoiceOver reads it: the state is said even where only the request shows.
+    public func spokenRow(name: String, request: String?, isUnread: Bool = false) -> String {
+        [name, fullLabel, isUnread ? "unread" : nil, Self.oneLine(request)].compactMap(\.self).joined(separator: ", ")
+    }
+
+    private static func oneLine(_ text: String?) -> String? {
+        let line = text?.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+        return line?.isEmpty == false ? line : nil
+    }
+
     /// An SF Symbol, different for every state so none depends on its color. Working draws an
     /// animated ring instead where there is room to.
     public var symbol: String {
@@ -145,15 +166,19 @@ extension AgentSession {
 
     static let maxTooltipPromptLength = 500
 
-    /// The whole status, then what the agent was last asked, which tells agents apart by their work.
-    public var statusTooltip: String {
+    /// The newest message with words in it, cut to a length a row or tooltip can hold.
+    public var lastRequest: String? {
         let asked = transcript.items.reversed().lazy.compactMap { item -> String? in
             if case .user(_, let text, _) = item, !text.isEmpty { text } else { nil }
         }.first
-        let prompt = asked.map {
+        return asked.map {
             $0.count <= Self.maxTooltipPromptLength ? $0 : $0.prefix(Self.maxTooltipPromptLength - 1) + "…"
         }
-        return displayState().fullLabel + "\n" + (prompt ?? "\(record.model) · no messages yet")
+    }
+
+    /// The whole status, then what the agent was last asked, which tells agents apart by their work.
+    public var statusTooltip: String {
+        displayState().fullLabel + "\n" + (lastRequest ?? "\(record.model) · no messages yet")
     }
 
     /// A turn ended out of sight, and nothing since has started or asked for anything.

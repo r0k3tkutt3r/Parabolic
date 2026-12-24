@@ -178,7 +178,7 @@ struct SidebarView: View {
         let isSelected = selection == session.id
         return AgentRow(name: session.record.name, harness: session.record.harness,
                         // No spinner verb: it doesn't say what the agent is doing.
-                        state: session.displayState(),
+                        state: session.displayState(), request: session.lastRequest,
                         isUnread: session.hasUnreadDot, agent: session.id, tooltip: session.statusTooltip)
             .overlay(alignment: .leading) {
                 if isSelected {
@@ -326,11 +326,13 @@ struct AgentRow: View {
     let name: String
     let harness: HarnessKind
     let state: AgentDisplayState
+    let request: String?
     var isUnread = false
     let agent: AgentID
     let tooltip: String
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
+    @Environment(AgentStore.self) private var store
 
     var body: some View {
         HStack(spacing: 10) {
@@ -340,12 +342,25 @@ struct AgentRow: View {
                     .font(chrome.name)
                     .foregroundStyle(theme[.textPrimary])
                     .lineLimit(1)
-                StateText(state: state, agent: agent, tooltip: tooltip)
+                // A waiting state's words are the button that shows the request.
+                if state.needsInput {
+                    StateText(state: state, agent: agent, tooltip: tooltip)
+                } else {
+                    Text(state.rowText(request: request))
+                        .font(chrome.status)
+                        .foregroundStyle(theme[state.colorToken])
+                        .lineLimit(1)
+                }
             }
         }
         .padding(.vertical, 3)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
         .help(tooltip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(state.spokenRow(name: name, request: request, isUnread: isUnread))
+        .accessibilityActions {
+            if state.needsInput { Button("Show Request") { store.showRequest(of: agent) } }
+        }
     }
 }
