@@ -19,6 +19,10 @@ private struct StyledEnvironment: ViewModifier {
             .environment(\.sendKey, settings.sendKey)
             .controlSize(controlSize)
             .tint(theme[.accent])
+            // A theme that is dark either way, such as Matrix, would leave the system's controls and title light.
+            .onChange(of: theme.file.onlyAppearanceIsDark.map { $0 ? .dark : .light } ?? settings.appearance, initial: true) {
+                NSApplication.shared.appearance = $1.nsAppearance
+            }
     }
 
     private var reducesMotion: Bool {

@@ -153,12 +153,7 @@ extension EnvironmentValues {
 /// these through the environment.
 @MainActor @Observable
 final class AppSettings {
-    var appearance: AppearanceMode {
-        didSet {
-            save(appearance, InstallHistory.appearanceKey)
-            NSApplication.shared.appearance = appearance.nsAppearance
-        }
-    }
+    var appearance: AppearanceMode { didSet { save(appearance, InstallHistory.appearanceKey) } }
     var themeName: String { didSet { save(themeName, InstallHistory.themeKey) } }
     var glass: GlassStyle { didSet { save(glass, "glass") } }
     var motion: MotionPreference { didSet { save(motion, "motion") } }

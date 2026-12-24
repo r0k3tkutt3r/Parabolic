@@ -134,6 +134,14 @@ public struct ThemeFile: Codable, Hashable, Sendable {
         return file
     }
 
+    /// Whether the theme is dark, when it is the same in both appearances; nil when it has a look for each.
+    public var onlyAppearanceIsDark: Bool? {
+        guard let pair = resolved.colors[.surface], let light = RGBA(hex: pair.light), let dark = RGBA(hex: pair.dark) else { return nil }
+        // Below this, white text reads better than black.
+        let isDark = [light, dark].map { $0.luminance < 0.179 }
+        return isDark[0] == isDark[1] ? isDark[0] : nil
+    }
+
     private static func derived(_ token: ColorToken, from file: ThemeFile) -> ColorPair? {
         func side(dark: Bool) -> String? {
             guard let accent = file.colors[.accent].flatMap({ RGBA(hex: $0.hex(dark: dark)) }) else { return nil }

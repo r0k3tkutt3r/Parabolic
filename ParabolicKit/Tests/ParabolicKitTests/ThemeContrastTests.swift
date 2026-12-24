@@ -90,3 +90,21 @@ import Testing
         #expect(theme.resolved.colors[.accent] == ThemeFile.parabolic.colors[.accent])
     }
 }
+
+/// The system draws its own controls for the appearance the app asks for, so a theme with only one look has to choose it.
+@Suite struct ThemeAppearanceTests {
+    private func theme(light: String, dark: String) -> ThemeFile {
+        ThemeFile(name: "T", colors: [.surface: ColorPair(light: light, dark: dark)])
+    }
+
+    @Test func aThemeThatIsAlwaysDarkOrAlwaysLightSaysSo() {
+        #expect(ThemeFile.matrix.onlyAppearanceIsDark == true)
+        #expect(theme(light: "#1E1D1B", dark: "#000000").onlyAppearanceIsDark == true)
+        #expect(theme(light: "#FFFFFF", dark: "#FAF8F3").onlyAppearanceIsDark == false)
+    }
+
+    @Test func aThemeWithBothLooksLeavesItToTheUser() {
+        for file in [ThemeFile.parabolic, .orbit, .paper] { #expect(file.onlyAppearanceIsDark == nil) }
+        #expect(theme(light: "not a color", dark: "#000000").onlyAppearanceIsDark == nil)
+    }
+}
