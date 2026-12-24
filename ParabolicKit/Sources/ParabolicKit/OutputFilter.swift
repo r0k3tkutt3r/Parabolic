@@ -58,7 +58,16 @@ public enum OutputFilter {
 
     /// Runs on every streamed delta, so it looks only at what each card is, never at its output.
     public static func entries(_ items: [TranscriptItem], raw: Bool = false) -> [TranscriptEntry] {
-        raw ? items.map(TranscriptEntry.item) : foldingSteps(gatheringPlanUpdates(items))
+        raw ? items.map(TranscriptEntry.item) : foldingSteps(gatheringPlanUpdates(droppingDeniedSteps(items)))
+    }
+
+    /// Rule: a denied call is its record alone, not also the step that failed for it.
+    static func droppingDeniedSteps(_ items: [TranscriptItem]) -> [TranscriptItem] {
+        let denied = Set(items.compactMap { item -> String? in
+            if case .approval(let card) = item, card.state == .decided(.deny) { card.approval.call } else { nil }
+        })
+        guard !denied.isEmpty else { return items }
+        return items.filter { if case .tool(let card) = $0 { !denied.contains(card.call.id) } else { true } }
     }
 
     /// Rule: a turn's bookkeeping calls become one entry. One that failed stays a row of its own.

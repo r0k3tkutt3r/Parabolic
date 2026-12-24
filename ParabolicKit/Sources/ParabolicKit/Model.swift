@@ -187,8 +187,12 @@ public struct Approval: Hashable, Codable, Sendable {
     public let note: String?
     /// What allowing for the session would grant; nil when the harness has no such answer.
     public internal(set) var grant: Grant?
-    public init(id: ApprovalID, tool: String, summary: String, detail: String? = nil, note: String? = nil, grant: Grant? = nil) {
+    /// The tool call this alone lets run. nil when a denial wouldn't stop the whole call, or the harness doesn't say.
+    public let call: String?
+    public init(id: ApprovalID, tool: String, summary: String, detail: String? = nil, note: String? = nil, grant: Grant? = nil,
+                call: String? = nil) {
         self.id = id; self.tool = tool; self.summary = summary; self.detail = detail; self.note = note; self.grant = grant
+        self.call = call
     }
 }
 

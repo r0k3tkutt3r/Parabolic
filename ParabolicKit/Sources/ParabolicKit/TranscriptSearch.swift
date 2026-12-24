@@ -17,7 +17,8 @@ public enum TranscriptSearch {
     static func find(_ query: String, in items: [TranscriptItem]) -> [SearchMatch] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
-        return items.compactMap { item in
+        // A match in a step the transcript leaves out would lead nowhere.
+        return OutputFilter.droppingDeniedSteps(items).compactMap { item in
             switch item {
             case .tool(let card):
                 firstCard(holding: query, in: card).map { SearchMatch(row: item.id, target: $0.call.id) }

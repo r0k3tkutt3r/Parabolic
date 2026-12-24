@@ -182,7 +182,8 @@ public struct ClaudeEventParser: Sendable {
                                             summary: ToolSummary.line(tool: tool, input: input, cwd: cwd),
                                             detail: ToolSummary.overflow(tool: tool, input: input),
                                             note: request.description.flatMap { $0.isEmpty ? nil : $0 },
-                                            grant: ClaudeControl.grant(for: request.permissionSuggestions ?? [])))]
+                                            grant: ClaudeControl.grant(for: request.permissionSuggestions ?? []),
+                                            call: request.toolUseID))]
     }
 
     /// Each question is keyed by its text, which is how the CLI takes the answers back.

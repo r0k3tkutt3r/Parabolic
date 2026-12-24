@@ -311,7 +311,9 @@ struct CodexEventParser: Sendable {
             let command = p.command.map(Self.unwrapShell)
             approval = Approval(id: ApprovalID(p.approvalId ?? p.itemId), tool: "Shell", summary: summary,
                                 detail: command == summary ? nil : command,
-                                note: p.reason ?? host.map { "Needs network access to \($0)" })
+                                note: p.reason ?? host.map { "Needs network access to \($0)" },
+                                // Refusing the network, or one part of a command, leaves the rest of it to run.
+                                call: host == nil && p.approvalId == nil ? p.itemId : nil)
             form = .command(host: host)
         case "item/fileChange/requestApproval":
             guard let p = line.params(FileChangeApprovalRequest.self) else { return nil }
@@ -320,7 +322,7 @@ struct CodexEventParser: Sendable {
             let detail = diffs.joined(separator: "\n\n")
             approval = Approval(id: ApprovalID(p.itemId), tool: "Edit",
                                 summary: item.flatMap(toolCall)?.summary ?? "Change files",
-                                detail: detail.isEmpty ? nil : detail, note: p.reason)
+                                detail: detail.isEmpty ? nil : detail, note: p.reason, call: p.itemId)
             form = .fileChange(root: p.grantRoot)
         case "mcpServer/elicitation/request":
             guard let p = line.params(ElicitationRequest.self), let tool = p.approvedTool else { return nil }

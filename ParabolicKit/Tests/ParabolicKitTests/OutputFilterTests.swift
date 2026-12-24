@@ -202,3 +202,62 @@ import Testing
         #expect(OutputFilter.cost(usd, locale: Locale(identifier: "en_US")) == shown)
     }
 }
+
+/// A denied command is one line: the record of the refusal, not also the step that failed for it.
+@Suite struct DeniedStepTests {
+    private func step(_ id: String, failed: Bool? = true) -> TranscriptItem {
+        .tool(ToolCard(call: ToolCall(id: id, name: "Bash", inputJSON: "{}", summary: "rm x"),
+                       result: failed.map { ToolResult(output: "", isError: $0) }))
+    }
+
+    private func record(_ id: String, _ decision: ApprovalDecision = .deny, call: String?) -> TranscriptItem {
+        .approval(ApprovalCard(approval: Approval(id: ApprovalID(id), tool: "Bash", summary: "rm x", call: call),
+                               state: .decided(decision)))
+    }
+
+    private func shown(_ items: [TranscriptItem]) -> [String] { OutputFilter.entries(items).map(\.id) }
+
+    @Test func aDeniedCallIsOnlyItsRecord() {
+        #expect(shown([step("1"), record("p", call: "1")]) == ["approval-p"])
+        #expect(shown([step("1", failed: nil), record("p", call: "1")]) == ["approval-p"])
+    }
+
+    @Test func anAllowedCallThatFailsKeepsItsStep() {
+        #expect(shown([step("1"), record("p", .allowOnce, call: "1")]) == ["1", "approval-p"])
+    }
+
+    @Test func aDenialNeverHidesAnotherCallThatReadsTheSame() {
+        #expect(shown([step("1"), record("p", .allowOnce, call: "1"), step("2"), record("q", call: "2")])
+                == ["1", "approval-p", "approval-q"])
+        #expect(shown([step("1"), record("p", call: nil)]) == ["1", "approval-p"])
+    }
+
+    @Test func rawOutputShowsBoth() {
+        let items = [step("1"), record("p", call: "1")]
+        #expect(OutputFilter.entries(items, raw: true) == items.map(TranscriptEntry.item))
+    }
+
+    @Test func findSkipsTheStepThatIsNotShown() {
+        #expect(TranscriptSearch.find("rm x", in: [step("1"), record("p", call: "1")]).map(\.row) == ["approval-p"])
+    }
+
+    @Test(arguments: ["claude/approval-deny.jsonl", "codex/decline.jsonl"])
+    func aCapturedDenialIsOneRow(path: String) throws {
+        let text = try String(contentsOf: Fixture.claudeDir.appending(path: "../\(path)").standardized, encoding: .utf8)
+        var claude = ClaudeEventParser(), codex = CodexEventParser()
+        var transcript = Transcript()
+        for line in text.split(separator: "\n").map(String.init) {
+            let events = if let line = CodexLine(line), line.method != nil { codex.parse(line) } else { claude.parse(line: line) }
+            for event in events {
+                transcript.apply(event)
+                if case .approvalRequested(let approval) = event {
+                    #expect(approval.call != nil)
+                    transcript.apply(.approvalResolved(id: approval.id, decision: .deny))
+                }
+            }
+        }
+        let rows = OutputFilter.entries(transcript.items)
+        #expect(rows.count { if case .item(.approval) = $0 { true } else { false } } == 1)
+        #expect(!rows.contains { if case .item(.tool(let card)) = $0 { card.result?.isError == true } else { false } })
+    }
+}

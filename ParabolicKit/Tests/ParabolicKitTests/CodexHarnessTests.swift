@@ -93,7 +93,7 @@ func isTurnEnd(_ event: AgentEvent) -> Bool {
         let asked = await collect(harness.events) { if case .approvalRequested = $0 { true } else { false } }
         guard case .approvalRequested(let approval)? = asked.last else { Issue.record("no approval"); return }
         #expect(approval == Approval(id: ApprovalID("exec-turn-1"), tool: "Shell", summary: "touch x",
-                                    grant: Grant([.sameCommand], lasts: .codexSession)))
+                                    grant: Grant([.sameCommand], lasts: .codexSession), call: "exec-turn-1"))
 
         try await harness.respond(to: approval.id, decision)
         let rest = await collect(harness.events, until: isTurnEnd).map(label)

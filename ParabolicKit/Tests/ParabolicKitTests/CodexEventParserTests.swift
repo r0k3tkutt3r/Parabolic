@@ -116,13 +116,22 @@ enum CodexFixture {
         #expect(result?.output == "Declined.")
     }
 
+    /// Refused, these still leave the command's own step with something to show.
+    @Test(arguments: [#""networkApprovalContext":{"host":"example.com"}"#, #""approvalId":"part-2""#])
+    func anApprovalOfPartOfACommandNamesNoCall(extra: String) throws {
+        var parser = CodexEventParser()
+        let line = try #require(CodexLine(#"{"method":"item/commandExecution/requestApproval","id":7,"params":{"threadId":"t","turnId":"u","itemId":"exec-1","command":"make","cwd":"/w","# + extra + "}}"))
+        guard case .approvalRequested(let approval)? = parser.parse(line).first else { Issue.record("no approval"); return }
+        #expect(approval.call == nil)
+    }
+
     @Test func approvalCarriesTheModelsReasonAndTheFullCommand() throws {
         var parser = CodexEventParser()
         let line = try #require(CodexLine(#"""
         {"method":"item/commandExecution/requestApproval","id":7,"params":{"threadId":"t","turnId":"u","itemId":"exec-1","command":"/bin/zsh -lc 'cd sub && make'","cwd":"/w","reason":"Build needs the network","commandActions":[{"type":"unknown","command":"cd sub"},{"type":"unknown","command":"make"}]}}
         """#))
         let approval = Approval(id: ApprovalID("exec-1"), tool: "Shell", summary: "cd sub && make",
-                                note: "Build needs the network", grant: Grant([.sameCommand], lasts: .codexSession))
+                                note: "Build needs the network", grant: Grant([.sameCommand], lasts: .codexSession), call: "exec-1")
         #expect(parser.parse(line) == [.approvalRequested(approval)])
         #expect(parser.answer(approval.id)?.request == .int(7))
         #expect(parser.answer(ApprovalID("exec-2")) == nil, "only a pending request can be answered")

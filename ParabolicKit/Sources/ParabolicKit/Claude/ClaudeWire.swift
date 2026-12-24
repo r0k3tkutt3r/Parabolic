@@ -224,6 +224,7 @@ struct ClaudeLine: Decodable {
     struct ControlRequest: Decodable {
         let subtype: String
         let toolName: String?
+        let toolUseID: String?
         let displayName: String?
         let input: JSONValue?
         let description: String?
@@ -232,6 +233,7 @@ struct ClaudeLine: Decodable {
         enum CodingKeys: String, CodingKey {
             case subtype, input, description
             case toolName = "tool_name"
+            case toolUseID = "tool_use_id"
             case displayName = "display_name"
             case permissionSuggestions = "permission_suggestions"
         }
@@ -240,6 +242,7 @@ struct ClaudeLine: Decodable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             subtype = try c.decode(String.self, forKey: .subtype)
             toolName = c.lenient(.toolName)
+            toolUseID = c.lenient(.toolUseID)
             displayName = c.lenient(.displayName)
             input = c.lenient(.input)
             description = c.lenient(.description)
