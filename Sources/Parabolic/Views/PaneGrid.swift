@@ -59,23 +59,41 @@ extension AgentStore {
 struct PaneGrid: View {
     let layout: PaneLayout
     @Environment(AgentStore.self) private var store
+    @Environment(\.motion) private var motion
     /// The divider being dragged, and where to. The sizes are saved when it is let go.
     @GestureState private var drag: (divider: PaneLayout.Divider, position: CGFloat)?
 
     var body: some View {
         GeometryReader { proxy in
             let shown = dragged(in: proxy.size)
+            let arrangement = shown.arrangement(in: proxy.size)
             ZStack(alignment: .topLeading) {
                 PaneFrames(layout: shown) {
                     ForEach(shown.panes) { pane in
-                        PaneView(pane: pane).layoutValue(key: PaneKey.self, value: pane.id)
+                        PaneView(pane: pane, isSplit: shown.panes.count > 1,
+                                 size: arrangement.frames[pane.id]?.size ?? proxy.size)
+                            .transition(.move(edge: edge(of: pane.id, in: shown)).combined(with: .opacity))
+                            .layoutValue(key: PaneKey.self, value: pane.id)
                     }
                 }
-                ForEach(shown.arrangement(in: proxy.size).dividers) { divider in
+                // Panes only, as a divider can turn from upright to flat. Keyed on ids, so dragging isn't animated.
+                .animation(motion.spring, value: shown.panes.map(\.id))
+                ForEach(arrangement.dividers) { divider in
                     handle(divider, in: proxy.size)
                 }
             }
             .coordinateSpace(.named(Self.space))
+            // A pane leaving by the left edge would otherwise cross the sidebar.
+            .clipped()
+        }
+    }
+
+    private func edge(of pane: UUID, in layout: PaneLayout) -> Edge {
+        switch layout.edge(of: pane) {
+        case .minXEdge: .leading
+        case .minYEdge: .top
+        case .maxYEdge: .bottom
+        default: .trailing
         }
     }
 
@@ -169,11 +187,14 @@ private struct PaneIdentity: Hashable {
 
 private struct PaneView: View {
     let pane: PaneLayout.Pane
+    /// Given, not read from the store, so a pane on its way out keeps its header.
+    let isSplit: Bool
+    /// Where the pane ends up, which its content takes at once.
+    let size: CGSize
     @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
 
-    private var isSplit: Bool { store.layout.panes.count > 1 }
     private var isFocused: Bool { store.layout.focusedID == pane.id }
     private var session: AgentSession? { pane.agent.flatMap(store.session) }
     @State private var contentHeight = CGFloat.infinity
@@ -182,17 +203,25 @@ private struct PaneView: View {
         let shape = RoundedRectangle(cornerRadius: isSplit ? 10 : 0, style: .continuous)
         VStack(spacing: 0) {
             if isSplit { PaneHeader(pane: pane, session: session, isFocused: isFocused) }
-            content
-                // Not the whole pane: switching to raw output keeps the transcript's place and the draft.
-                .id(PaneIdentity(pane: pane.id, content: pane.content))
-                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                .coordinateSpace(.named(paneSpace))
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-                .environment(\.paneHeight, contentHeight)
-                .clipped()
+            // Stacked, so the outgoing and incoming content cross-fade in place.
+            ZStack {
+                content
+                    // Not the whole pane: switching to raw output keeps the transcript's place and the draft.
+                    .id(PaneIdentity(pane: pane.id, content: pane.content))
+                    .transition(.opacity)
+            }
+            .animation(motion.ease, value: pane.content)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            .coordinateSpace(.named(paneSpace))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            .environment(\.paneHeight, contentHeight)
+            .clipped()
         }
+        // Final size at once, so text wraps once and a transcript's scroll to its end isn't cut short.
+        .frame(width: size.width, height: size.height)
+        .transaction(value: store.layout.panes.map(\.id)) { $0.animation = nil }
         // Zero minimums: a pane takes the frame it is given and clips, whatever its content asks for.
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .environment(\.isFocusedPane, isFocused)
         .background(theme[.surface])
         .clipShape(shape)
@@ -204,8 +233,12 @@ private struct PaneView: View {
                 shape.strokeBorder(theme[isFocused ? .accent : .cardStroke], lineWidth: isFocused ? 2 : 1)
                     .allowsHitTesting(false)
                     .animation(motion.spring, value: isFocused)
+                    // Fading, a lone pane's old outline would sweep across the text as the pane grows.
+                    .transition(.identity)
             }
         }
+        // The content holds still inside the pane while the pane moves.
+        .geometryGroup()
         .background(PaneClickMonitor { store.arrange { $0.focus(pane.id) } })
     }
 

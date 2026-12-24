@@ -16,8 +16,10 @@ struct NewChatView: View {
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
     @FocusState private var isPickerFocused: Bool
+    /// The store drops the draft as the pane closes, while this is still on its way out.
+    @State private var held: DraftBox?
 
-    private var draft: DraftBox { store.drafts.box(for: .newChat(pane: pane)) }
+    private var draft: DraftBox { held ?? store.drafts.box(for: .newChat(pane: pane)) }
     private var harness: HarnessKind { draft.picks.harness ?? settings.defaultHarness }
     private var folder: URL? { draft.picks.folder }
     private var mode: PermissionMode { draft.picks.mode ?? settings.defaultMode(for: harness) }
@@ -59,7 +61,10 @@ struct NewChatView: View {
                          onStop: {})
         }
         .background(theme[.surface])
-        .onAppear(perform: refresh)
+        .onAppear {
+            held = draft
+            refresh()
+        }
         // Coming back from installing a CLI, signing in or moving a folder.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
     }
