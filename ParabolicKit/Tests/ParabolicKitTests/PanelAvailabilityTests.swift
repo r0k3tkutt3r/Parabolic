@@ -20,9 +20,6 @@ import Testing
         defer { store.shutdown() }
         store.arrange { $0.set(.newChat(folder: nil), in: $0.focusedID) }
         #expect(Set(reasons(store).keys) == Set(PanelAction.allCases))
-        let agentReason = try #require(store.sharedReason(in: .agent))
-        #expect(agentReason == store.availability(of: .fork).reason)
-        #expect(store.sharedReason(in: .workspace) == nil, "the browser lacks a different thing than Changes")
     }
 
     @Test func anEmptyChatWithAFolderStillHasNoBrowser() throws {
@@ -43,7 +40,6 @@ import Testing
         #expect(reasons(store).isEmpty)
         a.ingest(.status(.working))
         #expect(Set(reasons(store).keys) == [.fork])
-        #expect(store.sharedReason(in: .agent) == nil, "one disabled row keeps its own caption")
         a.ingest(.status(.idle))
         #expect(store.availability(of: .fork).isAvailable)
     }

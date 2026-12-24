@@ -538,7 +538,14 @@ public final class AgentStore {
     /// The agent whose removal the window is asking about.
     public var pendingRemoval: AgentID?
     /// What the right-hand panel was last asked to show; nil while it's closed. See `shownPanel`.
-    var panel: SidePanel? { didSet { if panel != oldValue { save() } } }
+    var panel: SidePanel? {
+        didSet {
+            guard panel != oldValue else { return }
+            if let panel { lastPanel = panel }
+            save()
+        }
+    }
+    @ObservationIgnored private(set) var lastPanel = SidePanel.changes
     /// The file the diff for its folder should scroll to.
     public internal(set) var revealedChange: ChangeReveal?
     public let usage: UsageStore
@@ -551,6 +558,7 @@ public final class AgentStore {
         var agents: [AgentRecord]
         var layout: PaneLayout?
         var panel: SidePanel?
+        var lastPanel: SidePanel?
         var chains: [Chain]?
     }
 
@@ -618,6 +626,7 @@ public final class AgentStore {
         layout = snapshot?.layout ?? PaneLayout()
         layout.keepAgents { id in sessions.contains { $0.id == id } }
         panel = snapshot?.panel
+        lastPanel = snapshot?.lastPanel ?? panel ?? .changes
         router = ChainRouter(snapshot?.chains ?? [])
         router.keepAgents { id in sessions.contains { $0.id == id } }
         // The restored focus is on screen. A turn that quitting cut short is marked only in memory until saved.
@@ -932,7 +941,7 @@ public final class AgentStore {
 
     private func save() {
         let snapshot = Snapshot(workspaces: workspaces, agents: sessions.map(\.record), layout: layout,
-                                panel: panel, chains: chains)
+                                panel: panel, lastPanel: lastPanel, chains: chains)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(snapshot) else { return }

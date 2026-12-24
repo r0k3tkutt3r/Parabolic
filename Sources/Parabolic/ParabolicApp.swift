@@ -184,7 +184,7 @@ private struct ViewCommands: View {
 
     var body: some View {
         Button(store?.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel") {
-            store?.show(store?.shownPanel == nil ? .tools : nil)
+            store?.toggleSidePanel()
         }
         .keyboardShortcut(.sidePanel)
         .disabled(store == nil)

@@ -61,7 +61,7 @@ import Testing
         store.togglePanel(.browser)
         #expect(store.shownPanel == .browser)
         store.arrange { $0.split(.row, content: .newChat(folder: nil)) }
-        #expect(store.shownPanel == .tools, "a new chat has no browser")
+        #expect(store.shownPanel == .changes, "a new chat has no browser")
         store.arrange { $0.show(agent.id) }
         #expect(store.shownPanel == .browser)
         #expect(AgentStore(root: root, makeHarness: fakes.make).shownPanel == .browser)
@@ -72,7 +72,7 @@ import Testing
         defer { store.shutdown() }
         store.show(.browser)
         store.arrange { $0.toggle(.browser(agent.id), beside: agent.id) }
-        #expect(store.shownPanel == .tools)
+        #expect(store.shownPanel == .changes)
         store.togglePanel(.browser)
         #expect(store.shownPanel == .browser)
         #expect(store.layout.panes.map(\.content) == [.agent(agent.id)])

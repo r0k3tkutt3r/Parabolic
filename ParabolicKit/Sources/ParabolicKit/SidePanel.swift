@@ -2,12 +2,15 @@ import Foundation
 
 /// What the window's right-hand panel shows. It follows the focused pane.
 public enum SidePanel: String, Codable, Sendable {
-    /// The list of everything the panel and the focused agent offer.
-    case tools
     /// The uncommitted git changes in the focused pane's folder.
     case changes
     /// The focused agent's browser.
     case browser
+
+    /// Older builds saved a list of commands as "tools".
+    public init(from decoder: any Decoder) throws {
+        self = SidePanel(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .changes
+    }
 }
 
 extension AgentStore {
@@ -25,7 +28,6 @@ extension AgentStore {
 
     public func offers(_ panel: SidePanel) -> Bool {
         switch panel {
-        case .tools: true
         case .changes: availability(of: .changes).isAvailable
         case .browser: availability(of: .browser).isAvailable
         }
@@ -62,25 +64,21 @@ extension AgentStore {
         }
     }
 
-    /// The one reason a whole group is unavailable, when every action in it lacks the same thing.
-    public func sharedReason(in group: PanelAction.Group) -> String? {
-        let reasons = PanelAction.allCases.filter { $0.group == group }.map { availability(of: $0).reason }
-        guard let first = reasons.first, first != nil, reasons.allSatisfy({ $0 == first }) else { return nil }
-        return first
-    }
-
     private var focusedSession: AgentSession? { layout.focusedAgent.flatMap(session) }
 
-    /// What the open panel has to show for the focused pane: the list, when the chosen tool has nothing.
-    /// nil while the panel is closed.
+    /// What the open panel shows for the focused pane: Changes, when the chosen view has nothing or is
+    /// in a pane. nil while the panel is closed.
     public var shownPanel: SidePanel? {
         guard let panel else { return nil }
         // A web view can only be in one place, and a layout saved before the panel can have it in a pane.
-        if panel == .browser, let panelAgent, layout.shows(.browser(panelAgent.id)) { return .tools }
-        return offers(panel) ? panel : .tools
+        if panel == .browser, let panelAgent, layout.shows(.browser(panelAgent.id)) { return .changes }
+        return offers(panel) ? panel : .changes
     }
 
-    /// Opens the panel on a tool, or closes it if it already shows that.
+    /// Opens the panel on the view used last, or closes it. Opening moves no pane.
+    public func toggleSidePanel() { panel = panel == nil ? lastPanel : nil }
+
+    /// Opens the panel on a view, or closes it if it already shows that.
     public func togglePanel(_ panel: SidePanel) { show(shownPanel == panel ? nil : panel) }
 
     /// nil closes the panel.
@@ -92,24 +90,10 @@ extension AgentStore {
     }
 }
 
-/// Something the side panel and the menu bar offer, whose availability is the same in both.
+/// Something the menus and the side panel offer, whose availability is the same in both.
 public enum PanelAction: CaseIterable, Sendable {
     case changes, browser, terminal, showInFinder
     case rawOutput, sendOutput, startWhenFinished, rename, fork
-
-    public enum Group: Sendable {
-        /// About the project the focused pane is in.
-        case workspace
-        /// About the focused agent.
-        case agent
-    }
-
-    public var group: Group {
-        switch self {
-        case .changes, .browser, .terminal, .showInFinder: .workspace
-        case .rawOutput, .sendOutput, .startWhenFinished, .rename, .fork: .agent
-        }
-    }
 
     public enum Availability: Equatable, Sendable {
         case available

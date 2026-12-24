@@ -105,7 +105,7 @@ struct RootView: View {
 
     private var sidePanelButton: some View {
         Button {
-            store.show(store.shownPanel == nil ? .tools : nil)
+            store.toggleSidePanel()
         } label: {
             Image(systemName: "sidebar.trailing")
                 .frame(width: Layout.compactHitTarget, height: Layout.compactHitTarget)
@@ -127,7 +127,7 @@ struct RootView: View {
         if isPresented {
             // Already on screen, and the window widens for it when it can.
             panelYields = false
-            if store.shownPanel == nil { store.show(.tools) }
+            if store.shownPanel == nil { store.toggleSidePanel() }
         } else if !panelYields {
             // Hiding it to make room isn't the user closing it.
             store.show(nil)
