@@ -187,9 +187,12 @@ public struct Subagent: Identifiable, Hashable, Codable, Sendable {
     /// nil until the harness names it.
     public var model: String?
     public var status: Status
+    /// The harness's own name for it, which stays the same when a later process gives it more work by another call.
+    public var thread: String?
 
-    public init(id: String, parentID: String? = nil, title: String, model: String? = nil, status: Status = .running) {
-        self.id = id; self.parentID = parentID; self.title = title; self.model = model; self.status = status
+    public init(id: String, parentID: String? = nil, title: String, model: String? = nil, status: Status = .running,
+                thread: String? = nil) {
+        self.id = id; self.parentID = parentID; self.title = title; self.model = model; self.status = status; self.thread = thread
     }
 }
 
@@ -211,10 +214,13 @@ public struct Approval: Hashable, Codable, Sendable {
     public internal(set) var grant: Grant?
     /// The tool call this alone lets run. nil when a denial wouldn't stop the whole call, or the harness doesn't say.
     public let call: String?
+    /// The subagent that asks, by the call that started it; nil when the agent itself does. A subagent's
+    /// request outlives its agent's turn.
+    public internal(set) var subagent: String?
     public init(id: ApprovalID, tool: String, summary: String, detail: String? = nil, note: String? = nil, grant: Grant? = nil,
-                call: String? = nil) {
+                call: String? = nil, subagent: String? = nil) {
         self.id = id; self.tool = tool; self.summary = summary; self.detail = detail; self.note = note; self.grant = grant
-        self.call = call
+        self.call = call; self.subagent = subagent
     }
 }
 
@@ -279,6 +285,8 @@ public struct Question: Hashable, Codable, Sendable {
     /// The request the answers go back to.
     public let id: ApprovalID
     public let items: [Item]
+    /// The subagent that asks, as in `Approval`.
+    public internal(set) var subagent: String?
 
     public struct Item: Hashable, Codable, Sendable {
         public let id: String
@@ -301,7 +309,7 @@ public struct Question: Hashable, Codable, Sendable {
         public init(label: String, detail: String = "") { self.label = label; self.detail = detail }
     }
 
-    public init(id: ApprovalID, items: [Item]) { self.id = id; self.items = items }
+    public init(id: ApprovalID, items: [Item], subagent: String? = nil) { self.id = id; self.items = items; self.subagent = subagent }
 }
 
 /// Item id to the labels picked, or the text the user typed.
