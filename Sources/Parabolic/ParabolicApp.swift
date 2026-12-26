@@ -164,7 +164,7 @@ private struct ClosePaneCommand: View {
     @FocusedValue(AgentStore.self) private var store
 
     var body: some View {
-        Button("Close Pane") { closePane() }
+        Button(store?.isTreeOpen == true ? "Close Agent Tree" : "Close Pane") { closePane() }
             .keyboardShortcut("w")
     }
 
@@ -172,6 +172,7 @@ private struct ClosePaneCommand: View {
     private func closePane() {
         // The focused store can be missing for a moment while the main window is key, as in the background.
         let store = store ?? (notifier.isMain(NSApp.keyWindow) ? mainStore : nil)
+        if let store, store.isTreeOpen { return store.closeTree() }
         guard let store, store.closePane(store.layout.focusedID) else {
             NSApp.keyWindow?.performClose(nil)
             return
@@ -183,34 +184,42 @@ private struct ViewCommands: View {
     @FocusedValue(AgentStore.self) private var store
 
     var body: some View {
-        Button(store?.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel") {
-            store?.toggleSidePanel()
-        }
-        .keyboardShortcut(.sidePanel)
-        .disabled(store == nil)
-        Button(store?.shownPanel == .browser ? "Hide Browser" : "Show Browser") { store?.togglePanel(.browser) }
-            .keyboardShortcut(.browser)
-            .disabled(store?.offers(.browser) != true)
-        Button(store?.shownPanel == .changes ? "Hide Changes" : "Show Changes") { store?.togglePanel(.changes) }
-            // Find Previous has these keys while the focused pane's Find bar is open.
-            .keyboardShortcut(store?.focusedSession?.find.isOpen == true ? nil : .changes)
-            .disabled(store?.offers(.changes) != true)
-        let terminalRefusal = store.flatMap { store in store.terminalRefusal.map(store.words) }
-        let terminalTitle = store?.showsTerminal == true ? "Hide Terminal" : "Show Terminal"
-        Button(terminalRefusal.map { "\(terminalTitle) (\($0))" } ?? terminalTitle) { store?.toggleTerminal() }
-            .keyboardShortcut(.terminal)
-            .disabled(store?.canToggleTerminal != true)
+        Button(store?.isTreeOpen == true ? "Hide Agent Tree" : "Show Agent Tree") { store?.toggleTree() }
+            .keyboardShortcut(.agentTree)
+            .disabled(store == nil)
         Divider()
-        Button(store?.layout.focused.showsRawOutput == true ? "Filter Tool Output" : "Show Raw Tool Output") {
-            store?.arrange { $0.toggleRawOutput(in: $0.focusedID) }
+        // The rest act on a pane, which the tree covers.
+        Group {
+            Button(store?.shownPanel == nil ? "Show Side Panel" : "Hide Side Panel") {
+                store?.toggleSidePanel()
+            }
+            .keyboardShortcut(.sidePanel)
+            .disabled(store == nil)
+            Button(store?.shownPanel == .browser ? "Hide Browser" : "Show Browser") { store?.togglePanel(.browser) }
+                .keyboardShortcut(.browser)
+                .disabled(store?.offers(.browser) != true)
+            Button(store?.shownPanel == .changes ? "Hide Changes" : "Show Changes") { store?.togglePanel(.changes) }
+                // Find Previous has these keys while the focused pane's Find bar is open.
+                .keyboardShortcut(store?.focusedSession?.find.isOpen == true ? nil : .changes)
+                .disabled(store?.offers(.changes) != true)
+            let terminalRefusal = store.flatMap { store in store.terminalRefusal.map(store.words) }
+            let terminalTitle = store?.showsTerminal == true ? "Hide Terminal" : "Show Terminal"
+            Button(terminalRefusal.map { "\(terminalTitle) (\($0))" } ?? terminalTitle) { store?.toggleTerminal() }
+                .keyboardShortcut(.terminal)
+                .disabled(store?.canToggleTerminal != true)
+            Divider()
+            Button(store?.layout.focused.showsRawOutput == true ? "Filter Tool Output" : "Show Raw Tool Output") {
+                store?.arrange { $0.toggleRawOutput(in: $0.focusedID) }
+            }
+            .keyboardShortcut(.rawOutput)
+            .disabled(store?.availability(of: .rawOutput).isAvailable != true)
+            Divider()
+            splitButton("Split Right", .row)
+                .keyboardShortcut("d")
+            splitButton("Split Down", .column)
+                .keyboardShortcut("d", modifiers: [.command, .shift])
         }
-        .keyboardShortcut(.rawOutput)
-        .disabled(store?.availability(of: .rawOutput).isAvailable != true)
-        Divider()
-        splitButton("Split Right", .row)
-            .keyboardShortcut("d")
-        splitButton("Split Down", .column)
-            .keyboardShortcut("d", modifiers: [.command, .shift])
+        .disabled(store?.isTreeOpen == true)
         Divider()
     }
 
@@ -228,33 +237,36 @@ private struct AgentCommands: View {
     @FocusedValue(\.startWhenFinished) private var startWhenFinished
 
     var body: some View {
-        Button("Next Agent") { store?.showAgent(.next) }
+        Button("Next Agent") { store?.showAgent(.next); store?.closeTree() }
             .keyboardShortcut(.downArrow, modifiers: [.command, .option])
             .disabled(store?.agent(.next) == nil)
-        Button("Previous Agent") { store?.showAgent(.previous) }
+        Button("Previous Agent") { store?.showAgent(.previous); store?.closeTree() }
             .keyboardShortcut(.upArrow, modifiers: [.command, .option])
             .disabled(store?.agent(.previous) == nil)
         Button("Next Request") { store?.showNextRequest() }
             .keyboardShortcut("j")
             .disabled((store?.agentsNeedingInput ?? 0) == 0)
         Divider()
-        Button("Rename…") { if let agent = store?.layout.focusedAgent { renameAgent?.perform(agent) } }
-            .disabled(renameAgent == nil || store?.availability(of: .rename).isAvailable != true)
-        Button("Fork") { if let agent = store?.layout.focusedAgent { store?.forkAndOpen(agent) } }
-            .disabled(store?.availability(of: .fork).isAvailable != true)
-        Menu("Send Output To") {
-            if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
+        Group {
+            Button("Rename…") { if let agent = store?.layout.focusedAgent { renameAgent?.perform(agent) } }
+                .disabled(renameAgent == nil || store?.availability(of: .rename).isAvailable != true)
+            Button("Fork") { if let agent = store?.layout.focusedAgent { store?.forkAndOpen(agent) } }
+                .disabled(store?.availability(of: .fork).isAvailable != true)
+            Menu("Send Output To") {
+                if let store, let agent = store.layout.focusedAgent { ChainTargets(agent: agent, store: store) }
+            }
+            .disabled(store?.availability(of: .sendOutput).isAvailable != true)
+            Button("When This Finishes…") { if let agent = store?.layout.focusedAgent { startWhenFinished?.perform(agent) } }
+                .disabled(startWhenFinished == nil || store?.availability(of: .startWhenFinished).isAvailable != true)
+            Button("Show in Finder") {
+                if let folder = store?.panelFolder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+            }
+            .disabled(store?.availability(of: .showInFinder).isAvailable != true)
+            Divider()
+            Button("Remove Agent…") { store?.pendingRemoval = store?.layout.focusedAgent }
+                .disabled(store?.layout.focusedAgent == nil)
         }
-        .disabled(store?.availability(of: .sendOutput).isAvailable != true)
-        Button("When This Finishes…") { if let agent = store?.layout.focusedAgent { startWhenFinished?.perform(agent) } }
-            .disabled(startWhenFinished == nil || store?.availability(of: .startWhenFinished).isAvailable != true)
-        Button("Show in Finder") {
-            if let folder = store?.panelFolder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-        }
-        .disabled(store?.availability(of: .showInFinder).isAvailable != true)
-        Divider()
-        Button("Remove Agent…") { store?.pendingRemoval = store?.layout.focusedAgent }
-            .disabled(store?.layout.focusedAgent == nil)
+        .disabled(store?.isTreeOpen == true)
     }
 }
 
@@ -268,16 +280,19 @@ private struct FindCommands: View {
     var body: some View {
         let session = store?.focusedSession
         Divider()
-        Button("Find…") { open(session) }
-            .keyboardShortcut("f")
-            .disabled(session == nil)
-        // With the bar closed, these open it on the last search.
-        Button("Find Next") { if session?.find.isOpen == true { session?.find.next() } else { open(session) } }
-            .keyboardShortcut("g")
-            .disabled(session == nil)
-        Button("Find Previous") { if session?.find.isOpen == true { session?.find.previous() } else { open(session) } }
-            .keyboardShortcut(session?.find.isOpen == true ? KeyboardShortcut("g", modifiers: [.command, .shift]) : nil)
-            .disabled(session == nil)
+        Group {
+            Button("Find…") { open(session) }
+                .keyboardShortcut("f")
+                .disabled(session == nil)
+            // With the bar closed, these open it on the last search.
+            Button("Find Next") { if session?.find.isOpen == true { session?.find.next() } else { open(session) } }
+                .keyboardShortcut("g")
+                .disabled(session == nil)
+            Button("Find Previous") { if session?.find.isOpen == true { session?.find.previous() } else { open(session) } }
+                .keyboardShortcut(session?.find.isOpen == true ? KeyboardShortcut("g", modifiers: [.command, .shift]) : nil)
+                .disabled(session == nil)
+        }
+        .disabled(store?.isTreeOpen == true)
     }
 
     /// An empty chat has no transcript to put the bar on. Opened anyway, it would take the keyboard
@@ -292,9 +307,12 @@ private struct FocusPaneCommands: View {
 
     var body: some View {
         ForEach(0..<PaneLayout.maxPanes, id: \.self) { index in
-            Button("Focus Pane \(index + 1)") { store?.arrange { $0.focus(index: index, in: store?.paneRoom) } }
-                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
-                .disabled((store?.layout.panes.count ?? 0) <= index)
+            Button("Focus Pane \(index + 1)") {
+                store?.arrange { $0.focus(index: index, in: store?.paneRoom) }
+                store?.closeTree()
+            }
+            .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+            .disabled((store?.layout.panes.count ?? 0) <= index)
         }
         Divider()
     }
@@ -313,7 +331,7 @@ private struct LendsOpenWindow: ViewModifier {
 }
 
 /// Reports the window it lands in.
-private struct WindowReader: NSViewRepresentable {
+struct WindowReader: NSViewRepresentable {
     let found: (NSWindow) -> Void
 
     func makeNSView(context: Context) -> ReaderView {

@@ -60,8 +60,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         } else {
             openMainWindow?()
         }
-        guard store.session(agent) != nil else { return }
-        store.arrange { $0.show(agent) }
+        store.pick(agent)
     }
 
     /// A deleted agent has nothing left to open.
@@ -71,13 +70,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Once you're looking at an agent its notification is stale.
     private func clearFocusedAgent() {
-        guard NSApp.isActive, let agent = store.layout.focusedAgent else { return }
+        // Under the agent tree you aren't looking at it.
+        guard NSApp.isActive, !store.isTreeOpen, let agent = store.layout.focusedAgent else { return }
         center.removeDeliveredNotifications(withIdentifiers: [agent.raw.uuidString])
     }
 
     private func watchFocus() {
         withObservationTracking {
             _ = store.layout.focusedAgent
+            _ = store.isTreeOpen
         } onChange: { [weak self] in
             // onChange runs before the new value lands, so read it a turn later.
             Task { @MainActor in

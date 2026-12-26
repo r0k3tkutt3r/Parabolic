@@ -51,31 +51,36 @@ struct RootView: View {
             // Text that wraps asks for a great height at the least width, which would push the window's
             // content past its edges. So neither the panes nor the panel has a say in the least height.
             .frame(minHeight: 0, maxHeight: .infinity)
+            .modifier(AgentTreeCover())
             .background { theme[isSplit ? .sidebar : .surface].ignoresSafeArea() }
             // The toolbar's own grey would sit beside the pane's color. A lone pane shows through instead: a new
             // chat's art runs on under it.
             .toolbarBackground(theme[isSplit ? .sidebar : .surface], for: .windowToolbar)
-            .toolbarBackgroundVisibility(isSplit ? .visible : .hidden, for: .windowToolbar)
-            .inspector(isPresented: Binding(get: { store.shownPanel != nil && !panelYields }, set: sidePanelMoved)) {
+            .toolbarBackgroundVisibility(isSplit && !store.isTreeOpen ? .visible : .hidden, for: .windowToolbar)
+            .inspector(isPresented: Binding(get: { store.shownPanel != nil && !panelYields && !store.isTreeOpen },
+                                            set: sidePanelMoved)) {
                 SidePanelView()
                     .frame(minHeight: 0, maxHeight: .infinity)
                     .inspectorColumnWidth(min: PaneLayout.minSidePanelWidth, ideal: 320, max: 1000)
             }
-            .navigationTitle(store.title(of: store.layout.focused.content))
-            .navigationSubtitle(store.panelFolder?.lastPathComponent ?? "")
+            .navigationTitle(store.isTreeOpen ? "Agent Tree" : store.title(of: store.layout.focused.content))
+            .navigationSubtitle(store.isTreeOpen ? "" : store.panelFolder?.lastPathComponent ?? "")
             .toolbar {
-                // Split panes each carry their own.
-                let controlled = isSplit ? nil : focused
-                if let focused = controlled {
-                    ToolbarItem(placement: .primaryAction) {
-                        AgentToolbarControls(session: focused, room: max(0, toolbarRoom - sidePanelButtonWidth))
+                // Under the tree there is no pane for them to act on.
+                if !store.isTreeOpen {
+                    // Split panes each carry their own.
+                    let controlled = isSplit ? nil : focused
+                    if let focused = controlled {
+                        ToolbarItem(placement: .primaryAction) {
+                            AgentToolbarControls(session: focused, room: max(0, toolbarRoom - sidePanelButtonWidth))
+                        }
                     }
-                }
-                // An item of its own, so nothing beside it can take it along when the toolbar runs out of room.
-                ToolbarItem(placement: .primaryAction) {
-                    sidePanelButton
-                        .padding(.leading, controlled == nil ? Layout.rowInset : 0)
-                        .padding(.trailing, Layout.rowInset)
+                    // An item of its own, so nothing beside it can take it along when the toolbar runs out of room.
+                    ToolbarItem(placement: .primaryAction) {
+                        sidePanelButton
+                            .padding(.leading, controlled == nil ? Layout.rowInset : 0)
+                            .padding(.trailing, Layout.rowInset)
+                    }
                 }
             }
         }
@@ -125,14 +130,9 @@ struct RootView: View {
 
     /// Dragging the window's right edge opens and closes the panel too, and SwiftUI repeats each change made here.
     private func sidePanelMoved(isPresented: Bool) {
-        if isPresented {
-            // Already on screen, and the window widens for it when it can.
-            panelYields = false
-            if store.shownPanel == nil { store.toggleSidePanel() }
-        } else if !panelYields {
-            // Hiding it to make room isn't the user closing it.
-            store.show(nil)
-        }
+        // Already on screen, and the window widens for it when it can.
+        if isPresented, !store.isTreeOpen { panelYields = false }
+        store.sidePanelColumnMoved(isPresented: isPresented, yields: panelYields)
     }
 
     private func fitSidePanel() {
@@ -147,8 +147,9 @@ struct RootView: View {
 
     /// The sidebar selects the focused pane's agent; picking one already on screen focuses its pane.
     private var selection: Binding<AgentID?> {
-        Binding(get: { store.layout.focusedAgent },
-                set: { id in if let id { store.arrange { $0.show(id) } } })
+        // Under the tree no row is selected, so picking any is a change, the focused agent's included.
+        Binding(get: { store.isTreeOpen ? nil : store.layout.focusedAgent },
+                set: { id in if let id { store.pick(id) } })
     }
 
     private func startRename(_ session: AgentSession) {
@@ -157,6 +158,74 @@ struct RootView: View {
 
     private func startNewChat(in folder: URL?) {
         store.arrange { $0.set(.newChat(folder: folder), in: $0.focusedID) }
+        store.closeTree()
+    }
+}
+
+/// Lays the agent tree over the panes, which stay alive and laid out underneath, out of reach.
+private struct AgentTreeCover: ViewModifier {
+    @Environment(AgentStore.self) private var store
+    @Environment(\.theme) private var theme
+    @Environment(\.motion) private var motion
+    @State private var window: NSWindow?
+    /// What had the keyboard when the tree opened, and the pane that was focused then.
+    @State private var held: (responder: NSResponder, pane: PaneLayout.Pane)?
+
+    func body(content: Content) -> some View {
+        let isOpen = store.isTreeOpen
+        content
+            .animation(motion.spring) { $0.opacity(isOpen ? 0 : 1) }
+            .allowsHitTesting(!isOpen)
+            .disabled(isOpen)
+            .accessibilityHidden(isOpen)
+            .overlay {
+                ZStack {
+                    if isOpen {
+                        theme[.surface].ignoresSafeArea()
+                            .transition(.opacity)
+                        AgentTreeView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // It comes forward out of the panes rather than sliding over them.
+                            .transition(.scale(scale: 0.97).combined(with: .opacity))
+                            .zIndex(1)
+                    }
+                }
+                .animation(motion.spring, value: isOpen)
+            }
+            // Escape closes it wherever the keyboard is.
+            .background {
+                if isOpen {
+                    Button("Close Agent Tree") { store.closeTree() }
+                        .keyboardShortcut(.cancelAction)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
+            }
+            // A turn later: the window arrives in the middle of a view update.
+            .background(WindowReader { found in Task { @MainActor in window = found } })
+            .onChange(of: isOpen) { if isOpen { takeKeyboard() } else { giveKeyboardBack() } }
+    }
+
+    private func takeKeyboard() {
+        guard let window, var responder = window.firstResponder, responder !== window else { return }
+        // A text field types in a shared editor, and only the field itself can be given the keyboard back.
+        if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView {
+            responder = field
+        }
+        held = (responder, store.layout.focused)
+        window.makeFirstResponder(nil)
+    }
+
+    private func giveKeyboardBack() {
+        guard let (responder, pane) = held else { return }
+        held = nil
+        // A pane that wasn't focused before takes the keyboard by itself.
+        guard store.layout.focused == pane else { return }
+        // Once the panes have updated, so this has the last word.
+        Task { @MainActor in
+            guard (responder as? NSView)?.window === window else { return }
+            window?.makeFirstResponder(responder)
+        }
     }
 }
 

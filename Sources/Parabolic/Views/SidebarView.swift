@@ -22,6 +22,7 @@ struct SidebarView: View {
         // Stacked, so nothing scrolls under the bars and the column shares one background.
         VStack(spacing: 0) {
             brandBar
+            AgentTreeButton()
             filterBar
             agentList
             footer
@@ -203,6 +204,97 @@ struct SidebarView: View {
         case .medium: .medium
         case .large: .large
         }
+    }
+}
+
+/// Opens the tree over the panes, and is lit the way the selected agent's row is while it's there.
+private struct AgentTreeButton: View {
+    @Environment(AgentStore.self) private var store
+    @Environment(\.theme) private var theme
+    @Environment(\.chrome) private var chrome
+    @AllowedHighlights private var highlights
+    @State private var isHovered = false
+    @State private var openings = 0
+
+    var body: some View {
+        let isOpen = store.isTreeOpen
+        Button { store.toggleTree() } label: {
+            HStack(spacing: 10) {
+                // As wide as an agent's avatar, so the names line up.
+                TreeMark(openings: openings)
+                    .foregroundStyle(theme[isOpen ? .accent : .textSecondary])
+                    .frame(width: 26)
+                Text("Agent Tree")
+                    .font(chrome.name)
+                    .foregroundStyle(theme[.textPrimary])
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 7)
+            .frame(minHeight: 32)
+            .background { RowHighlight(fill: isOpen ? .selection : isHovered ? .cardFill : nil, fades: isOpen && highlights.accents) }
+            .contentShape(RowButtonStyle.shape)
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .leading) {
+            if isOpen {
+                Capsule().fill(theme[.accent]).frame(width: 3).padding(.vertical, 6)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onHover { isHovered = $0 }
+        .help("\(isOpen ? "Hide" : "Show") Agent Tree (\(KeyboardShortcut.agentTree.symbols))")
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+        .padding(.horizontal, 10)
+        .padding(.bottom, 4)
+        .onChange(of: isOpen) { if isOpen, highlights.sweep { openings += 1 } }
+    }
+}
+
+/// The tree in miniature, one agent and two it started. Its branches grow out each time `openings` changes.
+private struct TreeMark: View {
+    let openings: Int
+    /// The one at the root is larger, so it doesn't read as the Share symbol.
+    private static let root: CGFloat = 6.5
+    private static let dot: CGFloat = 4.5
+
+    var body: some View {
+        KeyframeAnimator(initialValue: 1.0, trigger: openings) { grown in
+            ZStack {
+                ForEach([true, false], id: \.self) { rises in
+                    TreeBranch(rises: rises)
+                        .trim(from: 0, to: grown)
+                        .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+                }
+            }
+            // From the middle of one dot to the middle of the next.
+            .padding(.vertical, Self.dot / 2)
+            .padding(.leading, Self.root / 2)
+            .padding(.trailing, Self.dot / 2)
+            .overlay(alignment: .leading) { Circle().frame(width: Self.root, height: Self.root) }
+            .overlay(alignment: .topTrailing) { Circle().frame(width: Self.dot, height: Self.dot).scaleEffect(grown) }
+            .overlay(alignment: .bottomTrailing) { Circle().frame(width: Self.dot, height: Self.dot).scaleEffect(grown) }
+        } keyframes: { _ in
+            MoveKeyframe(0)
+            CubicKeyframe(1, duration: 0.45)
+        }
+        .frame(width: 21, height: 15)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A line of the tree's own shape: one cubic curve, level at both ends.
+private nonisolated struct TreeBranch: Shape {
+    let rises: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let end = CGPoint(x: rect.maxX, y: rises ? rect.minY : rect.maxY)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        // Past halfway from each end, so both ends stay level long enough to see at this size.
+        path.addCurve(to: end, control1: CGPoint(x: rect.minX + rect.width * 0.75, y: rect.midY),
+                      control2: CGPoint(x: rect.maxX - rect.width * 0.75, y: end.y))
+        return path
     }
 }
 

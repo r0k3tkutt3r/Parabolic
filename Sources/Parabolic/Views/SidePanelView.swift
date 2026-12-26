@@ -3,6 +3,7 @@ import ParabolicKit
 import SwiftUI
 
 extension KeyboardShortcut {
+    static let agentTree = KeyboardShortcut("t", modifiers: [.command, .shift])
     static let sidePanel = KeyboardShortcut("0", modifiers: [.command, .option])
     static let changes = KeyboardShortcut("g", modifiers: [.command, .shift])
     static let browser = KeyboardShortcut("b", modifiers: [.command, .shift])
