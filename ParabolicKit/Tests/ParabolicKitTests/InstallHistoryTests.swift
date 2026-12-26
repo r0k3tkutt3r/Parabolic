@@ -34,10 +34,10 @@ import Testing
         defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(String.self, from: $0) }
     }
 
-    @Test func aCleanInstallStartsOnOrbitInDark() throws {
+    @Test func aCleanInstallStartsOnParabolicInDark() throws {
         let (defaults, root) = try environment()
         InstallHistory.settleLook(defaults: defaults, root: root)
-        #expect(saved(InstallHistory.themeKey, in: defaults) == "Orbit")
+        #expect(saved(InstallHistory.themeKey, in: defaults) == "Parabolic")
         #expect(saved(InstallHistory.appearanceKey, in: defaults) == "dark")
     }
 
@@ -63,7 +63,7 @@ import Testing
         defaults.set(3, forKey: InstallHistory.themeVersionKey)
         try Data("{}".utf8).write(to: root.appending(path: "workspaces.json"))
         InstallHistory.settleLook(defaults: defaults, root: root)
-        #expect(saved(InstallHistory.themeKey, in: defaults) == "Orbit")
+        #expect(saved(InstallHistory.themeKey, in: defaults) == "Parabolic")
         #expect(saved(InstallHistory.appearanceKey, in: defaults) == "dark")
     }
 }

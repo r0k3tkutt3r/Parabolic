@@ -1,7 +1,7 @@
 import Foundation
 
-/// Whether this Mac has run Parabolic before. A first launch picks the newer look; someone who
-/// used the app earlier keeps the one they had, even if they never touched those settings.
+/// Whether this Mac has run Parabolic before. A first launch starts dark; someone who used the app
+/// earlier keeps the look they had, even if they never touched those settings.
 public enum InstallHistory {
     public static let themeKey = "themeName"
     public static let appearanceKey = "appearance"
@@ -26,7 +26,7 @@ public enum InstallHistory {
     public static func settleLook(defaults: UserDefaults, root: URL) {
         guard defaults.object(forKey: themeKey) == nil || defaults.object(forKey: appearanceKey) == nil else { return }
         let clean = isClean(defaults: defaults, root: root)
-        for (key, value) in [(themeKey, clean ? ThemeFile.orbit.name : ThemeFile.parabolic.name),
+        for (key, value) in [(themeKey, ThemeFile.parabolic.name),
                              (appearanceKey, clean ? "dark" : "system")] where defaults.object(forKey: key) == nil {
             // Settings are saved as JSON.
             defaults.set(try? JSONEncoder().encode(value), forKey: key)
