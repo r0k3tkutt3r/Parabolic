@@ -49,27 +49,46 @@ public struct AgentTreeLayout: Equatable, Sendable {
     public let regions: [Region]
     public let size: CGSize
 
-    /// Placeholder: a row for every dot.
     public init(_ trees: [AgentTree], metrics: Metrics = Metrics()) {
         var dots: [Dot] = [], edges: [Edge] = [], regions: [Region] = []
-        var y = metrics.margin.height
-        func place(_ node: AgentTreeNode, under parent: Dot?) {
-            let depth = parent.map { $0.depth + 1 } ?? 0
-            let dot = Dot(node: node, parent: parent?.id, depth: depth,
-                          center: CGPoint(x: metrics.margin.width + CGFloat(depth) * metrics.column, y: y))
-            y += metrics.row
-            dots.append(dot)
-            if let parent { edges.append(Edge(from: parent.id, to: dot.id, start: parent.center, end: dot.center)) }
-            for child in node.children { place(child, under: dot) }
-        }
+        var top: CGFloat = 0
         for tree in trees {
-            let top = y - metrics.margin.height, first = dots.count
-            place(tree.root, under: nil)
-            let right = dots[first...].map(\.center.x).max() ?? 0
+            // A stack, not recursion, which a chain thousands deep would overflow.
+            var order: [(node: AgentTreeNode, parent: Int?, depth: Int)] = []
+            var waiting = [(node: tree.root, parent: Int?.none, depth: 0)]
+            while let next = waiting.popLast() {
+                for child in next.node.children.reversed() { waiting.append((child, order.count, next.depth + 1)) }
+                order.append(next)
+            }
+            // Leaves take the rows in turn.
+            var ys = [CGFloat](repeating: 0, count: order.count)
+            var bottom = top + metrics.margin.height
+            for (i, entry) in order.enumerated() where entry.node.children.isEmpty {
+                ys[i] = bottom
+                bottom += metrics.row
+            }
+            bottom += metrics.margin.height - metrics.row
+            // Backwards, a parent's children are all placed before it, the last of them first.
+            var first = ys, last = [CGFloat?](repeating: nil, count: order.count)
+            for i in order.indices.reversed() {
+                if let end = last[i] { ys[i] = (first[i] + end) / 2 }
+                guard let parent = order[i].parent else { continue }
+                first[parent] = ys[i]
+                if last[parent] == nil { last[parent] = ys[i] }
+            }
+            let start = dots.count
+            var right: CGFloat = 0
+            for (i, entry) in order.enumerated() {
+                let parent = entry.parent.map { dots[start + $0] }
+                let dot = Dot(node: entry.node, parent: parent?.id, depth: entry.depth,
+                              center: CGPoint(x: metrics.margin.width + CGFloat(entry.depth) * metrics.column, y: ys[i]))
+                right = max(right, dot.center.x)
+                dots.append(dot)
+                if let parent { edges.append(Edge(from: parent.id, to: dot.id, start: parent.center, end: dot.center)) }
+            }
             regions.append(Region(id: tree.id, project: tree.project,
-                                  frame: CGRect(x: 0, y: top, width: right + metrics.margin.width,
-                                                height: y - metrics.row + metrics.margin.height - top)))
-            y += metrics.margin.height * 2 - metrics.row + metrics.treeGap
+                                  frame: CGRect(x: 0, y: top, width: right + metrics.margin.width, height: bottom - top)))
+            top = bottom + metrics.treeGap
         }
         self.dots = dots; self.edges = edges; self.regions = regions
         size = CGSize(width: regions.map(\.frame.maxX).max() ?? 0, height: regions.last?.frame.maxY ?? 0)
