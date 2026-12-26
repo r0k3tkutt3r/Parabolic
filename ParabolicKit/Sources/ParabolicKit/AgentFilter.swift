@@ -57,7 +57,7 @@ extension AgentStore {
     }
 
     private func show(_ request: PendingRequest, of agent: AgentSession) {
-        arrange { $0.show(agent.id) }
+        pick(agent.id)
         agent.reveal(row: request.id)
     }
 }

@@ -81,6 +81,17 @@ extension AgentStore {
     /// Opens the panel on a view, or closes it if it already shows that.
     public func togglePanel(_ panel: SidePanel) { show(shownPanel == panel ? nil : panel) }
 
+    /// The panel's column came or went on screen. `yields` is the window hiding it to make room.
+    public func sidePanelColumnMoved(isPresented: Bool, yields: Bool) {
+        // The tree hides the column too, and neither that nor yielding is the user closing the panel.
+        guard !isTreeOpen else { return }
+        if isPresented {
+            if shownPanel == nil { toggleSidePanel() }
+        } else if !yields {
+            show(nil)
+        }
+    }
+
     /// nil closes the panel.
     public func show(_ panel: SidePanel?) {
         if panel == .browser, let agent = panelAgent?.id, layout.shows(.browser(agent)) {
