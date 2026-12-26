@@ -37,7 +37,7 @@ extension AgentStore {
             }
             try await caller.askToMessage(target, text)
             guard session(target.id) != nil else { throw BridgeError("\(target.record.name) is no longer in Parabolic.") }
-            return target.deliver(text, from: caller)
+            return deliver(text, to: target, from: caller)
                 ? "Delivered to \(target.record.name)."
                 : "\(target.record.name) is busy and gets this when its turn ends."
         case .readTranscript(let name, let last):
@@ -105,7 +105,7 @@ extension AgentStore {
         }
         // The caller's own mode, so an agent can't get around "Ask first" by starting one that doesn't.
         let agent = createAgent(harness: harness, model: chosen, folder: place, permissionMode: caller.permissionMode)
-        agent.deliver(prompt, from: caller)
+        deliver(prompt, to: agent, from: caller)
         let started = "Started \(agent.record.name) (id \(agent.id)) on \(chosen) in \(place.path)."
         do throws(BridgeError) { try open(.agent(agent.id), for: caller) } catch {
             return "\(started) It's in the sidebar: \(error.description)"
@@ -142,12 +142,11 @@ extension AgentStore {
         if isCaller { fields["is_you"] = .bool(true) }
         return .object(fields)
     }
-}
 
-extension AgentSession {
     /// Counts as a pass, as a chain does, so a circle that agents close with messages of their own counts too.
     @discardableResult
-    func deliver(_ text: String, from sender: AgentSession) -> Bool {
-        deliver(AgentMessage(text: "[from \(sender.record.name)]: \(text)", hops: sender.hops + 1, sender: sender.id))
+    private func deliver(_ text: String, to target: AgentSession, from sender: AgentSession) -> Bool {
+        deliver(AgentMessage(text: "[from \(sender.record.name)]: \(text)", hops: sender.hops + 1, sender: sender.id),
+                to: target, from: sender.id)
     }
 }

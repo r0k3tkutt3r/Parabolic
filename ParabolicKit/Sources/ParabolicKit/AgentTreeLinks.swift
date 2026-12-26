@@ -13,9 +13,40 @@ public struct AgentTreePulse: Identifiable, Hashable, Sendable {
 }
 
 extension AgentStore {
+    /// How every message gets from one agent to another, so that each shows on the tree. Returns whether it went at once.
+    @discardableResult
+    func deliver(_ message: AgentMessage, to target: AgentSession, from sender: AgentID) -> Bool {
+        let wentAtOnce = target.deliver(message)
+        link(target.id, to: sender)
+        pulse(from: .agent(sender), to: .agent(target.id))
+        return wentAtOnce
+    }
+
     /// Puts `child` under `parent`, unless it already has a parent or that would close a circle.
-    func link(_ child: AgentID, to parent: AgentID) {}
+    func link(_ child: AgentID, to parent: AgentID) {
+        guard let session = session(child), session.record.parent == nil, self.session(parent) != nil else { return }
+        // A hand-edited file can already hold a circle, which the walk must come out of.
+        var seen: Set<AgentID> = []
+        var next: AgentID? = parent
+        while let agent = next, seen.insert(agent).inserted { next = self.session(agent)?.record.parent }
+        guard !seen.contains(child) else { return }
+        session.record.parent = parent
+        session.recordChanged()
+    }
+
+    func keepParents(_ exists: (AgentID) -> Bool) {
+        for session in sessions {
+            if let parent = session.record.parent, !exists(parent) { session.record.parent = nil }
+        }
+    }
 
     /// Shows one pulse for `AgentTreePulse.lifetime`.
-    func pulse(from: AgentTreeNode.ID, to: AgentTreeNode.ID) {}
+    func pulse(from: AgentTreeNode.ID, to: AgentTreeNode.ID) {
+        let pulse = AgentTreePulse(from: from, to: to)
+        treePulses.append(pulse)
+        Task { [weak self] in
+            try? await Task.sleep(for: AgentTreePulse.lifetime)
+            self?.treePulses.removeAll { $0.id == pulse.id }
+        }
+    }
 }

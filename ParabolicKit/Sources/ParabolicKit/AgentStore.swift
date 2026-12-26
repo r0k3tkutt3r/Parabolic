@@ -43,13 +43,16 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored private let alert: @MainActor (AgentAlert) -> Void
     @ObservationIgnored private let bridge: @MainActor (AgentRecord) -> BridgeAccess?
     @ObservationIgnored private let turnFinished: @MainActor (AgentSession, TurnSummary) -> Void
+    @ObservationIgnored private let pulse: @MainActor (_ from: AgentTreeNode.ID, _ to: AgentTreeNode.ID) -> Void
     @ObservationIgnored private let limitsReported: @MainActor (HarnessKind, [RateLimitWindow]) -> Void
     @ObservationIgnored let limits: @MainActor (HarnessKind) -> UsageReading?
     @ObservationIgnored let limitDisplay: @MainActor () -> LimitDisplay
     @ObservationIgnored let context: FailoverContext
     /// What takes a task past a usage limit, while no harness runs it.
     @ObservationIgnored var failover: Task<Void, Never>?
-    @ObservationIgnored private var connection: Connection?
+    @ObservationIgnored private var connection: Connection? {
+        didSet { if connection == nil { stopSubagents() } }
+    }
     /// Tail of the serial queue of harness calls; start must land before the first send.
     @ObservationIgnored private var queueTail: Task<Void, Never>?
     /// Whether the current connection has reported its session yet.
@@ -76,6 +79,7 @@ public final class AgentSession: Identifiable {
          alert: @escaping @MainActor (AgentAlert) -> Void,
          bridge: @escaping @MainActor (AgentRecord) -> BridgeAccess?,
          turnFinished: @escaping @MainActor (AgentSession, TurnSummary) -> Void,
+         pulse: @escaping @MainActor (_ from: AgentTreeNode.ID, _ to: AgentTreeNode.ID) -> Void,
          limitsReported: @escaping @MainActor (HarnessKind, [RateLimitWindow]) -> Void,
          limits: @escaping @MainActor (HarnessKind) -> UsageReading?,
          limitDisplay: @escaping @MainActor () -> LimitDisplay,
@@ -90,6 +94,7 @@ public final class AgentSession: Identifiable {
         self.alert = alert
         self.bridge = bridge
         self.turnFinished = turnFinished
+        self.pulse = pulse
         self.limitsReported = limitsReported
         self.limits = limits
         self.limitDisplay = limitDisplay
@@ -97,6 +102,7 @@ public final class AgentSession: Identifiable {
         transcript = Transcript(replaying: log.read(folder: folder.path))
         // Replaying a turn that quitting cut short is not news.
         abandonTurn("Interrupted: Parabolic quit during this turn.", notify: false)
+        stopSubagents()
         if let wait = record.wait {
             held = wait.unsent
             hops = wait.hops ?? 0
@@ -147,10 +153,9 @@ public final class AgentSession: Identifiable {
         // Steering a turn, or going on with it, doesn't change who started it.
         if !status.isMidTurn { self.senders = senders }
         turnStart = .now
-        if !continuing, record.hasSwitched != nil {
-            record.hasSwitched = nil
-            recordChanged()
-        }
+        record.lastActive = turnStart
+        if !continuing { record.hasSwitched = nil }
+        recordChanged()
         held = canSteer ? nil : []
         ingest(.status(.working))
         let connection = connect()
@@ -213,6 +218,7 @@ public final class AgentSession: Identifiable {
         if !transcript.items.isEmpty { ingest(.left(record.harness, model: record.model)) }
         record.sessionID = nil
         record.branch = nil
+        record.parent = nil
         record.forgetNames()
         // Before the save, which keeps it.
         hasUnseenResult = false
@@ -416,10 +422,31 @@ public final class AgentSession: Identifiable {
             stoppedOnLimit(message, resetsAt: reset)
             return
         }
+        if case .subagent(let subagent) = event { showPulse(of: subagent) }
         ingest(event)
         if case .turnCompleted(let turn) = event { turnFinished(self, turn) }
         // A harness that reports an error is on its way out; `ended` releases to its successor.
         if status != .error { releaseWaiting() }
+    }
+
+    /// Call before the event is in, while the transcript still has the subagent's last state.
+    private func showPulse(of subagent: Subagent) {
+        guard transcript.subagents.first(where: { $0.id == subagent.id })?.status != subagent.status else { return }
+        let dot = AgentTreeNode.ID.subagent(owner: id, call: subagent.id)
+        let parent = subagent.parentID.map { AgentTreeNode.ID.subagent(owner: id, call: $0) } ?? .agent(id)
+        switch subagent.status {
+        case .running: pulse(parent, dot)
+        case .completed, .failed: pulse(dot, parent)
+        case .stopped: break
+        }
+    }
+
+    /// Subagents die with their harness, which can't report it then.
+    private func stopSubagents() {
+        for var subagent in transcript.subagents where subagent.status == .running {
+            subagent.status = .stopped
+            ingest(.subagent(subagent))
+        }
     }
 
     /// The mode the harness says is in force wins over the one asked for, so the app never shows a
@@ -634,6 +661,7 @@ public final class AgentStore {
         }
         layout = snapshot?.layout ?? PaneLayout()
         layout.keepAgents { id in sessions.contains { $0.id == id } }
+        keepParents { id in sessions.contains { $0.id == id } }
         panel = snapshot?.panel
         lastPanel = snapshot?.lastPanel ?? panel ?? .changes
         router = ChainRouter(snapshot?.chains ?? [])
@@ -773,7 +801,7 @@ public final class AgentStore {
         // Not through `rewire`, which saves: `deliver` saves the message and the start's end together,
         // so quitting can't come between them and lose the start or run it twice.
         if !chain.repeats { router.disconnect(chain.source, from: chain.target) }
-        target.deliver(message)
+        deliver(message, to: target, from: chain.source)
     }
 
     /// The circle a chain is part of, if it is; its other links can be messages agents send by themselves.
@@ -864,7 +892,9 @@ public final class AgentStore {
                                  name: "\(source.record.name) (fork)",
                                  nameSource: source.record.nameSource == .user ? .user : .automatic,
                                  permissionMode: source.permissionMode,
-                                 replaying: source.log.read(folder: source.folder.path))
+                                 // The source's subagents aren't the copy's.
+                                 replaying: source.log.read(folder: source.folder.path)
+                                    .filter { if case .subagent = $0 { false } else { true } })
         forked.record.effort = source.record.effort
         forked.record.fastMode = source.record.fastMode
         // A source that hasn't yet started its own branch would have gone on from that branch.
@@ -889,6 +919,7 @@ public final class AgentStore {
         sessions.removeAll { ids.contains($0.id) }
         layout.keepAgents { !ids.contains($0) }
         router.keepAgents { !ids.contains($0) }
+        keepParents { !ids.contains($0) }
         for session in removed { drafts.discard(agent: session.id) }
         save()
         for session in removed {
@@ -921,6 +952,7 @@ public final class AgentStore {
                      alert: { [weak self] in self?.onAlert?($0) },
                      bridge: { [weak self] in self?.bridgeAccess(for: $0) },
                      turnFinished: { [weak self] in self?.sendOn($1, of: $0) },
+                     pulse: { [weak self] in self?.pulse(from: $0, to: $1) },
                      limitsReported: { [usage] in usage.record($1, from: $0) },
                      limits: { [usage] in usage.readings[$0] },
                      limitDisplay: { [weak self] in self?.limitDisplay?() ?? .used },
