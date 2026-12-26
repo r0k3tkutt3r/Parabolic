@@ -3,10 +3,11 @@
 
 usage: capture_codex.py <scenario> <out.jsonl> [--cwd DIR] [--model M] [--approval P] [--sandbox S]
 scenarios: plain, compact, approve, decline, steer, interrupt, resume, probe, auto-review, review, mcp,
-           plan-mode, ask-question, fork, rewind, name, image, switch-model, rate-limits
+           plan-mode, ask-question, fork, rewind, name, image, switch-model, rate-limits,
+           and those in SUBAGENTS
 The home directory is replaced with /Users/me in the output.
 """
-import argparse, json, os, queue, re, socket, subprocess, sys, threading, time
+import argparse, importlib, json, os, queue, re, socket, subprocess, sys, threading, time
 
 HOME = os.path.expanduser("~")
 
@@ -80,6 +81,63 @@ class Server:
             self.proc.kill()
 
 
+WAIT = ["call", "collaboration", "wait_agent", {"timeout_ms": 10000}]
+SUBAGENT_JS = "const agent = name => tools[ALL_TOOLS.find(t => t.name.endsWith(name)).name]; const pause = ms => new Promise(r => setTimeout(r, ms)); "
+
+
+def spawn(name, message):
+    return ["call", "collaboration", "spawn_agent", {"task_name": name, "message": message, "fork_turns": "none"}]
+
+
+# Codex runs subagents in one of two ways, picked by the agent's model: gpt-5.6-luna starts them with a
+# `spawnAgent` call, and gpt-6.2-sol, or any model with multi_agent_v2 on, gives them names.
+# Their captures are in subagents/. `plan` scripts the model (see scripted-model.py); without one, gpt-5.6-luna itself answers `prompt`.
+SUBAGENTS = {
+    "subagent": {"prompt": "Spawn exactly one subagent with your agent tool, on model gpt-5.6-luna with low effort, whose task is: reply "
+                           "with only the word pong. Wait for it to finish, then reply with only its answer."},
+    "subagent-named": {"config": {"features.multi_agent_v2": True},
+                       "prompt": "Spawn exactly one subagent with your agent tool, on model gpt-5.6-luna with low effort, whose task is: "
+                                 "reply with only the word pong. Wait for it to finish, then reply with only its answer."},
+    "subagent-nested": {"config": {"agents.max_depth": 3},
+                        "prompt": "Spawn one subagent (model gpt-5.6-luna, low effort) with exactly this task: 'Spawn one subagent of your "
+                                  "own (model gpt-5.6-luna, low effort) whose task is: reply with only the word pong. Wait for it to "
+                                  "finish, then reply with only its answer.' Wait for it to finish, then reply with only its answer."},
+    "subagent-named-nested": {"model": "gpt-6.2-sol", "plan": [
+        [spawn("outer", "Start one subagent."), WAIT, ["text", "pong"]],
+        [spawn("inner", "Reply with only the word pong."), WAIT, ["text", "pong"]],
+        [["text", "pong"]]]},
+    "subagent-failed": {"model": "gpt-6.2-sol", "plan": [[spawn("reply_pong", "Reply with only the word pong."), WAIT, ["text", "over"]], [["fail"]]]},
+    "subagent-stopped": {"approval": "never", "plan": [
+        [["js", SUBAGENT_JS + "const a = await agent('spawn_agent')({message: 'Sleep.'}); await pause(3000); "
+                              "await agent('close_agent')({target: a.agent_id})"], ["text", "over"]],
+        [["js", "text(await tools.exec_command({cmd: 'sleep 20'}))"], ["text", "done"]]]},
+    # The agent's turn ends first, and the subagent is answered only then.
+    "subagent-asks": {"answer": "late", "plan": [
+        [["js", SUBAGENT_JS + "await agent('spawn_agent')({message: 'Make a file.'}); await pause(3000)"], ["text", "over"]],
+        [["js", "text(await tools.exec_command({cmd: 'touch made.txt'}))"], ["text", "made it"]]]},
+    # Stopped while it waits for an answer.
+    "subagent-asks-stopped": {"answer": "never", "plan": [
+        [["js", SUBAGENT_JS + "const a = await agent('spawn_agent')({message: 'Make a file.'}); await pause(3000); "
+                              "await agent('close_agent')({target: a.agent_id})"], ["text", "over"]],
+        [["js", "text(await tools.exec_command({cmd: 'touch made.txt'}))"], ["text", "made it"]]]},
+    # Given more work after the app-server has restarted.
+    "subagent-resumed": {"model": "gpt-6.2-sol", "resume": True, "plan": [
+        [spawn("outer", "Reply pong."), WAIT, ["text", "one"],
+         ["call", "collaboration", "followup_task", {"target": "outer", "message": "Again."}], WAIT, ["text", "two"]],
+        [["text", "pong"], ["text", "pong again"]]]},
+}
+
+
+# About the user's own setup, and most of a capture's bytes.
+BULK = ("hook/", "mcpServer/startupStatus/", "turn/moderationMetadata", "warning", "skills/", "account/", "remoteControl/")
+
+
+def trim(path):
+    lines = open(path).read().splitlines()
+    with open(path, "w") as f:
+        f.writelines(l + "\n" for l in lines if not json.loads(l).get("method", "").startswith(BULK))
+
+
 def is_method(name):
     return lambda m: m.get("method") == name
 
@@ -91,6 +149,10 @@ def text_input(text):
 def run(args):
     os.makedirs(args.cwd, exist_ok=True)
     log = open(args.out, "w")
+    subagents = SUBAGENTS.get(args.scenario)
+    if subagents:
+        args.model = subagents.get("model", args.model)
+        args.approval = subagents.get("approval", args.approval)
     s = Server(args.cwd, log)
     decision = args.decision or {"approve": "accept", "decline": "decline"}.get(args.scenario, "accept")
 
@@ -155,6 +217,9 @@ def run(args):
         thread_params["config"] = {"mcp_servers.parabolic": {
             "command": "/usr/bin/python3", "args": [os.path.realpath(server)],
             "default_tools_approval_mode": "approve", "tools": {"spawn_agent": {"approval_mode": "prompt"}}}}
+    if subagents:
+        scripted = importlib.import_module("scripted-model").serve(subagents["plan"]) if "plan" in subagents else {}
+        thread_params["config"] = {**subagents.get("config", {}), **scripted}
     started = s.call("thread/start", thread_params)
     tid = started["result"]["thread"]["id"]
     if args.scenario == "mcp":
@@ -196,6 +261,37 @@ def run(args):
         s.wait(is_method("turn/completed"))
         s.request("turn/start", {"threadId": tid, "input": text_input("Reply with only: two"), "model": args.other_model, "effort": "medium"})
         s.wait(is_method("turn/completed"))
+    elif subagents:
+        # Subagents run in threads of their own, and can outlive the turn that started them.
+        running, late = set(), []
+
+        def track(msg):
+            method, thread = msg.get("method"), msg.get("params", {}).get("threadId")
+            if method == "turn/started":
+                running.add(thread)
+            elif method == "turn/completed":
+                running.discard(thread)
+            if (method or "").endswith("requestApproval") and "answer" in subagents:
+                late.append(msg)
+            else:
+                answer(msg)
+            if method == "turn/completed" and thread == tid and subagents.get("answer") == "late":
+                time.sleep(1)
+                for asked in late:
+                    answer(asked)
+        s.on_message = track
+
+        def turn(text):
+            s.request("turn/start", {"threadId": tid, "input": text_input(text), **turn_extra})
+            s.wait(lambda m: m.get("method") == "turn/completed" and not running, timeout=60)
+        turn(subagents.get("prompt", "Spawn a subagent."))
+        if subagents.get("resume"):
+            s.close()
+            s = Server(args.cwd, log)
+            s.on_message = track
+            s.initialize()
+            s.call("thread/resume", {"threadId": tid, "excludeTurns": True, **{k: v for k, v in thread_params.items() if k != "model"}})
+            turn("Again.")
     elif args.scenario == "probe":
         s.request("turn/start", {"threadId": tid, "input": text_input(args.prompt), **turn_extra})
         s.wait(is_method("turn/completed"))
@@ -241,6 +337,9 @@ def run(args):
         s.wait(is_method("turn/completed"))
     time.sleep(0.5)
     s.close()
+    if subagents:
+        log.close()
+        trim(args.out)
 
 
 if __name__ == "__main__":
