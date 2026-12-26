@@ -7,19 +7,35 @@ public struct PendingRequest: Identifiable, Hashable, Sendable {
     /// The transcript row that shows it.
     public let id: String
     public let kind: Kind
+    var subagent: String? = nil
 }
 
 extension Transcript {
     /// Every request still holding the turn, oldest first.
     public var pendingRequests: [PendingRequest] { items.pendingRequests }
+
+    var subagentRequests: [String: [PendingRequest]] {
+        guard status == .awaitingApproval else { return [:] }
+        var requests: [String: [PendingRequest]] = [:]
+        for request in pendingRequests {
+            if let call = request.subagent { requests[subagentID(call), default: []].append(request) }
+        }
+        return requests
+    }
+
+    var hasWorkingSubagent: Bool {
+        guard subagents.contains(where: { $0.status == .running }) else { return false }
+        let waiting = subagentRequests
+        return subagents.contains { $0.status == .running && waiting[$0.id] == nil }
+    }
 }
 
 extension [TranscriptItem] {
     public var pendingRequests: [PendingRequest] {
         compactMap { item in
             switch item {
-            case .approval(let card) where card.state == .pending: PendingRequest(id: item.id, kind: .permission)
-            case .question(let card) where card.state == .pending: PendingRequest(id: item.id, kind: .question)
+            case .approval(let card) where card.state == .pending: PendingRequest(id: item.id, kind: .permission, subagent: card.approval.subagent)
+            case .question(let card) where card.state == .pending: PendingRequest(id: item.id, kind: .question, subagent: card.question.subagent)
             case .plan(let card) where card.holdsTurn: PendingRequest(id: item.id, kind: .plan)
             default: nil
             }

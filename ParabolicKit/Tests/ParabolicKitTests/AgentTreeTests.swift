@@ -193,7 +193,10 @@ import Testing
         worker.record.parent = lead.id
 
         lead.ingest(.userMessage(id: "first", text: "look"))
+        lead.ingest(.status(.working))
         lead.ingest(.subagent(sub("old")))
+        lead.ingest(.turnCompleted(TurnSummary(finalText: "done")))
+        lead.ingest(.status(.idle))
         lead.ingest(.userMessage(id: "second", text: "again"))
         lead.ingest(.status(.working))
         lead.ingest(.subagent(sub("new", .running)))
@@ -209,6 +212,64 @@ import Testing
         #expect(child.status == .finished)
         #expect(child.harness == .codex)
         #expect(child.model == "gpt-5.6-luna")
+    }
+}
+
+@MainActor @Suite struct SubagentRequestTests {
+    @Test func requestsOutliveTheParentAndOnlyAlertOnce() throws {
+        let root = try temporaryRoot()
+        let store = AgentStore(root: root)
+        let agent = store.createAgent(harness: .claude, model: "haiku", folder: root)
+        let child = Subagent(id: "child", title: "Read")
+        let approval = Approval(id: ApprovalID("permission"), tool: "Bash", summary: "Read files", subagent: child.id)
+        let question = Question(id: ApprovalID("question"), items: [], subagent: child.id)
+        var alerts: [AgentAlert] = []
+        store.onAlert = { alerts.append($0) }
+
+        for event in [AgentEvent.status(.working), .subagent(child), .approvalRequested(approval), .questionAsked(question),
+                      .turnCompleted(TurnSummary(finalText: "done")), .status(.idle),
+                      .approvalRequested(approval), .questionAsked(question)] {
+            agent.ingest(event)
+        }
+        #expect(agent.status == .awaitingApproval)
+        #expect(agent.displayState().needsInput)
+        #expect(agent.transcript.pendingRequests.count == 2)
+        #expect(store.agentTrees.first?.root.children.first?.status == .awaiting)
+        #expect(store.agentTrees.first?.root.children.first?.statusText == "Needs permission · 2 requests")
+        #expect(!store.hasWorkingAgent)
+        #expect(alerts.filter { $0.kind == .approval }.count == 2)
+
+        agent.respond(to: approval.id, .allowOnce)
+        #expect(agent.status == .awaitingApproval)
+        agent.answer(question: question.id, [:])
+        #expect(agent.status == .idle)
+        #expect(store.agentTrees.first?.root.children.first?.status == .working)
+        #expect(store.hasWorkingAgent)
+    }
+
+    @Test func aResumedThreadKeepsItsDotAndRoutesItsPulseThere() async throws {
+        let root = try temporaryRoot()
+        let fakes = FakeHarnesses(FakeBehavior())
+        let store = AgentStore(root: root, makeHarness: fakes.make)
+        let agent = store.createAgent(harness: .codex, model: "sol", folder: root)
+        let parent = Subagent(id: "parent", title: "Parent")
+        let first = Subagent(id: "original", parentID: parent.id, title: "Read", model: "sol", status: .completed, thread: "thread")
+        agent.send("resume")
+        await eventually({ agent.status == .idle }, "the parent finishes")
+        let harness = try #require(fakes.all.first)
+        harness.report(.subagent(parent))
+        harness.report(.subagent(first))
+        harness.report(.subagent(Subagent(id: "resumed", title: "Resume", thread: "thread")))
+        await eventually({ store.treePulses.count == 3 }, "all subagent transitions arrived")
+
+        var running = first
+        running.status = .running
+        #expect(agent.transcript.subagents == [parent, running])
+        let pulse = try #require(store.treePulses.last)
+        #expect(pulse.to == .subagent(owner: agent.id, call: first.id))
+        #expect(pulse.from == .subagent(owner: agent.id, call: parent.id))
+        #expect(AgentTreeLayout(store.agentTrees).routes(for: [pulse]).first?.followsLine == true)
+        await agent.disconnect()
     }
 }
 
@@ -240,7 +301,9 @@ import Testing
 
     @Test(arguments: [AgentStatus.idle, .finished, .error])
     func aMessageAfterATurnIsOverStartsOne(status: AgentStatus) {
-        let transcript = Transcript(replaying: [user("1"), .status(.working), sub("a"), .status(status), user("2")])
+        var transcript = Transcript(replaying: [user("1"), .status(.working), sub("a"), .status(status), user("2")])
+        #expect(transcript.earlierSubagents == [])
+        transcript.apply(.status(.working))
         #expect(transcript.earlierSubagents == ["a"])
     }
 
@@ -254,14 +317,16 @@ import Testing
 
     /// Its later news doesn't move an old subagent into the task that hears it.
     @Test func anEarlierSubagentThatFinishesLaterStaysEarlier() {
-        let transcript = Transcript(replaying: [user("1"), sub("a", .running), user("2"), sub("a")])
+        let transcript = Transcript(replaying: [user("1"), .status(.working), sub("a", .running)] + turnEnd
+                                    + [user("2"), .status(.working), sub("a")])
         #expect(transcript.earlierSubagents == ["a"])
         #expect(transcript.subagents.map(\.status) == [.completed])
     }
 
     @Test(arguments: [Subagent.Status.completed, .failed, .stopped])
     func aFinishedSubagentThatRunsAgainJoinsTheCurrentTask(ended: Subagent.Status) {
-        var transcript = Transcript(replaying: [user("1"), sub("a", ended), user("2"), sub("a", .running)])
+        var transcript = Transcript(replaying: [user("1"), .status(.working), sub("a", ended)] + turnEnd
+                                    + [user("2"), .status(.working), sub("a", .running)])
         #expect(transcript.earlierSubagents == [])
         transcript.apply(sub("a"))
         #expect(transcript.earlierSubagents == [])
@@ -269,21 +334,22 @@ import Testing
 
     /// Such as its model becoming known.
     @Test func newsFromAnEarlierSubagentStillRunningDoesNotMoveIt() {
-        let transcript = Transcript(replaying: [user("1"), sub("a", .running), user("2"), sub("a", .running)])
+        let transcript = Transcript(replaying: [user("1"), .status(.working), sub("a", .running)] + turnEnd
+                                    + [user("2"), .status(.working), sub("a", .running)])
         #expect(transcript.earlierSubagents == ["a"])
     }
 
     @Test func aSubagentKeptByARewindLeavesTheRemovedTask() {
-        var transcript = Transcript(replaying: [user("1"), card("a"), sub("a")] + turnEnd
-                                    + [user("2"), sub("a", .running), sub("a")] + turnEnd)
+        var transcript = Transcript(replaying: [user("1"), .status(.working), card("a"), sub("a")] + turnEnd
+                                    + [user("2"), .status(.working), sub("a", .running), sub("a")] + turnEnd)
         transcript.apply(.rewound(toItem: "2"))
         #expect(transcript.subagents.map(\.id) == ["a"])
         #expect(transcript.earlierSubagents == [])
     }
 
     @Test func rewindingDropsTheSubagentsWhoseCardsItRemoves() {
-        var transcript = Transcript(replaying: [user("1"), card("a"), sub("a"), card("a1", in: "a"), sub("a1", in: "a")] + turnEnd)
-        for event in [user("2"), card("b"), sub("b"), card("b1", in: "b"), sub("b1", in: "b"),
+        var transcript = Transcript(replaying: [user("1"), .status(.working), card("a"), sub("a"), card("a1", in: "a"), sub("a1", in: "a")] + turnEnd)
+        for event in [user("2"), .status(.working), card("b"), sub("b"), card("b1", in: "b"), sub("b1", in: "b"),
                       // Reported under a removed one, with no card of its own.
                       sub("b2", in: "b1")] + turnEnd {
             transcript.apply(event)
@@ -294,17 +360,17 @@ import Testing
         #expect(transcript.earlierSubagents == [])
     }
 
-    @Test func rewindingKeepsASubagentWhoseCardStays() {
+    @Test func rewindingDropsALaterChildEvenInsideAnOlderCard() {
         // Started during the second task, by one from the first, so its card is in the first's.
-        var transcript = Transcript(replaying: [user("1"), card("a"), sub("a", .running)] + turnEnd
-                                    + [user("2"), card("a1", in: "a"), sub("a1", in: "a")] + turnEnd)
+        var transcript = Transcript(replaying: [user("1"), .status(.working), card("a"), sub("a", .running)] + turnEnd
+                                    + [user("2"), .status(.working), card("a1", in: "a"), sub("a1", in: "a")] + turnEnd)
         transcript.apply(.rewound(toItem: "2"))
-        #expect(transcript.subagents.map(\.id) == ["a", "a1"])
+        #expect(transcript.subagents.map(\.id) == ["a"])
         #expect(transcript.earlierSubagents == [])
     }
 
     @Test func rewindingToASteeringMessageKeepsTheTask() {
-        var transcript = Transcript(replaying: [user("0"), sub("old")] + turnEnd
+        var transcript = Transcript(replaying: [user("0"), .status(.working), sub("old")] + turnEnd
                                     + [user("1"), .status(.working), card("a"), sub("a"), user("2"), card("b"), sub("b")] + turnEnd)
         transcript.apply(.rewound(toItem: "2"))
         #expect(transcript.subagents.map(\.id) == ["old", "a"])

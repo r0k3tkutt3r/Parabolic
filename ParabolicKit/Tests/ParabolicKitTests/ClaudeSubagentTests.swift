@@ -18,6 +18,21 @@ import Testing
         Transcript(replaying: reports.map(AgentEvent.subagent)).subagents
     }
 
+    @Test(arguments: ["Bash", "AskUserQuestion"])
+    func aRequestNamesTheSubagentThatMadeItsCall(tool: String) {
+        var parser = ClaudeEventParser()
+        _ = parser.parse(line: #"{"type":"assistant","parent_tool_use_id":"child","message":{"content":[{"type":"tool_use","id":"call","name":"\#(tool)","input":{}}]}}"#)
+        let events = parser.parse(line: #"{"type":"control_request","request_id":"request","request":{"subtype":"can_use_tool","tool_name":"\#(tool)","tool_use_id":"call","input":{}}}"#)
+        let owners = events.map { event -> String? in
+            switch event {
+            case .approvalRequested(let approval): approval.subagent
+            case .questionAsked(let question): question.subagent
+            default: nil
+            }
+        }
+        #expect(owners == ["child"])
+    }
+
     @Test func aSubagentRunsIsNamedAndCompletesAfterItsTurn() throws {
         let call = "toolu_01LYwZwXVhKSpNtd4fiKZzAa", title = "List files in current folder"
         #expect(try reports("subagent.jsonl") == [

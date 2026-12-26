@@ -347,7 +347,7 @@ private struct Hop: Equatable {
             agent.log.read().compactMap { if case .subagent(let subagent) = $0, subagent.id == "call" { subagent.status } else { nil } }
         }
         await eventually({ logged() == [.running, .stopped] }, "the log says it stopped")
-        #expect(states(agent) == (end == .clear ? [] : [.completed, .stopped]))
+        #expect(states(agent) == (end == .clear || end == .rewind ? [] : [.completed, .stopped]))
         #expect(team.pulses.hops == before)
         await agent.disconnect()
     }

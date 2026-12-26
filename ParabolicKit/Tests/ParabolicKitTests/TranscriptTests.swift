@@ -143,3 +143,31 @@ import Testing
         #expect(t.status == .working)
     }
 }
+
+
+@Suite struct SubagentSettlementTests {
+    @Test(arguments: [Subagent.Status.completed, .failed, .stopped])
+    func aChildSettlesItsOwnToolsAndRequestsWhenItEnds(status: Subagent.Status) {
+        let child = Subagent(id: "child", title: "Read")
+        let launch = ToolCall(id: child.id, name: "Agent", inputJSON: "{}", summary: "Read")
+        let work = ToolCall(id: "work", name: "Bash", inputJSON: "{}", summary: "Read files", parentID: child.id)
+        let outer = ToolCall(id: "outer", name: "Bash", inputJSON: "{}", summary: "Root work")
+        let approval = Approval(id: ApprovalID("permission"), tool: "Bash", summary: "Read files", subagent: child.id)
+        let question = Question(id: ApprovalID("question"), items: [], subagent: child.id)
+        var transcript = Transcript(replaying: [
+            .status(.working), .toolStarted(launch), .subagent(child), .toolStarted(work), .toolStarted(outer),
+            .approvalRequested(approval), .questionAsked(question), .turnFailed("Parent quit the turn"), .status(.idle),
+        ])
+        #expect(transcript.items.contains(.tool(ToolCard(call: launch, children: [ToolCard(call: work)]))))
+        #expect(transcript.items.contains(.tool(ToolCard(call: outer, result: ToolResult(output: "", isError: true)))))
+        #expect(transcript.hasPendingApproval)
+        var ended = child
+        ended.status = status
+        transcript.apply(.subagent(ended))
+        let error = ToolResult(output: "", isError: true)
+        #expect(transcript.items.contains(.tool(ToolCard(call: launch, result: error, children: [ToolCard(call: work, result: error)]))))
+        #expect(transcript.items.contains(.approval(ApprovalCard(approval: approval, state: .expired))))
+        #expect(transcript.items.contains(.question(QuestionCard(question: question, state: .expired))))
+        #expect(transcript.status == .idle)
+    }
+}

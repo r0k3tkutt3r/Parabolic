@@ -129,3 +129,28 @@ extension AgentTreeNode {
         return [name, model.map(ModelFamily.label), statusText].compactMap(\.self)
     }
 }
+
+extension AgentTree.Member {
+    /// A folded child returns along the folded dot's line to its nearest displayed ancestor.
+    func visibleReturn(_ pulse: AgentTreePulse, from child: Subagent) -> AgentTreePulse? {
+        guard earlier.contains(child.id) else { return pulse }
+        var dots = subagentNodes
+        var visible: Set<AgentTreeNode.ID> = []
+        while let dot = dots.popLast() {
+            visible.insert(dot.id)
+            dots.append(contentsOf: dot.children)
+        }
+        guard !visible.contains(pulse.from) else { return pulse }
+
+        let byCall = Dictionary(subagents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var visited: Set<String> = [child.id]
+        var parent = child.parentID
+        while let call = parent, !visible.contains(.subagent(owner: record.id, call: call)) {
+            parent = visited.insert(call).inserted ? byCall[call]?.parentID : nil
+        }
+        let folded = AgentTreeNode.ID.earlier(owner: record.id, parent: parent)
+        guard visible.contains(folded) else { return nil }
+        let to = parent.map { AgentTreeNode.ID.subagent(owner: record.id, call: $0) } ?? .agent(record.id)
+        return AgentTreePulse(id: pulse.id, from: folded, to: to)
+    }
+}

@@ -261,14 +261,18 @@ public final class AgentSession: Identifiable {
         // One of Parabolic's own, which the harness knows nothing of.
         let isOurs = permissions.answer(approval, decision)
         ingest(.approvalResolved(id: approval, decision: decision))
-        guard !isOurs, let connection else { return }
-        enqueue(on: connection) { try await connection.harness.respond(to: approval, decision) }
+        if !isOurs, let connection {
+            enqueue(on: connection) { try await connection.harness.respond(to: approval, decision) }
+        }
+        releaseWaiting()
     }
 
     public func answer(question id: ApprovalID, _ answers: QuestionAnswers?) {
         ingest(.questionResolved(id: id, answers: answers))
-        guard let connection else { return }
-        enqueue(on: connection) { try await connection.harness.answer(id, answers) }
+        if let connection {
+            enqueue(on: connection) { try await connection.harness.answer(id, answers) }
+        }
+        releaseWaiting()
     }
 
     /// A plan the harness waits on gets the decision. One proposed as its turn ended is carried out
@@ -424,16 +428,21 @@ public final class AgentSession: Identifiable {
             stoppedOnLimit(message, resetsAt: reset)
             return
         }
-        if case .subagent(let subagent) = event { showPulse(of: subagent) }
-        ingest(event)
+        if case .subagent(let subagent) = event {
+            let previous = transcript.subagentIndex(matching: subagent).map { transcript.subagents[$0].status }
+            ingest(event)
+            showPulse(of: subagent, after: previous)
+        } else {
+            ingest(event)
+        }
         if case .turnCompleted(let turn) = event { turnFinished(self, turn) }
         // A harness that reports an error is on its way out; `ended` releases to its successor.
         if status != .error { releaseWaiting() }
     }
 
-    /// Call before the event is in, while the transcript still has the subagent's last state.
-    private func showPulse(of subagent: Subagent) {
-        guard transcript.subagents.first(where: { $0.id == subagent.id })?.status != subagent.status else { return }
+    private func showPulse(of report: Subagent, after previous: Subagent.Status?) {
+        guard let index = transcript.subagentIndex(matching: report), previous != report.status else { return }
+        let subagent = transcript.subagents[index]
         let dot = AgentTreeNode.ID.subagent(owner: id, call: subagent.id)
         let parent = subagent.parentID.map { AgentTreeNode.ID.subagent(owner: id, call: $0) } ?? .agent(id)
         switch subagent.status {
@@ -490,7 +499,7 @@ public final class AgentSession: Identifiable {
 
     /// Ends a turn the harness never finished, in the log too, so no replay leaves a row running.
     private func abandonTurn(_ reason: String, notify: Bool = true) {
-        guard status == .working || status == .awaitingApproval else { return }
+        guard transcript.turnStatus == .working || transcript.turnStatus == .awaitingApproval else { return }
         ingest(.turnFailed(reason), notify: notify)
         ingest(.status(.idle))
     }
@@ -514,6 +523,7 @@ public final class AgentSession: Identifiable {
     }
 
     func ingest(_ event: AgentEvent, notify: Bool = true) {
+        guard !transcript.alreadyReportedChildRequest(event) else { return }
         switch event {
         case .turnCompleted, .turnFailed:
             transcript.unfinishedMessages.forEach { ingest($0) }
@@ -572,7 +582,7 @@ public final class AgentStore {
         }
     }
     /// Messages now on their way along the tree's lines, oldest first. Memory only.
-    public internal(set) var treePulses: [AgentTreePulse] = []
+    var liveTreePulses: [LiveTreePulse] = []
     /// The agent whose removal the window is asking about.
     public var pendingRemoval: AgentID?
     /// What the right-hand panel was last asked to show; nil while it's closed. See `shownPanel`.
@@ -731,7 +741,10 @@ public final class AgentStore {
     /// An agent waiting for a usage limit to reset still has work to do. One waiting for the user's
     /// approval, answer or Continue doesn't until they reply.
     public var hasWorkingAgent: Bool {
-        sessions.contains { $0.status == .working || $0.status == .waitingForReset && !$0.canContinue }
+        sessions.contains { session in
+            session.status == .working || session.status == .waitingForReset && !session.canContinue
+                || session.transcript.hasWorkingSubagent
+        }
     }
 
     public func session(_ id: AgentID) -> AgentSession? { sessions.first { $0.id == id } }

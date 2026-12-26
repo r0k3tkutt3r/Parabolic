@@ -48,7 +48,12 @@ struct EventLog: Sendable {
             events = parser.parse(line: raw)
         }
         if events.contains(where: { if case .unknown = $0 { true } else { false } }) { return nil }
-        // A fresh parser can't know where the turn stood.
-        return events.filter { if case .status = $0 { false } else { true } }
+        // A fresh parser can't know where the turn stood, and the old log lacks the subagent's end.
+        return events.filter {
+            switch $0 {
+            case .status, .subagent: false
+            default: true
+            }
+        }
     }
 }

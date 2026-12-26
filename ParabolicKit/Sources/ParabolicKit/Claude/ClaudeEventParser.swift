@@ -82,7 +82,9 @@ public struct ClaudeEventParser: Sendable {
     mutating func parse(_ decoded: ClaudeLine?, raw: String) -> [AgentEvent] {
         guard !raw.allSatisfy(\.isWhitespace) else { return [] }
         guard let decoded else { return [.unknown(type: "invalid-json", raw: raw)] }
-        if let parent = decoded.parentToolUseID { return subagent(decoded, parent: parent) + launched(decoded) }
+        if let parent = decoded.parentToolUseID, decoded.type != "control_request" {
+            return subagent(decoded, parent: parent) + launched(decoded)
+        }
         if decoded.type == "assistant" || decoded.type == "user", decoded.isReplay != true, let uuid = decoded.uuid {
             lastEntry = uuid
         }
@@ -244,8 +246,9 @@ public struct ClaudeEventParser: Sendable {
             return [.unknown(type: "control_request/\(request.subtype)", raw: raw)]
         }
         let input = request.input ?? .object([:])
+        let owner = line.parentToolUseID ?? request.toolUseID.flatMap { callParents[$0] }
         switch tool {
-        case "AskUserQuestion": return [.questionAsked(Self.question(id: id, input))]
+        case "AskUserQuestion": return [.questionAsked(Self.question(id: id, input, subagent: owner))]
         case "ExitPlanMode": return [.planProposed(ProposedPlan(id: id, text: input["plan"]?.string ?? "", reply: .request))]
         default: break
         }
@@ -254,12 +257,14 @@ public struct ClaudeEventParser: Sendable {
                                             detail: ToolSummary.overflow(tool: tool, input: input),
                                             note: request.description.flatMap { $0.isEmpty ? nil : $0 },
                                             grant: ClaudeControl.grant(for: request.permissionSuggestions ?? []),
-                                            call: request.toolUseID))]
+                                            call: request.toolUseID, subagent: owner))]
     }
 
     /// Each question is keyed by its text, which is how the CLI takes the answers back.
-    private static func question(id: String, _ input: JSONValue) -> Question {
-        guard case .array(let questions)? = input["questions"] else { return Question(id: ApprovalID(id), items: []) }
+    private static func question(id: String, _ input: JSONValue, subagent: String?) -> Question {
+        guard case .array(let questions)? = input["questions"] else {
+            return Question(id: ApprovalID(id), items: [], subagent: subagent)
+        }
         return Question(id: ApprovalID(id), items: questions.compactMap { question in
             guard let prompt = question["question"]?.string else { return nil }
             let options: [JSONValue] = if case .array(let list)? = question["options"] { list } else { [] }
@@ -268,7 +273,7 @@ public struct ClaudeEventParser: Sendable {
                                      option["label"]?.string.map { Question.Option(label: $0, detail: option["description"]?.string ?? "") }
                                  },
                                  multiSelect: question["multiSelect"] == .bool(true), allowsOther: true)
-        })
+        }, subagent: subagent)
     }
 
     /// Of our own requests' answers, meter readings and a refused mode switch are news; a granted

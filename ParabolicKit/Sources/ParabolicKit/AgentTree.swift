@@ -65,7 +65,8 @@ extension AgentStore {
         return AgentTree.trees(of: sessions.map { session in
             AgentTree.Member(record: session.record, state: session.displayState(),
                              project: projects[session.folder] ?? session.folder.lastPathComponent,
-                             subagents: session.transcript.subagents, earlier: session.transcript.earlierSubagents)
+                             subagents: session.transcript.subagents, earlier: session.transcript.earlierSubagents,
+                             requests: session.transcript.subagentRequests)
         })
     }
 }
@@ -79,6 +80,7 @@ extension AgentTree {
         var subagents: [Subagent] = []
         /// The ids of those from earlier tasks.
         var earlier: Set<String> = []
+        var requests: [String: [PendingRequest]] = [:]
     }
 
     /// Every tree with at least two dots, the most recently active first. Linear in agents and subagents, but for
@@ -133,7 +135,7 @@ extension AgentTree.Member {
     }
 
     /// The dots for the subagents the agent started itself, each with its own below it.
-    private var subagentNodes: [AgentTreeNode] {
+    var subagentNodes: [AgentTreeNode] {
         let positions = Dictionary(subagents.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         let forest = Forest(parents: subagents.map { $0.parentID.flatMap { positions[$0] } })
 
@@ -163,7 +165,12 @@ extension AgentTree.Member {
 
     private func node(for subagent: Subagent, over children: [AgentTreeNode]) -> AgentTreeNode {
         let (status, words): (AgentTreeNode.Status, String) = switch subagent.status {
-        case .running: (.working, "Working…")
+        case .running:
+            if let pending = requests[subagent.id], let first = pending.first {
+                (.awaiting, AgentDisplayState.needs(first.kind, count: pending.count).label)
+            } else {
+                (.working, "Working…")
+            }
         case .completed: (.finished, "Finished")
         case .failed: (.failed, "Failed")
         case .stopped: (.idle, "Stopped")

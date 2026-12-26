@@ -43,9 +43,10 @@ public struct ToolCard: Hashable, Sendable {
     }
 
     /// The result a call still running gets when its turn ends without one.
-    fileprivate mutating func settle() {
+    fileprivate mutating func settle(keeping running: Set<String> = []) {
+        guard !running.contains(call.id) else { return }
         if isRunning { result = ToolResult(output: output, isError: true) }
-        for i in children.indices { children[i].settle() }
+        for i in children.indices { children[i].settle(keeping: running) }
     }
 }
 
@@ -97,7 +98,9 @@ public struct PlanCard: Hashable, Sendable {
 /// Folds AgentEvents into rows. Pure: the same events always give the same rows.
 public struct Transcript: Sendable {
     public private(set) var items: [TranscriptItem] = []
-    public private(set) var status: AgentStatus = .idle
+    public var status: AgentStatus { childRequests.isEmpty ? turnStatus : .awaitingApproval }
+    private(set) var turnStatus: AgentStatus = .idle
+    private var childRequests: Set<String> = []
     /// The agent's checklist as it last reported it.
     public private(set) var todos: [TodoItem] = []
     public private(set) var contextUsage: ContextUsage?
@@ -105,8 +108,16 @@ public struct Transcript: Sendable {
     public private(set) var subagents: [Subagent] = []
     /// The user message that opened each task, by row id, oldest first.
     private var tasks: [String] = []
-    /// The task each subagent last began working in, by the subagent's id.
-    private var subagentTasks: [String: String] = [:]
+    private var nextTask: String?
+    private struct SubagentState: Sendable {
+        let subagent: Subagent
+        let reportedID: String
+        let rows: Int
+        let task: String?
+    }
+    private var subagentHistory: [String: [SubagentState]] = [:]
+    /// A resumed thread can be reported under a different tool call.
+    private var subagentAliases: [String: String] = [:]
     /// Row position by row id, so deltas and tool updates land on their row in O(1).
     private var positions: [String: Int] = [:]
     /// The top-level row a subagent's call is nested in, by the call's id.
@@ -120,8 +131,7 @@ public struct Transcript: Sendable {
     public mutating func apply(_ event: AgentEvent) {
         switch event {
         case .userMessage(let id, let text, let attachments):
-            // One that steers a running turn belongs to the task already going.
-            if !status.isMidTurn { tasks.append(id) }
+            if !turnStatus.isMidTurn, nextTask == nil { nextTask = id }
             upsert(.user(id: id, text: text, attachments: attachments ?? []))
         case .assistantDelta(let id, let text):
             if case .assistant(_, let sofar, _)? = row(id) {
@@ -141,7 +151,7 @@ public struct Transcript: Sendable {
             upsert(.reasoning(id: id, text: text, isStreaming: false))
         case .toolStarted(let call):
             if updateTool(call.id, { $0.call = call }) { return }
-            if let parent = call.parentID, case .tool(var card)? = row(nested[parent] ?? parent),
+            if let parent = call.parentID.map(subagentID), case .tool(var card)? = row(nested[parent] ?? parent),
                card.adopt(ToolCard(call: call), under: parent) {
                 nested[call.id] = card.call.id
                 upsert(.tool(card))
@@ -153,19 +163,19 @@ public struct Transcript: Sendable {
         case .toolFinished(let id, let result):
             updateTool(id) { $0.result = result }
         case .turnCompleted(let summary):
+            beginTask()
             settleOpenRows()
             upsert(.turnEnd(id: nextID("turn"), summary: summary))
         case .turnFailed(let message), .limitReached(let message, _):
+            beginTask()
             settleOpenRows()
             upsert(.failure(id: nextID("failure"), message: message))
         case .questionAsked(let question):
-            upsert(.question(QuestionCard(question: question)))
-            status = .awaitingApproval
+            openRequest(.question(QuestionCard(question: question)), subagent: question.subagent)
         case .questionResolved(let id, let answers):
             guard case .question(var card)? = row("question-\(id.raw)"), card.state == .pending else { return }
             card.state = answers.map(QuestionCard.State.answered) ?? .expired
-            upsert(.question(card))
-            if status == .awaitingApproval && !hasPendingApproval { status = .working }
+            closeRequest(.question(card), subagent: card.question.subagent)
         case .planProposed(let plan):
             for (i, item) in items.enumerated() {
                 if case .plan(var card) = item, card.state == .pending {
@@ -174,41 +184,29 @@ public struct Transcript: Sendable {
                 }
             }
             upsert(.plan(PlanCard(plan: plan)))
-            if plan.reply == .request { status = .awaitingApproval }
+            if plan.reply == .request { turnStatus = .awaitingApproval }
         case .planResolved(let id, let decision):
             guard case .plan(var card)? = row("proposed-plan-\(id)"), card.state == .pending else { return }
             card.state = decision.map(PlanCard.State.decided) ?? .expired
-            upsert(.plan(card))
-            if status == .awaitingApproval && !hasPendingApproval { status = .working }
+            closeRequest(.plan(card), subagent: nil)
         case .subagent(let subagent):
-            if let i = subagents.firstIndex(where: { $0.id == subagent.id }) {
-                // A finished one that was sent more now works for the current task.
-                if subagents[i].status != .running, subagent.status == .running { subagentTasks[subagent.id] = tasks.last }
-                subagents[i] = subagent
-            } else {
-                subagentTasks[subagent.id] = tasks.last
-                subagents.append(subagent)
-            }
+            report(subagent)
         case .todos(let list):
             todos = list
         case .contextUsage(let usage):
             contextUsage = usage
         case .rewound(let item):
             guard let index = positions[item] else { return }
-            let carded = subagents.map(\.id).filter(hasCard)
             items.removeSubrange(index...)
             positions = positions.filter { $0.value < index }
             nested = nested.filter { positions[$0.value] != nil }
+            childRequests = childRequests.filter { positions[$0] != nil }
             tasks.removeAll { positions[$0] == nil }
-            subagentTasks = subagentTasks.compactMapValues { positions[$0] == nil ? tasks.last : $0 }
-            var gone = Set(carded.filter { !hasCard($0) })
-            // Parents start first, so this also takes those under a removed one that have no card of their own.
-            subagents = subagents.filter { subagent in
-                guard gone.contains(subagent.id) || subagent.parentID.map(gone.contains) == true else { return true }
-                gone.insert(subagent.id)
-                return false
-            }
+            nextTask = nil
+            rewindSubagents(to: index)
         case .notice(let text):
+            // A local answer writes a user row and a notice without starting a turn.
+            nextTask = nil
             upsert(.notice(id: nextID("notice"), text: text))
         case .handedOff(let handoff):
             contextUsage = nil
@@ -218,17 +216,16 @@ public struct Transcript: Sendable {
         case .unknown(let type, let raw):
             upsert(.unknown(id: nextID("unknown"), type: type, raw: raw))
         case .status(let status):
-            // A steering message or tool progress mid-turn mustn't hide a question still waiting on the user.
-            self.status = status == .working && hasPendingApproval ? .awaitingApproval : status
+            if status == .working { beginTask() }
+            // Tool progress must not hide a request from this turn.
+            turnStatus = status == .working && hasTurnRequest ? .awaitingApproval : status
         case .approvalRequested(let approval):
-            upsert(.approval(ApprovalCard(approval: approval)))
-            status = .awaitingApproval
+            openRequest(.approval(ApprovalCard(approval: approval)), subagent: approval.subagent)
         case .approvalResolved(let id, let decision):
             let row = "approval-\(id.raw)"
             guard case .approval(var card)? = self.row(row), card.state == .pending else { return }
             card.state = decision.map(ApprovalCard.State.decided) ?? .expired
-            upsert(.approval(card))
-            if status == .awaitingApproval && !hasPendingApproval { status = .working }
+            closeRequest(.approval(card), subagent: card.approval.subagent)
         case .sessionStarted, .fileChange, .fastMode, .permissionMode, .rateLimits, .left:
             break
         }
@@ -236,7 +233,80 @@ public struct Transcript: Sendable {
 
     /// The ids of the subagents that haven't worked for the current task.
     public var earlierSubagents: Set<String> {
-        Set(subagents.lazy.map(\.id).filter { subagentTasks[$0] != tasks.last })
+        Set(subagents.lazy.map(\.id).filter { subagentHistory[$0]?.last?.task != tasks.last })
+    }
+
+    private mutating func beginTask() {
+        guard let nextTask else { return }
+        tasks.append(nextTask)
+        self.nextTask = nil
+    }
+
+    func subagentID(_ call: String) -> String { subagentAliases[call] ?? call }
+
+    func subagentIndex(matching report: Subagent) -> Int? {
+        let id = subagentID(report.id)
+        return subagents.firstIndex { $0.id == id || (report.thread != nil && $0.thread == report.thread) }
+    }
+
+    private mutating func report(_ report: Subagent) {
+        var state = report
+        let previous = subagentIndex(matching: report)
+        if let previous {
+            let original = subagents[previous]
+            if original.id != report.id || (report.thread != nil && original.thread == report.thread) {
+                state = original
+                state.status = report.status
+            } else {
+                state.thread = report.thread ?? original.thread
+            }
+        } else if let parent = report.parentID, subagentID(parent) != parent {
+            state = Subagent(id: report.id, parentID: subagentID(parent), title: report.title,
+                             model: report.model, status: report.status, thread: report.thread)
+        }
+        if report.id != state.id { subagentAliases[report.id] = state.id }
+        let prior = subagentHistory[state.id]?.last
+        let task = if let prior, prior.subagent.status == .running || state.status != .running {
+            prior.task
+        } else {
+            tasks.last
+        }
+        subagentHistory[state.id, default: []].append(SubagentState(subagent: state, reportedID: report.id,
+                                                                    rows: items.count, task: task))
+        if let previous { subagents[previous] = state } else { subagents.append(state) }
+
+        if state.status != .running {
+            let aliases = subagentAliases.compactMap { $0.value == state.id ? $0.key : nil }
+            let calls = Set([state.id] + aliases)
+            for call in calls { updateTool(call) { $0.settle() } }
+            // A resumed conversation may lack the launch card for its subagent's tools.
+            for (i, item) in items.enumerated() {
+                if case .tool(var card) = item, let parent = card.call.parentID, calls.contains(parent) {
+                    card.settle()
+                    items[i] = .tool(card)
+                }
+            }
+            expireRequests { $0.map(calls.contains) == true }
+        }
+    }
+
+    private mutating func rewindSubagents(to rows: Int) {
+        var kept: [Subagent] = []
+        subagentAliases.removeAll()
+        for subagent in subagents {
+            guard var states = subagentHistory[subagent.id] else { continue }
+            while let last = states.last, last.rows > rows { states.removeLast() }
+            if let last = states.last {
+                kept.append(last.subagent)
+                subagentHistory[subagent.id] = states
+                for state in states where state.reportedID != subagent.id {
+                    subagentAliases[state.reportedID] = subagent.id
+                }
+            } else {
+                subagentHistory[subagent.id] = nil
+            }
+        }
+        subagents = kept
     }
 
     /// Final messages for the rows still streaming. Deltas aren't persisted, so a turn that ends
@@ -276,8 +346,6 @@ public struct Transcript: Sendable {
         if case .approval(let card)? = row("approval-\(id.raw)") { card.state == .pending } else { false }
     }
 
-    private func hasCard(_ call: String) -> Bool { positions[call] != nil || nested[call] != nil }
-
     private func row(_ id: String) -> TranscriptItem? {
         positions[id].map { items[$0] }
     }
@@ -294,28 +362,74 @@ public struct Transcript: Sendable {
     /// Row ids for rows the harness gives no id; position keeps them unique and replay-stable.
     private func nextID(_ kind: String) -> String { "\(kind)-\(items.count)" }
 
-    /// A turn that ends (interrupted, failed) leaves nothing streaming or running.
+    private var hasTurnRequest: Bool { pendingRequests.contains { $0.subagent == nil } }
+
+    func alreadyReportedChildRequest(_ event: AgentEvent) -> Bool {
+        switch event {
+        case .approvalRequested(let approval) where approval.subagent != nil:
+            positions["approval-\(approval.id.raw)"] != nil
+        case .questionAsked(let question) where question.subagent != nil:
+            positions["question-\(question.id.raw)"] != nil
+        default: false
+        }
+    }
+
+    private mutating func openRequest(_ item: TranscriptItem, subagent: String?) {
+        if subagent != nil {
+            guard positions[item.id] == nil else { return }
+            childRequests.insert(item.id)
+        } else {
+            turnStatus = .awaitingApproval
+        }
+        upsert(item)
+    }
+
+    private mutating func closeRequest(_ item: TranscriptItem, subagent: String?) {
+        upsert(item)
+        if subagent != nil {
+            childRequests.remove(item.id)
+        } else if turnStatus == .awaitingApproval && !hasTurnRequest {
+            turnStatus = .working
+        }
+    }
+
+    /// A parent turn can finish while one of its subagents is still working.
     private mutating func settleOpenRows() {
+        let running = Set(subagents.lazy.filter { $0.status == .running }.map(\.id))
+        let aliases = subagentAliases
+        let protectedCalls = running.union(aliases.compactMap { running.contains($0.value) ? $0.key : nil })
         for (i, item) in items.enumerated() {
             switch item {
             case .assistant(let id, let text, true): items[i] = .assistant(id: id, text: text, isStreaming: false)
             case .reasoning(let id, let text, true): items[i] = .reasoning(id: id, text: text, isStreaming: false)
-            case .tool(var card):
-                card.settle()
+            case .tool(var card) where !protectedCalls.contains(card.call.parentID ?? ""):
+                card.settle(keeping: protectedCalls)
                 items[i] = .tool(card)
-            case .approval(var card) where card.state == .pending:
-                card.state = .expired
-                items[i] = .approval(card)
-            case .question(var card) where card.state == .pending:
-                card.state = .expired
-                items[i] = .question(card)
             case .plan(var card) where card.holdsTurn:
                 card.state = .expired
                 items[i] = .plan(card)
             default: break
             }
         }
+        expireRequests { $0.map(protectedCalls.contains) != true }
     }
+
+    private mutating func expireRequests(ownedBy shouldExpire: (String?) -> Bool) {
+        for (i, item) in items.enumerated() {
+            switch item {
+            case .approval(var card) where card.state == .pending && shouldExpire(card.approval.subagent):
+                card.state = .expired
+                items[i] = .approval(card)
+                childRequests.remove(card.id)
+            case .question(var card) where card.state == .pending && shouldExpire(card.question.subagent):
+                card.state = .expired
+                items[i] = .question(card)
+                childRequests.remove(card.id)
+            default: break
+            }
+        }
+    }
+
 }
 
 extension ToolCard {
