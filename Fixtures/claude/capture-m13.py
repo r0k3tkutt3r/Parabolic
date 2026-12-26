@@ -3,8 +3,8 @@
 attachments, fork and rewind) and M14's usage limits from the real `claude` CLI.
 
 usage: capture-m13.py <scenario|all> [--keep]
-Writes Fixtures/claude/<scenario>.jsonl (stdout only, home and cwd scrubbed) and prints every
-control message in both directions.
+Writes Fixtures/claude/<scenario>.jsonl (stdout only, home and cwd scrubbed; the subagents/ ones
+trimmed too) and prints every control message in both directions.
 """
 import base64, json, os, re, subprocess, sys, tempfile, threading, time
 
@@ -51,6 +51,23 @@ PLAN = "Plan how to create a file named plan.txt containing the word plan. Keep 
 PLAN_TWICE = PLAN
 SUBAGENT = ("Use the Agent tool with the general-purpose subagent to run `ls` with Bash in the current folder "
             "and report the file names. Then reply with only the file names.")
+NESTED = ("Use the Agent tool once (general-purpose, description 'Level one') with exactly this prompt: \"Use the Agent tool "
+          "once (general-purpose, description 'Level two') with exactly this prompt: 'Use the Agent tool once "
+          "(general-purpose, description Level three) with the prompt: Reply with only the word deep. Then repeat its "
+          "reply.' Then repeat its reply.\" Then reply with only the word: done.")
+FAILED = ("Use the Agent tool once with the subagent_type 'broken', the description 'Broken helper' and the prompt "
+          "'Say hi.' If it fails, do not retry. Then reply with only the word: done.")
+BROKEN_AGENT = json.dumps({"broken": {"description": "A helper, used only when asked for by name.",
+                                      "prompt": "Say hi.", "model": "claude-nonexistent-1"}})
+STOPPED = ("Use the Agent tool once, with the general-purpose subagent, the description 'Long sleeper' and the prompt "
+           "'Run sleep 90 with the Bash tool, then reply done.' As soon as it has launched, stop it with the TaskStop tool. "
+           "Then reply with only the word: stopped.")
+RESUMED = ("Use the Agent tool once, with the general-purpose subagent, the description 'Echo' and the prompt "
+           "'Reply with only the word: one'. Then reply with only the word: started.")
+AGAIN = ("Use the SendMessage tool to send that same finished subagent the message 'Reply with only the word: two'. "
+         "Do not start a new one. Then reply with only the word: sent.")
+BACKGROUND_BASH = ("Run `sleep 4 && echo finished` with the Bash tool with run_in_background set to true. "
+                   "Then reply with only the word: started.")
 TODOS = ("Make a todo list with your todo or task tools holding two items: say hi, say bye. Mark the first "
          "completed, then the second. Then reply with only the word: done.")
 
@@ -60,6 +77,12 @@ SCENARIOS = {
     "plan-keep-planning": {"mode": "plan", "turns": [(PLAN, by_tool(ExitPlanMode=keep_planning))],
                            "max_prompts": 2},
     "subagent": {"turns": [(SUBAGENT, by_tool(**{"*": allow}))]},
+    "subagents/nested": {"settle": True, "turns": [(NESTED, by_tool(**{"*": allow}))]},
+    "subagents/failed": {"settle": True, "extra": ["--agents", BROKEN_AGENT],
+                         "turns": [(FAILED, by_tool(**{"*": allow}))]},
+    "subagents/stopped": {"settle": True, "turns": [(STOPPED, by_tool(**{"*": allow}))]},
+    "subagents/resumed": {"settle": True, "turns": [(RESUMED, by_tool(**{"*": allow})), (AGAIN, by_tool(**{"*": allow}))]},
+    "subagents/background-bash": {"settle": True, "turns": [(BACKGROUND_BASH, by_tool(**{"*": allow}))]},
     "todos": {"todo_tools": True, "turns": [(TODOS, by_tool(**{"*": allow}))]},
     "mid-session": {"turns": [
         ("Reply with only the word: one", None),
@@ -83,8 +106,22 @@ SCENARIOS = {
 def scrub(text, cwd):
     text = text.replace(cwd, "/Users/me/scratch").replace(HOME, "/Users/me")
     text = re.sub(r"/(private/)?(var/folders|tmp)/[^\"\s]*parabolic-capture-[A-Za-z0-9_]+", "/Users/me/scratch", text)
+    text = re.sub(r"/private/tmp/claude-\d+/[^\"\s]*?parabolic-capture--?[A-Za-z0-9_]+", "/Users/me/scratch", text)
     text = re.sub(r"-(private-)?(var-folders|tmp)-[A-Za-z0-9-]*parabolic-capture-[A-Za-z0-9_]+", "-Users-me-scratch", text)
     return re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "me@example.com", text)
+
+def trim(lines):
+    """Drops what no test reads and what names this account's own tools: stream deltas, meters,
+    thinking and the long lists on init lines."""
+    for l in lines:
+        o = json.loads(l)
+        if o.get("type") in ("stream_event", "rate_limit_event") or o.get("subtype") == "thinking_tokens": continue
+        if o.get("subtype") == "init":
+            o = {k: v for k, v in o.items() if k in ("type", "subtype", "cwd", "session_id", "model", "permissionMode",
+                                                      "claude_code_version", "uuid")}
+        for block in (o.get("message") or {}).get("content", []) if isinstance(o.get("message"), dict) else []:
+            if isinstance(block, dict) and "signature" in block: block["signature"] = ""
+        yield json.dumps(o, separators=(",", ":")) + "\n"
 
 class Session:
     """One `claude -p` process, driven one message at a time."""
@@ -93,11 +130,13 @@ class Session:
         args = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--include-partial-messages", "--permission-prompt-tool", "stdio", "--model", "haiku",
                 "--setting-sources", "project", "--permission-mode", mode or "default", *extra]
-        env = dict(os.environ, CLAUDE_CODE_ENABLE_TODO_TOOLS="1") if todo_tools else None
+        # A capture run from inside Claude Code must not inherit that session.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
+        if todo_tools: env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
         self.p = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.lines, self.results, self.answers, self.prompts = [], 0, 0, 0
         self.lock, self.handler, self.uuids = threading.Lock(), None, []
-        self.session_id = None
+        self.session_id, self.tasks, self.heard = None, [], time.time()
         threading.Thread(target=self.read, daemon=True).start()
 
     def write(self, o):
@@ -108,6 +147,8 @@ class Session:
     def read(self):
         for l in self.p.stdout:
             o = json.loads(l)
+            self.heard = time.time()
+            if o.get("subtype") == "background_tasks_changed": self.tasks = o["tasks"]
             about_me = o.get("subtype") == "commands_changed"
             if not about_me: self.lines.append(l)
             t = o.get("type")
@@ -144,23 +185,31 @@ class Session:
         end = time.time() + wait
         while self.results == before and time.time() < end: time.sleep(0.1)
 
+    def settle(self, wait=240):
+        """Waits out what runs on after a turn: background tasks, and the turn each one's end starts."""
+        end = time.time() + wait
+        while (self.tasks or time.time() - self.heard < 12) and time.time() < end: time.sleep(0.5)
+
     def close(self):
         self.p.stdin.close(); self.p.wait(timeout=60)
 
 def save(name, lines, cwd, keep):
     print(f"{name}: {len(lines)} lines", flush=True)
     if keep:
+        os.makedirs(os.path.dirname(os.path.join(HERE, name)), exist_ok=True)
         with open(os.path.join(HERE, name + ".jsonl"), "w") as f: f.write(scrub("".join(lines), cwd))
 
 def run(name, keep):
     cwd = os.path.realpath(tempfile.mkdtemp(prefix="parabolic-capture-"))
     spec = SCENARIOS[name]
     if "seed" in spec: spec["seed"](cwd)
-    s = Session(cwd, mode=spec.get("mode"), todo_tools=spec.get("todo_tools", False))
-    for text, handler in spec["turns"]: s.turn(text, handler)
+    s = Session(cwd, extra=spec.get("extra", ()), mode=spec.get("mode"), todo_tools=spec.get("todo_tools", False))
+    for text, handler in spec["turns"]:
+        s.turn(text, handler)
+        if spec.get("settle"): s.settle()
     s.close()
     print("  files:", sorted(os.listdir(cwd)), flush=True)
-    save(name, s.lines, cwd, keep)
+    save(name, list(trim(s.lines)) if name.startswith("subagents/") else s.lines, cwd, keep)
 
 def run_branches(keep):
     """fork: resume the whole conversation under a new id. rewind: resume it only up to the end of
@@ -185,8 +234,20 @@ def run_branches(keep):
     save("rewind", r.lines, cwd, keep)
     print("  source", source, "fork", f.session_id, "rewind", r.session_id, "at", first_turn_end, flush=True)
 
+def run_resumed_later(keep):
+    """A subagent of one process, sent another message by the process that resumed the conversation."""
+    cwd = os.path.realpath(tempfile.mkdtemp(prefix="parabolic-capture-"))
+    first = Session(cwd)
+    first.turn(RESUMED, by_tool(**{"*": allow}))
+    first.settle(); first.close()
+    later = Session(cwd, extra=["--resume", first.session_id])
+    later.turn(AGAIN, by_tool(**{"*": allow}))
+    later.settle(); later.close()
+    save("subagents/resumed-later", list(trim(later.lines)), cwd, keep)
+
 if __name__ == "__main__":
     which, keep = sys.argv[1], "--keep" in sys.argv
-    for n in (list(SCENARIOS) + ["branches"] if which == "all" else [which]):
+    extras = {"branches": run_branches, "subagents/resumed-later": run_resumed_later}
+    for n in (list(SCENARIOS) + list(extras) if which == "all" else [which]):
         print("==", n, flush=True)
-        run_branches(keep) if n == "branches" else run(n, keep)
+        extras[n](keep) if n in extras else run(n, keep)

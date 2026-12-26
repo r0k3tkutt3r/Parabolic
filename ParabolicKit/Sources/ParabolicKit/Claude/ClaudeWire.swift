@@ -107,6 +107,12 @@ struct ClaudeLine: Decodable {
     let uuid: String?
     /// The CLI's echo of something it did itself, such as a local command's output; not a turn.
     let isReplay: Bool?
+    /// On `system/task_*` lines.
+    let task: TaskInfo?
+    /// On a subagent's own lines, the id of its task.
+    let agentID: String?
+    /// On the `user` line that answers a call which launched a subagent.
+    let launch: Launch?
 
     init?(json: String) {
         guard let line = try? JSONDecoder().decode(ClaudeLine.self, from: Data(json.utf8)) else { return nil }
@@ -119,6 +125,8 @@ struct ClaudeLine: Decodable {
         case requestID = "request_id"
         case sessionID = "session_id"
         case parentToolUseID = "parent_tool_use_id"
+        case agentID = "agent_id"
+        case launch = "tool_use_result"
         case apiMessageID = "api_message_id"
         case isError = "is_error"
         case apiError = "api_error"
@@ -166,6 +174,51 @@ struct ClaudeLine: Decodable {
         compactResult = c.lenient(.compactResult)
         uuid = c.lenient(.uuid)
         isReplay = c.lenient(.isReplay)
+        task = type == "system" && subtype?.hasPrefix("task_") == true ? try? TaskInfo(from: decoder) : nil
+        agentID = c.lenient(.agentID)
+        launch = c.lenient(.launch)
+    }
+
+    struct TaskInfo: Decodable {
+        let id: String
+        let kind: String?
+        /// The call that started this run of the task, which for a subagent run again is not its first.
+        let toolUseID: String?
+        let parentID: String?
+        let title: String?
+        let subagentType: String?
+        /// Housekeeping the CLI runs for itself.
+        let isAmbient: Bool?
+        /// The new status, on `task_updated`; `task_notification` has it at the top level.
+        let patch: JSONValue?
+
+        enum CodingKeys: String, CodingKey {
+            case id = "task_id"
+            case kind = "task_type"
+            case toolUseID = "tool_use_id"
+            case parentID = "parent_task_id"
+            case title = "description"
+            case subagentType = "subagent_type"
+            case isAmbient = "ambient"
+            case patch
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            kind = c.lenient(.kind)
+            toolUseID = c.lenient(.toolUseID)
+            parentID = c.lenient(.parentID)
+            title = c.lenient(.title)
+            subagentType = c.lenient(.subagentType)
+            isAmbient = c.lenient(.isAmbient)
+            patch = c.lenient(.patch)
+        }
+    }
+
+    struct Launch: Decodable {
+        let agentId: String
+        let resolvedModel: String
     }
 
     struct ErrorParams: Decodable {
@@ -276,6 +329,7 @@ struct ClaudeLine: Decodable {
     struct Message: Decodable {
         let id: String?
         let content: Content
+        let model: String?
     }
 
     enum Content: Decodable {

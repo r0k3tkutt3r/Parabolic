@@ -45,6 +45,15 @@ public struct ClaudeEventParser: Sendable {
     private var cardTools: Set<String> = []
     private static let cardToolNames: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
     private var todos = ClaudeTodos()
+    /// Subagents as last reported, by the call that started each.
+    private var subagents: [String: Subagent] = [:]
+    /// The same calls by task id, which a subagent keeps when a later message runs it again.
+    private var taskCalls: [String: String] = [:]
+    /// Which subagent made each call that one made.
+    private var callParents: [String: String] = [:]
+    private var messageCalls: Set<String> = []
+    /// Subagents of an earlier process run again, by task id, until a line of theirs names their first call.
+    private var resuming: [String: ClaudeLine.TaskInfo] = [:]
     /// When the usage limit that refused the last request resets.
     private var limitResetsAt: Date?
     private static let usageLimitError = "usage_limit_reached"
@@ -52,11 +61,11 @@ public struct ClaudeEventParser: Sendable {
     private var lastEntry: String?
 
     /// `permission_denied` repeats what the failed tool_result already says, `compact_boundary` the
-    /// compaction's status lines, and `task_*` the progress of a subagent or forked command whose
-    /// result arrives as its own message. Renames are the app's own.
+    /// compaction's status lines, and `task_progress` what a subagent's own lines show. Renames are
+    /// the app's own.
     private static let ignoredSystemSubtypes: Set<String> = [
         "commands_changed", "thinking_tokens", "permission_denied", "compact_boundary",
-        "task_started", "task_progress", "task_updated", "task_notification", "background_tasks_changed",
+        "task_progress", "background_tasks_changed",
         "session_title_changed", "permission_check_status",
     ]
     private static let ignoredStreamEvents: Set<String> = ["content_block_stop", "message_delta", "message_stop"]
@@ -73,11 +82,11 @@ public struct ClaudeEventParser: Sendable {
     mutating func parse(_ decoded: ClaudeLine?, raw: String) -> [AgentEvent] {
         guard !raw.allSatisfy(\.isWhitespace) else { return [] }
         guard let decoded else { return [.unknown(type: "invalid-json", raw: raw)] }
-        if let parent = decoded.parentToolUseID { return subagent(decoded, parent: parent) }
+        if let parent = decoded.parentToolUseID { return subagent(decoded, parent: parent) + launched(decoded) }
         if decoded.type == "assistant" || decoded.type == "user", decoded.isReplay != true, let uuid = decoded.uuid {
             lastEntry = uuid
         }
-        return route(decoded, raw: raw)
+        return route(decoded, raw: raw) + launched(decoded)
     }
 
     private mutating func route(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
@@ -124,11 +133,73 @@ public struct ClaudeEventParser: Sendable {
     /// A subagent's own words stay inside it; its tool calls nest under the call that started it.
     private mutating func subagent(_ line: ClaudeLine, parent: String) -> [AgentEvent] {
         let blocks = line.message?.content.blocks ?? []
+        let seen = resumed(line.agentID, firstCalledBy: parent) + runs(parent, on: line.message?.model)
         switch line.type {
-        case "assistant": return blocks.compactMap { $0.type == "tool_use" ? toolStarted($0, id: $0.id, parent: parent) : nil }
-        case "user": return blocks.flatMap { $0.type == "tool_result" ? toolFinished($0) : [] }
-        default: return []
+        case "assistant": return seen + blocks.compactMap { $0.type == "tool_use" ? toolStarted($0, id: $0.id, parent: parent) : nil }
+        case "user": return seen + blocks.flatMap { $0.type == "tool_result" ? toolFinished($0) : [] }
+        default: return seen
         }
+    }
+
+    /// Follows the CLI's subagent tasks. The call that starts one can return long before it ends.
+    private mutating func task(_ line: ClaudeLine) -> [AgentEvent] {
+        guard let task = line.task else { return [] }
+        if line.subtype == "task_started" { return started(task) }
+        let status: Subagent.Status? = switch task.patch?["status"]?.string ?? line.status {
+        case "completed": .completed
+        case "failed": .failed
+        case "killed", "stopped": .stopped
+        default: nil
+        }
+        guard let status, let call = taskCalls[task.id], var subagent = subagents[call] else { return [] }
+        subagent.status = status
+        return report(subagent)
+    }
+
+    private mutating func started(_ task: ClaudeLine.TaskInfo) -> [AgentEvent] {
+        guard task.kind == "local_agent", task.isAmbient != true, let call = task.toolUseID else { return [] }
+        if let first = taskCalls[task.id], var again = subagents[first] {
+            again.status = .running
+            return report(again)
+        }
+        // Run again by a message, so this call is not the one that started it.
+        if messageCalls.contains(call) {
+            resuming[task.id] = task
+            return []
+        }
+        return adopt(task, as: call)
+    }
+
+    private mutating func resumed(_ taskID: String?, firstCalledBy call: String) -> [AgentEvent] {
+        guard let taskID, let task = resuming.removeValue(forKey: taskID) else { return [] }
+        return adopt(task, as: call)
+    }
+
+    private mutating func adopt(_ task: ClaudeLine.TaskInfo, as call: String) -> [AgentEvent] {
+        taskCalls[task.id] = call
+        // A subagent's own subagents' lines aren't streamed, so deeper ones are known by the parent task alone.
+        let parent = callParents[call] ?? task.parentID.flatMap { taskCalls[$0] }
+        return report(Subagent(id: call, parentID: parent, title: task.title ?? task.subagentType ?? "Subagent"))
+    }
+
+    /// The launching call's result names the model, the only word of it for a subagent whose lines aren't streamed.
+    private mutating func launched(_ line: ClaudeLine) -> [AgentEvent] {
+        guard let launch = line.launch, let call = taskCalls[launch.agentId], subagents[call]?.model == nil else { return [] }
+        return runs(call, on: launch.resolvedModel)
+    }
+
+    private mutating func runs(_ call: String, on model: String?) -> [AgentEvent] {
+        // The CLI words its own errors as messages of the model `<synthetic>`.
+        guard let model, !model.hasPrefix("<"), var subagent = subagents[call] else { return [] }
+        subagent.model = model
+        return report(subagent)
+    }
+
+    /// Nothing when it stands as last reported, so an end is told once.
+    private mutating func report(_ subagent: Subagent) -> [AgentEvent] {
+        guard subagents[subagent.id] != subagent else { return [] }
+        subagents[subagent.id] = subagent
+        return [.subagent(subagent)]
     }
 
     /// The windows `/usage` lists. The answer has other, unrelated entries beside them.
@@ -248,6 +319,7 @@ public struct ClaudeEventParser: Sendable {
             return events
         }
         if subtype == "status" { return status(line) }
+        if ["task_started", "task_updated", "task_notification"].contains(subtype) { return task(line) }
         if subtype == "ui_log", let log = try? JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8)),
            let text = log["text"]?.string {
             return [.notice([log["plugin"]?.string, text].compactMap(\.self).joined(separator: ": "))]
@@ -340,6 +412,8 @@ public struct ClaudeEventParser: Sendable {
         let input = block.input ?? .object([:])
         let name = block.name ?? "tool"
         if let field = Self.editTools[name], let path = input[field]?.string { edits[id] = path }
+        if let parent { callParents[id] = parent }
+        if name == "SendMessage" { messageCalls.insert(id) }
         return .toolStarted(ToolCall(id: id, name: name, inputJSON: input.compactText,
                                      summary: ToolSummary.line(tool: name, input: input, cwd: cwd), parentID: parent))
     }
