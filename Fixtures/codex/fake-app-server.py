@@ -1,6 +1,6 @@
 """A scripted stand-in for `codex app-server`, for CodexHarnessTests. The first word of a turn's
 text picks what the turn does: hello, approve, policy, config, mcp, ask, params, init, opened, name, limits, plan, overtake, ghost, die,
-subagent, running, stray."""
+subagent, early-subagent, busy-subagent, running, stray, stray-count, stray-bytes."""
 import json, sys, time
 
 threads = 0
@@ -163,26 +163,39 @@ for raw in sys.stdin:
             waiting[ask] = (thread, turn, item)
             out({"id": ask, "method": "item/commandExecution/requestApproval",
                  "params": {"threadId": thread, "turnId": turn, "itemId": item, "command": "/bin/zsh -lc 'touch x'"}})
-        elif word == "subagent":
+        elif word in ("subagent", "early-subagent", "busy-subagent"):
             # A subagent, which asks before its command and outlives the turn unless the answer comes first.
             child, item = f"{thread}-sub", f"exec-sub-{turn}"
-            note("item/completed", threadId=thread, turnId=turn,
-                 item={"type": "collabAgentToolCall", "id": f"spawn-{turn}", "tool": "spawnAgent", "status": "completed",
-                       "senderThreadId": thread, "receiverThreadIds": [child], "prompt": "Touch x", "model": "small", "agentsStates": {}})
+            spawn = {"type": "collabAgentToolCall", "id": f"spawn-{turn}", "tool": "spawnAgent", "status": "completed",
+                     "senderThreadId": thread, "receiverThreadIds": [child], "prompt": "Touch x", "model": "small"}
+            if word != "early-subagent":
+                note("item/completed", threadId=thread, turnId=turn, item=spawn)
             active[child] = f"sub-{turn}"
             note("turn/started", threadId=child, turn={"id": f"sub-{turn}", "status": "inProgress"})
+            note("item/started", threadId=child, turnId=f"sub-{turn}",
+                 item={"type": "commandExecution", "id": item, "command": "touch x", "status": "inProgress"})
             ask = 100 + turns
             waiting[ask] = (child, f"sub-{turn}", item)
             out({"id": ask, "method": "item/commandExecution/requestApproval",
                  "params": {"threadId": child, "turnId": f"sub-{turn}", "itemId": item, "command": "/bin/zsh -lc 'touch x'"}})
-            finish(thread, turn, "spawned")
+            if word == "early-subagent":
+                note("item/completed", threadId=thread, turnId=turn, item=spawn)
+            if word != "busy-subagent":
+                finish(thread, turn, "spawned")
         elif word == "running":
             finish(thread, turn, " ".join(sorted(t for t in active if t != thread)))
-        elif word == "stray":
+        elif word in ("stray", "stray-count", "stray-bytes"):
             # Asked in a thread that belongs to no agent.
             waiting[100 + turns] = (thread, turn, None)
             out({"id": 100 + turns, "method": "item/commandExecution/requestApproval",
                  "params": {"threadId": "nobody", "turnId": "t", "itemId": "i", "command": "touch x"}})
+            if word != "stray":
+                count, size = (256, 0) if word == "stray-count" else (4, 300_000)
+                for _ in range(count):
+                    note("thread/status/changed", threadId="noise", extra="x" * size)
+                note("item/completed", threadId=thread, turnId=turn,
+                     item={"type": "collabAgentToolCall", "id": f"spawn-{turn}", "tool": "spawnAgent",
+                           "status": "completed", "receiverThreadIds": ["nobody"], "prompt": "Claim the thread"})
         elif word == "ghost":
             # Ends the turn without telling the client, as when turn/completed is still in flight.
             active.pop(thread, None)

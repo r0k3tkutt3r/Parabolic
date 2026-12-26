@@ -102,25 +102,32 @@ import Testing
         #expect(card.children.allSatisfy { !$0.isRunning })
     }
 
-    @Test func aSubagentStillAskingIsAskedAgainAfterItsAgentsTurn() throws {
-        var transcript = Transcript(), atTurnEnd: AgentStatus?, ended = false
-        for event in try CodexFixture.events("subagents/subagent-asks.jsonl", answering: false) {
-            transcript.apply(event)
-            if case .turnCompleted = event { ended = true }
-            if ended, case .approvalRequested = event { atTurnEnd = transcript.status }
-        }
-        #expect(atTurnEnd == .awaitingApproval, "the turn's end expired the card, but the subagent still waits")
-        #expect(transcript.status == .idle, "answered, the agent isn't working: only its subagent was")
+    @Test func aSubagentsApprovalIsReportedOnceAndNamesTheAsker() throws {
+        let events = try CodexFixture.events("subagents/subagent-asks.jsonl", answering: false)
+        let child = try #require(Self.subagents(events).first)
+        let approvals = events.compactMap { if case .approvalRequested(let approval) = $0 { approval } else { nil } }
+        #expect(approvals.count == 1)
+        let approval = try #require(approvals.first)
+        #expect(approval.subagent == child.id)
+        let parentEnd = try #require(events.firstIndex(where: isTurnEnd))
+        #expect(events[..<parentEnd].contains(.approvalRequested(approval)))
+        #expect(events[parentEnd...].contains(.approvalResolved(id: approval.id, decision: nil)))
+        #expect(events.filter { $0 == .status(.idle) }.count == 1)
     }
 
-    @Test func aSubagentStoppedWhileAskingAsksNoMore() throws {
-        var transcript = Transcript()
-        for event in try CodexFixture.events("subagents/subagent-asks-stopped.jsonl", answering: false) {
-            if case .turnCompleted = event { break }
-            transcript.apply(event)
+    @Test func aSubagentsQuestionNamesTheAskerAndLapsesWhenTheChildStops() throws {
+        var parser = CodexEventParser()
+        let events = try CodexFixture.lines("subagents/subagent-asks-stopped.jsonl").filter { $0.threadID != nil }.flatMap { line in
+            guard case .request(let id, "item/commandExecution/requestApproval") = line.kind else { return parser.parse(line) }
+            let thread = try #require(line.threadID)
+            let input = #"{"id":\#(id),"method":"item/tool/requestUserInput","params":{"threadId":"\#(thread)","turnId":"child-turn","questions":[{"id":"q","question":"Which file?"}]}}"#
+            return parser.parse(try #require(CodexLine(input)))
         }
-        #expect(!transcript.hasPendingApproval)
-        #expect(transcript.status == .working, "its agent works on")
+        let child = try #require(Self.subagents(events).first)
+        let question = try #require(events.compactMap { if case .questionAsked(let question) = $0 { question } else { nil } }.first)
+        #expect(question.subagent == child.id)
+        let ended = try #require(events.firstIndex { if case .subagent(let child) = $0 { child.status == .stopped } else { false } })
+        #expect(events[..<ended].contains(.questionResolved(id: question.id, answers: nil)))
     }
 
     @Test func aSubagentFromBeforeARelaunchCanWorkAgain() throws {
@@ -136,9 +143,18 @@ import Testing
 
     @Test func moreWorkForASubagentRunsTheSameOneAgain() throws {
         var parser = CodexEventParser()
-        let events = try CodexFixture.lines("subagents/subagent-resumed.jsonl").filter { $0.threadID != nil }.flatMap { parser.parse($0) }
+        let lines = try CodexFixture.lines("subagents/subagent-resumed.jsonl")
+        let work = lines.compactMap(\.item).filter { $0.givesWork && !$0.workingThreads.isEmpty }
+        let thread = try #require(work.first?.workingThreads.first)
+        let launch = try #require(work.first?.id)
+        let followUp = try #require(work.last?.id)
+        try #require(launch != followUp)
+        let events = lines.filter { $0.threadID != nil }.flatMap { parser.parse($0) }
         #expect(Self.reports(events) == ["outer running", "outer completed", "outer running", "outer completed"])
-        #expect(Transcript(replaying: events).subagents.count == 1)
+        #expect(Self.subagents(events).allSatisfy { $0.id == launch && $0.thread == thread })
+        let cards = Self.cards(Transcript(replaying: events))
+        #expect(cards.map(\.call.id) == [launch, followUp])
+        #expect(cards.map { $0.result?.output } == ["pong", "pong again"])
     }
 
     /// Built from the captured spawn: Codex 0.179.0 reports nothing for one it refuses outright.
@@ -170,11 +186,17 @@ import Testing
         let fake = try FakeCodex()
         let (a, _) = try await fake.harness()
         let (b, _) = try await fake.harness()
-        try await a.send(UserInput(text: "subagent"))
-        let asked = await collect(a.events, until: Self.isApproval)
-        guard case .approvalRequested(let approval)? = asked.last else { Issue.record("no approval"); return }
+        try await a.send(UserInput(text: "early-subagent"))
+        let asked = await collect(a.events, until: isTurnEnd)
+        let child = try #require(Self.subagents(asked).first)
+        let approval = try #require(asked.compactMap { if case .approvalRequested(let approval) = $0 { approval } else { nil } }.first)
+        #expect(approval.subagent == child.id)
         #expect(approval.summary == "touch x")
-        _ = await collect(a.events, until: isTurnEnd)
+        let nestedCall = try #require(asked.compactMap { if case .toolStarted(let call) = $0, call.parentID != nil { call } else { nil } }.first)
+        #expect(nestedCall.parentID == child.id)
+        let started = try #require(asked.firstIndex(of: .toolStarted(nestedCall)))
+        let requested = try #require(asked.firstIndex(of: .approvalRequested(approval)))
+        #expect(started < requested)
 
         try await a.respond(to: approval.id, .allowOnce)
         let rest = await collect(a.events) { if case .subagent(let s) = $0 { s.status != .running } else { false } }
@@ -202,10 +224,41 @@ import Testing
         await b.stop()
     }
 
+    @Test func stopInterruptsTheParentFirstThenTheChildOnItsOwn() async throws {
+        let fake = try FakeCodex()
+        let (owner, _) = try await fake.harness()
+        let (observer, _) = try await fake.harness()
+        func running() async throws -> String? {
+            try await observer.send(UserInput(text: "running"))
+            return turnSummaries(await collect(observer.events, until: isTurnEnd)).last?.finalText
+        }
+
+        try await owner.send(UserInput(text: "busy-subagent"))
+        _ = await collect(owner.events, until: Self.isApproval)
+        try await owner.interrupt()
+        #expect(turnSummaries(await collect(owner.events, until: isTurnEnd)).last?.interrupted == true)
+        #expect(try await running() == "thread-1-sub")
+
+        try await owner.interrupt()
+        #expect(try await running() == "")
+        await owner.stop()
+        await observer.stop()
+    }
+
     @Test func aRequestInAThreadOfNoAgentIsRefusedNotLeftWaiting() async throws {
         let (harness, _) = try await FakeCodex().harness()
         try await harness.send(UserInput(text: "stray"))
         let heard = await collect(harness.events, until: isTurnEnd)
+        #expect(turnSummaries(heard).map(\.finalText) == ["rejected"])
+        #expect(!heard.contains(where: Self.isApproval))
+        await harness.stop()
+    }
+
+    @Test(arguments: ["stray-count", "stray-bytes"])
+    func anEvictedRequestIsRejectedBeforeTheThreadIsClaimed(scenario: String) async throws {
+        let (harness, _) = try await FakeCodex().harness()
+        try await harness.send(UserInput(text: scenario))
+        let heard = await collect(harness.events) { Self.isApproval($0) || isTurnEnd($0) }
         #expect(turnSummaries(heard).map(\.finalText) == ["rejected"])
         #expect(!heard.contains(where: Self.isApproval))
         await harness.stop()

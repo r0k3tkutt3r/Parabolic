@@ -167,11 +167,24 @@ actor CodexHarness: Harness {
 
     func interrupt() async throws {
         guard let thread else { return }
-        guard let turn else {
-            interruptsPendingTurn = isTurnPending
+        if let turn {
+            _ = try await server.request("turn/interrupt", TurnParams(threadId: thread, turnId: turn), as: Empty.self)
             return
         }
-        _ = try await server.request("turn/interrupt", TurnParams(threadId: thread, turnId: turn), as: Empty.self)
+        if isTurnPending {
+            interruptsPendingTurn = true
+            return
+        }
+        var failure: (any Error)?
+        for (child, turn) in parser.subagentThreads {
+            guard let turn else { continue }
+            do {
+                _ = try await server.request("turn/interrupt", TurnParams(threadId: child, turnId: turn), as: Empty.self)
+            } catch {
+                if failure == nil { failure = error }
+            }
+        }
+        if let failure { throw failure }
     }
 
     func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {
@@ -269,21 +282,11 @@ actor CodexHarness: Harness {
 
     private func receive(_ signal: CodexAppServer.Signal) async {
         switch signal {
-        case .line(let line):
-            if let id = line.elicitation(for: allowedTools) {
-                try? await server.respond(to: id, Self.accepted)
-                return
-            }
-            let before = parser.activeTurnID
-            for event in parser.parse(line) { continuation.yield(event) }
-            if case .request(let id, let method) = line.kind, !parser.isPending(id) {
-                await server.reject(id, "Parabolic can't answer \(method) yet.")
-            }
-            switch (before, parser.activeTurnID) {
-            case (_, let started?): if turn != started { await turnStarted(started) }
-            case (let ended?, nil) where turn == ended: turn = nil
-            default: break
-            }
+        case .lines(let lines):
+            // Make the buffered child turns interruptible before publishing their arrival.
+            var events: [AgentEvent] = []
+            for line in lines { events += await receive(line) }
+            for event in events { continuation.yield(event) }
         case .exited(let reason):
             thread = nil
             turn = nil
@@ -292,5 +295,23 @@ actor CodexHarness: Harness {
             continuation.yield(.status(.error))
             continuation.finish()
         }
+    }
+
+    private func receive(_ line: CodexLine) async -> [AgentEvent] {
+        if let id = line.elicitation(for: allowedTools) {
+            try? await server.respond(to: id, Self.accepted)
+            return []
+        }
+        let before = parser.activeTurnID
+        let events = parser.parse(line)
+        if case .request(let id, let method) = line.kind, !parser.isPending(id) {
+            await server.reject(id, "Parabolic can't answer \(method) yet.")
+        }
+        switch (before, parser.activeTurnID) {
+        case (_, let started?): if turn != started { await turnStarted(started) }
+        case (let ended?, nil) where turn == ended: turn = nil
+        default: break
+        }
+        return events
     }
 }

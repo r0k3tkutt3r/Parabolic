@@ -44,14 +44,18 @@ struct CodexEventParser: Sendable {
         }
         let request: RPCID
         let form: Form
-        /// What asked the user.
-        let event: AgentEvent
+
+        func lapse(_ id: ApprovalID) -> AgentEvent {
+            form == .question ? .questionResolved(id: id, answers: nil) : .approvalResolved(id: id, decision: nil)
+        }
     }
 
     /// A subagent, whose thread reads like any other.
     private struct Child {
         var subagent: Subagent
         var parser: CodexEventParser
+        /// The call that gave this child its current work and receives its answer.
+        var answerCard: String
 
         mutating func become(_ status: Subagent.Status) -> [AgentEvent] {
             guard status != subagent.status else { return [] }
@@ -97,8 +101,14 @@ struct CodexEventParser: Sendable {
     /// The subagents' threads, each with the turn it is in.
     var subagentThreads: [(String, String?)] { children.map { ($0.key, $0.value.parser.activeTurnID) } }
 
-    private var isSubagentAsking: Bool { children.values.contains { !$0.parser.approvals.isEmpty } }
-    private var unanswered: [PendingApproval] { approvals.values.filter { !answered.contains($0.request) } }
+    private mutating func closeRequests(reportLapses: Bool) -> [AgentEvent] {
+        let lapsed = reportLapses ? approvals.compactMap { id, pending in
+            answered.contains(pending.request) ? nil : pending.lapse(id)
+        } : []
+        approvals.removeAll()
+        answered.removeAll()
+        return lapsed
+    }
 
     /// What to answer, or nil when the request is no longer pending.
     mutating func answer(_ approval: ApprovalID) -> PendingApproval? {
@@ -119,12 +129,18 @@ struct CodexEventParser: Sendable {
 
     private mutating func started(by item: ThreadItem?, caller: String?) -> [AgentEvent] {
         guard let item else { return [] }
-        return item.workingThreads.filter { $0 != thread && children[$0] == nil }.map { thread in
+        var events: [AgentEvent] = []
+        for childThread in item.workingThreads where childThread != thread {
+            if children[childThread] != nil {
+                children[childThread]?.answerCard = item.id
+                continue
+            }
             let subagent = Subagent(id: item.id, parentID: caller, title: Self.title(item),
-                                    model: item.model.flatMap { $0.isEmpty ? nil : $0 })
-            children[thread] = Child(subagent: subagent, parser: CodexEventParser(folder: folder))
-            return .subagent(subagent)
+                                    model: item.model.flatMap { $0.isEmpty ? nil : $0 }, thread: childThread)
+            children[childThread] = Child(subagent: subagent, parser: CodexEventParser(folder: folder), answerCard: item.id)
+            events.append(.subagent(subagent))
         }
+        return events
     }
 
     /// A subagent's own words stay inside it, apart from its answer; its tool calls nest under the
@@ -132,20 +148,20 @@ struct CodexEventParser: Sendable {
     /// subagents reports no failure anywhere else.
     private mutating func subagent(_ thread: String, _ line: CodexLine) -> [AgentEvent] {
         guard var child = children[thread] else { return [] }
-        let wasAsking = isSubagentAsking
-        let asked = child.parser.unanswered
         let card = child.subagent.id
         var events: [AgentEvent] = []
-        for event in child.parser.read(line) {
+        for event in child.parser.read(line, subagent: card) {
             switch event {
             case .status(.working):
                 events += child.become(.running)
             case .turnCompleted(let turn):
-                events += asked.map(Self.lapsed) + child.become(turn.interrupted ? .stopped : .completed)
-                if !turn.interrupted { events.append(.toolFinished(id: card, result: ToolResult(output: turn.finalText, isError: false))) }
+                events += child.become(turn.interrupted ? .stopped : .completed)
+                if !turn.interrupted {
+                    events.append(.toolFinished(id: child.answerCard, result: ToolResult(output: turn.finalText, isError: false)))
+                }
             case .turnFailed(let reason), .limitReached(let reason, _):
-                events += asked.map(Self.lapsed) + child.become(.failed)
-                events.append(.toolFinished(id: card, result: ToolResult(output: reason, isError: true)))
+                events += child.become(.failed)
+                events.append(.toolFinished(id: child.answerCard, result: ToolResult(output: reason, isError: true)))
             case .toolStarted(let call):
                 events.append(.toolStarted(ToolCall(id: call.id, name: call.name, inputJSON: call.inputJSON,
                                                     summary: call.summary, parentID: card)))
@@ -157,31 +173,21 @@ struct CodexEventParser: Sendable {
             }
         }
         children[thread] = child
-        // An answered request counts as the agent back at work, but between its turns it isn't.
-        if turn == nil, wasAsking, !isSubagentAsking { events.append(.status(.idle)) }
         return events
     }
 
-    private static func lapsed(_ pending: PendingApproval) -> AgentEvent {
-        switch pending.event {
-        case .questionAsked(let question): .questionResolved(id: question.id, answers: nil)
-        case .approvalRequested(let approval): .approvalResolved(id: approval.id, decision: nil)
-        default: pending.event
-        }
-    }
-
     /// The events of a line of this parser's own thread.
-    private mutating func read(_ line: CodexLine) -> [AgentEvent] {
+    private mutating func read(_ line: CodexLine, subagent: String? = nil) -> [AgentEvent] {
         guard let method = line.method else { return [] }
         if case .request(let id, _) = line.kind {
-            return request(id, method: method, line) ?? [.unknown(type: method, raw: line.raw)]
+            return request(id, method: method, line, subagent: subagent) ?? [.unknown(type: method, raw: line.raw)]
         }
         if Self.ignoredMethods.contains(method) { return [] }
-        return notification(method, line) ?? [.unknown(type: method, raw: line.raw)]
+        return notification(method, line, reportLapses: subagent != nil) ?? [.unknown(type: method, raw: line.raw)]
     }
 
     /// nil when the line isn't one this parser understands.
-    private mutating func notification(_ method: String, _ line: CodexLine) -> [AgentEvent]? {
+    private mutating func notification(_ method: String, _ line: CodexLine, reportLapses: Bool) -> [AgentEvent]? {
         switch method {
         case "turn/started":
             guard let p = line.params(TurnNotification.self) else { return nil }
@@ -189,7 +195,8 @@ struct CodexEventParser: Sendable {
             return [.status(.working)]
         case "turn/completed":
             guard let p = line.params(TurnNotification.self) else { return nil }
-            return completed(p.turn)
+            let lapsed = closeRequests(reportLapses: reportLapses)
+            return lapsed + completed(p.turn)
         case "thread/tokenUsage/updated":
             guard let p = line.params(TokenUsageNotification.self) else { return nil }
             usage = p.tokenUsage.total
@@ -198,7 +205,10 @@ struct CodexEventParser: Sendable {
         case "error":
             guard let p = line.params(ErrorNotification.self) else { return nil }
             if p.willRetry { return [] }
-            guard turn != nil else { return [Self.failed(p.error)] }
+            guard turn != nil else {
+                let lapsed = closeRequests(reportLapses: reportLapses)
+                return lapsed + [Self.failed(p.error)]
+            }
             turn?.failure = p.error
             return []
         case "thread/goal/updated":
@@ -228,7 +238,7 @@ struct CodexEventParser: Sendable {
             else { return [] }
             approvals[approval] = nil
             guard answered.remove(p.requestId) == nil else { return [] }
-            return [pending.form == .question ? .questionResolved(id: approval, answers: nil) : .approvalResolved(id: approval, decision: nil)]
+            return [pending.lapse(approval)]
         default:
             return nil
         }
@@ -237,21 +247,17 @@ struct CodexEventParser: Sendable {
     private mutating func completed(_ ended: TurnNotification.Turn) -> [AgentEvent] {
         let open = turn
         turn = nil
-        approvals.removeAll()
-        answered.removeAll()
         review = nil
         items.removeAll()
-        // The end of a turn expires what it was asking, but subagents work on and still wait for an answer.
-        let stillAsked = children.values.flatMap(\.parser.unanswered).map(\.event)
         if ended.status == "failed" {
-            return [Self.failed(ended.error ?? open?.failure), .status(.idle)] + stillAsked
+            return [Self.failed(ended.error ?? open?.failure), .status(.idle)]
         }
         let input = usage.map { $0.inputTokens - (open?.usageBefore?.inputTokens ?? 0) }
         let output = usage.map { $0.outputTokens - (open?.usageBefore?.outputTokens ?? 0) }
         let summary = TurnSummary(finalText: open?.finalText ?? "", inputTokens: input, outputTokens: output,
                                   durationMs: ended.durationMs, interrupted: ended.status == "interrupted",
                                   checkpoint: ended.id)
-        return [.turnCompleted(summary), .status(.idle)] + stillAsked
+        return [.turnCompleted(summary), .status(.idle)]
     }
 
     /// Codex reports the goal again whenever its token count moves; only a new goal or status is news.
@@ -391,7 +397,7 @@ struct CodexEventParser: Sendable {
 
     static let implementPlan = "Implement the plan."
 
-    private mutating func request(_ id: RPCID, method: String, _ line: CodexLine) -> [AgentEvent]? {
+    private mutating func request(_ id: RPCID, method: String, _ line: CodexLine, subagent: String?) -> [AgentEvent]? {
         if method == "item/tool/requestUserInput" {
             guard let p = line.params(UserInputRequest.self) else { return nil }
             // Request ids start over with each server, so the turn keeps this one unique in the log.
@@ -399,8 +405,8 @@ struct CodexEventParser: Sendable {
                 let options = (q.options ?? []).map { Question.Option(label: $0.label, detail: $0.description ?? "") }
                 return Question.Item(id: q.id, header: q.header ?? "", prompt: q.question, options: options,
                                      allowsOther: q.isOther == true || options.isEmpty)
-            })
-            approvals[question.id] = PendingApproval(request: id, form: .question, event: .questionAsked(question))
+            }, subagent: subagent)
+            approvals[question.id] = PendingApproval(request: id, form: .question)
             return [.questionAsked(question)]
         }
         var approval: Approval
@@ -439,7 +445,8 @@ struct CodexEventParser: Sendable {
             return nil
         }
         approval.grant = form.grant
-        approvals[approval.id] = PendingApproval(request: id, form: form, event: .approvalRequested(approval))
+        approval.subagent = subagent
+        approvals[approval.id] = PendingApproval(request: id, form: form)
         return [.approvalRequested(approval)]
     }
 

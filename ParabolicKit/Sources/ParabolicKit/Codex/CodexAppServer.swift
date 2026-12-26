@@ -7,7 +7,7 @@ actor CodexAppServer {
     /// What an agent's inbox receives: the lines of its thread and its subagents' in order, then
     /// possibly the server's death.
     enum Signal: Sendable {
-        case line(CodexLine)
+        case lines([CodexLine])
         case exited(String)
     }
 
@@ -52,6 +52,16 @@ actor CodexAppServer {
     private var nextID = 0
     private var pending: [RPCID: Pending] = [:]
     private var threads: [String: Inbox] = [:]
+    private struct UnclaimedLine {
+        let line: CodexLine
+        let deadline: ContinuousClock.Instant
+    }
+    private var unclaimed: [UnclaimedLine] = []
+    private var unclaimedBytes = 0
+    private var expiry: Task<Void, Never>?
+    private static let unclaimedLineLimit = 256
+    private static let unclaimedByteLimit = 1_048_576
+    private static let claimWindow: Duration = .seconds(2)
 
     init(ledger: ProcessLedger, launch: @escaping @Sendable () throws -> ChildProcess = CodexAppServer.launchCodex) {
         self.ledger = ledger
@@ -188,6 +198,7 @@ actor CodexAppServer {
             if let inbox = call.attach,
                let thread = (try? JSONDecoder().decode(RPCResponse<ThreadResult>.self, from: line.data))?.result?.thread.id {
                 threads[thread] = inbox
+                deliver(takeUnclaimed(for: [thread]), to: inbox)
             }
             call.continuation.resume(returning: line.data)
         case .notification(method: "account/rateLimits/updated"):
@@ -197,18 +208,84 @@ actor CodexAppServer {
         case .notification(method: "account/updated"):
             // Another account or plan can have other windows, which an update wouldn't clear.
             refreshLimits()
-        case .notification:
-            guard let thread = line.threadID, let inbox = threads[thread] else { return }
-            // A subagent's thread is its agent's. Codex names it before the thread's first turn starts.
-            for subagent in line.item?.workingThreads ?? [] where threads[subagent] == nil { threads[subagent] = inbox }
-            inbox.yield(.line(line))
-        case .request(let id, let method):
-            guard let thread = line.threadID, let inbox = threads[thread] else {
-                // Unanswered, the request would stall whatever turn is waiting on it.
-                reject(id, "No Parabolic agent is attached to this thread (\(method)).")
-                return
-            }
-            inbox.yield(.line(line))
+        case .notification, .request:
+            guard let thread = line.threadID else { return discard(line) }
+            guard let inbox = threads[thread] else { return holdUnclaimed(line) }
+            deliver([line], to: inbox)
+        }
+    }
+
+    private func deliver(_ lines: [CodexLine], to inbox: Inbox) {
+        guard !lines.isEmpty else { return }
+        var waiting = Array(lines.reversed())
+        var ready: [CodexLine] = []
+        while let line = waiting.popLast() {
+            ready.append(line)
+            guard let item = line.item else { continue }
+            let claims = Set(item.workingThreads.filter { threads[$0] == nil })
+            for thread in claims { threads[thread] = inbox }
+            // Send the claiming item before the child's lines, so it has a card and a parser.
+            waiting.append(contentsOf: takeUnclaimed(for: claims).reversed())
+        }
+        if case .terminated = inbox.yield(.lines(ready)) {
+            for line in ready { discard(line) }
+        }
+    }
+
+    private func takeUnclaimed(for claims: Set<String>) -> [CodexLine] {
+        guard !claims.isEmpty, !unclaimed.isEmpty else { return [] }
+        let now = ContinuousClock.now
+        var taken: [CodexLine] = []
+        var expired: [CodexLine] = []
+        unclaimed.removeAll { entry in
+            guard let thread = entry.line.threadID, claims.contains(thread) else { return false }
+            if entry.deadline <= now { expired.append(entry.line) } else { taken.append(entry.line) }
+            return true
+        }
+        for line in taken { unclaimedBytes -= line.data.count }
+        for line in expired {
+            unclaimedBytes -= line.data.count
+            discard(line)
+        }
+        return taken
+    }
+
+    private func holdUnclaimed(_ line: CodexLine) {
+        let bytes = line.data.count
+        guard bytes <= Self.unclaimedByteLimit else { return discard(line) }
+        while unclaimed.count >= Self.unclaimedLineLimit || unclaimedBytes + bytes > Self.unclaimedByteLimit {
+            dropOldestUnclaimed()
+        }
+        unclaimed.append(UnclaimedLine(line: line, deadline: ContinuousClock.now + Self.claimWindow))
+        unclaimedBytes += bytes
+        scheduleExpiry()
+    }
+
+    private func scheduleExpiry() {
+        guard expiry == nil, let deadline = unclaimed.first?.deadline else { return }
+        expiry = Task { [weak self] in
+            do { try await ContinuousClock().sleep(until: deadline) } catch { return }
+            await self?.expireUnclaimed()
+        }
+    }
+
+    private func expireUnclaimed() {
+        guard !Task.isCancelled else { return }
+        expiry = nil
+        let now = ContinuousClock.now
+        while let oldest = unclaimed.first, oldest.deadline <= now { dropOldestUnclaimed() }
+        scheduleExpiry()
+    }
+
+    private func dropOldestUnclaimed() {
+        let line = unclaimed.removeFirst().line
+        unclaimedBytes -= line.data.count
+        discard(line)
+    }
+
+    private func discard(_ line: CodexLine) {
+        if case .request(let id, let method) = line.kind {
+            reject(id, "No Parabolic agent is attached to this thread (\(method)).")
         }
     }
 
@@ -224,6 +301,10 @@ actor CodexAppServer {
         for call in pending.values { call.continuation.resume(throwing: Failure.exited(reason)) }
         pending.removeAll()
         limitReads.removeAll()
+        expiry?.cancel()
+        expiry = nil
+        unclaimed.removeAll()
+        unclaimedBytes = 0
         for inbox in threads.values {
             inbox.yield(.exited(reason))
             inbox.finish()
