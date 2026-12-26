@@ -94,6 +94,10 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     public internal(set) var wait: LimitWait?
     /// The current task has already moved to another harness.
     var hasSwitched: Bool?
+    /// The agent that started this one, or else the first to message it. Gone once either is removed or this one is cleared.
+    public internal(set) var parent: AgentID?
+    /// When its last turn started; nil before the first, and in a record saved before this was kept.
+    public internal(set) var lastActive: Date?
 
     public init(id: AgentID = AgentID(), name: String, nameSource: NameSource = .user, harness: HarnessKind, model: String,
                 workspaceID: UUID, sessionID: String? = nil, createdAt: Date = .now) {
@@ -169,6 +173,24 @@ public struct ToolResult: Hashable, Codable, Sendable {
     public let output: String
     public let isError: Bool
     public init(output: String, isError: Bool) { self.output = output; self.isError = isError }
+}
+
+/// An agent that a harness runs inside another's conversation, with no pane or record of its own.
+public struct Subagent: Identifiable, Hashable, Codable, Sendable {
+    public enum Status: String, Codable, Sendable { case running, completed, failed, stopped }
+
+    /// The tool call that started it.
+    public let id: String
+    /// The call of the subagent that started this one; nil when the agent itself did.
+    public let parentID: String?
+    public var title: String
+    /// nil until the harness names it.
+    public var model: String?
+    public var status: Status
+
+    public init(id: String, parentID: String? = nil, title: String, model: String? = nil, status: Status = .running) {
+        self.id = id; self.parentID = parentID; self.title = title; self.model = model; self.status = status
+    }
 }
 
 public struct ApprovalID: Hashable, Codable, Sendable {
@@ -340,6 +362,9 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     case toolOutput(id: String, chunk: String)
     case toolFinished(id: String, result: ToolResult)
     case fileChange(id: String, path: String, diff: String?)
+    /// A subagent as it now stands, each time that changes. Its call can have returned long before it
+    /// finishes, and it can outlive the turn that started it.
+    case subagent(Subagent)
     case approvalRequested(Approval)
     /// The user's answer, or nil when the request lapsed unanswered (the turn ended, the harness withdrew it).
     case approvalResolved(id: ApprovalID, decision: ApprovalDecision?)

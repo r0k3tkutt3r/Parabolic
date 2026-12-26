@@ -101,6 +101,8 @@ public struct Transcript: Sendable {
     /// The agent's checklist as it last reported it.
     public private(set) var todos: [TodoItem] = []
     public private(set) var contextUsage: ContextUsage?
+    /// Every subagent of the conversation, in the order they started.
+    public private(set) var subagents: [Subagent] = []
     /// Row position by row id, so deltas and tool updates land on their row in O(1).
     private var positions: [String: Int] = [:]
     /// The top-level row a subagent's call is nested in, by the call's id.
@@ -172,6 +174,8 @@ public struct Transcript: Sendable {
             card.state = decision.map(PlanCard.State.decided) ?? .expired
             upsert(.plan(card))
             if status == .awaitingApproval && !hasPendingApproval { status = .working }
+        case .subagent(let subagent):
+            if let i = subagents.firstIndex(where: { $0.id == subagent.id }) { subagents[i] = subagent } else { subagents.append(subagent) }
         case .todos(let list):
             todos = list
         case .contextUsage(let usage):

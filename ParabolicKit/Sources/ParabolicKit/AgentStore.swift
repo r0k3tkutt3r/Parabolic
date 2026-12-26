@@ -535,6 +535,15 @@ public final class AgentStore {
     public let drafts = DraftStore()
     /// What the sidebar's list is narrowed to. Memory only.
     public var sidebarFilter = AgentFilter()
+    /// The agent tree covers the panes. Memory only.
+    public internal(set) var isTreeOpen = false {
+        didSet {
+            // Under the tree the focused agent was out of sight.
+            if !isTreeOpen, let focused = layout.focusedAgent { session(focused)?.hasUnseenResult = false }
+        }
+    }
+    /// Messages now on their way along the tree's lines, oldest first. Memory only.
+    public internal(set) var treePulses: [AgentTreePulse] = []
     /// The agent whose removal the window is asking about.
     public var pendingRemoval: AgentID?
     /// What the right-hand panel was last asked to show; nil while it's closed. See `shownPanel`.
@@ -908,7 +917,7 @@ public final class AgentStore {
                      log: EventLog(url: sessionsDir.appending(path: "\(record.id).jsonl")),
                      makeHarness: makeHarness,
                      recordChanged: { [weak self] in self?.save() },
-                     isFocused: { [weak self] in self?.layout.focusedAgent == $0 },
+                     isFocused: { [weak self] in self?.isTreeOpen == false && self?.layout.focusedAgent == $0 },
                      alert: { [weak self] in self?.onAlert?($0) },
                      bridge: { [weak self] in self?.bridgeAccess(for: $0) },
                      turnFinished: { [weak self] in self?.sendOn($1, of: $0) },

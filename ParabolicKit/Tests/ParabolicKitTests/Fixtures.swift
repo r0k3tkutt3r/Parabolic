@@ -22,6 +22,7 @@ enum Fixture {
 func label(_ event: AgentEvent) -> String {
     switch event {
     case .sessionStarted(let ref, let model): "session \(ref.id) \(model)"
+    case .subagent(let subagent): "subagent \(subagent.title) \(subagent.model ?? "-") \(subagent.status)"
     case .userMessage(_, let text, let attachments): "user \(text)" + (attachments ?? []).map { " +\($0.url.lastPathComponent)" }.joined()
     case .assistantDelta(let id, _): "delta \(id)"
     case .assistantMessage(let id, let text): "message \(id) \(text)"
