@@ -41,6 +41,15 @@ enum AgentTreeSamples {
 
     static let all = [deep, small]
 
+    /// 61 dots: more than any window shows at once.
+    static let wide = AgentTree(root: agent("Orchestrator", "claude-opus-5-6", .claude, .working, "Waiting for its workers…", (1...12).map { worker in
+        AgentTreeNode(id: .subagent(owner: id("Orchestrator"), call: "worker \(worker)"), name: "Check module \(worker)",
+                      model: ["sonnet", "gpt-5.6-luna", "claude-haiku-5-5"][worker % 3], harness: worker % 3 == 1 ? .codex : .claude,
+                      status: AgentTreeNode.Status.allCases[worker % 5], statusText: "Working…", children: (1...4).map {
+            subagent("Read file \($0) of module \(worker)", of: "Orchestrator", "claude-haiku-5-5", $0 == 4 ? .working : .finished, "Finished")
+        })
+    }), project: "Parabolic")
+
     /// Down a line, up a line, and between two dots with no line.
     static let pulses = [
         AgentTreePulse(from: .agent(id("Orchestrator")), to: .agent(id("Parser"))),
