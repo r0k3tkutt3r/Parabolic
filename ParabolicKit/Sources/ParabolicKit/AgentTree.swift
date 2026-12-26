@@ -135,7 +135,7 @@ extension AgentTree.Member {
     }
 
     /// The dots for the subagents the agent started itself, each with its own below it.
-    var subagentNodes: [AgentTreeNode] {
+    private var subagentNodes: [AgentTreeNode] {
         let positions = Dictionary(subagents.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         let forest = Forest(parents: subagents.map { $0.parentID.flatMap { positions[$0] } })
 

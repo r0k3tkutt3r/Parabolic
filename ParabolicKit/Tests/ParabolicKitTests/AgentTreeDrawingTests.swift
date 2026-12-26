@@ -159,11 +159,35 @@ import Testing
 
     // MARK: Words
 
+    @Test func rightGoesToTheChildBesideTheDotNotTheFirst() {
+        let layout = AgentTreeLayout([AgentTree(root: node("a", [node("top"), node("middle"), node("bottom")]), project: "one")], metrics: roomy)
+        #expect(layout.dot(.right, of: id("a"))?.id == id("middle"))
+    }
+
+    /// A subagent of an earlier task folds in the moment it finishes, as its result sets off.
+    @Test func aResultWhoseDotHasFoldedLeavesFromTheFoldedOne() {
+        func fold(under parent: String?) -> AgentTreeNode {
+            AgentTreeNode(id: .earlier(owner: Self.owner, parent: parent), name: "+1", model: nil, harness: .claude, status: .idle, statusText: "")
+        }
+        let layout = AgentTreeLayout([AgentTree(root: node("a", [node("b", [fold(under: "b")]), fold(under: nil)]), project: "one")], metrics: roomy)
+        let toRoot = AgentTreePulse(from: id("gone"), to: id("a")), toChild = AgentTreePulse(from: id("gone"), to: id("b"))
+        let routes = layout.routes(for: [toRoot, toChild])
+        #expect(routes.map(\.from.id) == [.earlier(owner: Self.owner, parent: nil), .earlier(owner: Self.owner, parent: "b")])
+        #expect(routes.map(\.followsLine) == [true, true])
+        // Another agent's, or one with nothing folded beside it, is really gone.
+        #expect(layout.routes(for: [AgentTreePulse(from: .subagent(owner: AgentID(), call: "gone"), to: id("a")),
+                                    AgentTreePulse(from: .agent(AgentID()), to: id("a"))]).isEmpty)
+    }
+
+    @Test func eachStatusHasTheThemesOwnColor() {
+        #expect(AgentTreeNode.Status.allCases.map(\.colorToken) == [.statusIdle, .statusWorking, .statusAwaiting, .statusFinished, .statusError])
+    }
+
     @Test func aDotSaysItsNameModelStatusAndWhoStartedIt() throws {
         let fold = AgentTreeNode(id: .earlier(owner: Self.owner, parent: nil), name: "+3", model: nil, harness: .claude, status: .idle,
                                  statusText: "3 earlier subagents")
         let layout = AgentTreeLayout([AgentTree(root: node("a", [node("b", model: nil), fold]), project: "one")], metrics: roomy)
         #expect(layout.dots.map(layout.spokenLabel) == [
-            "a, \(ModelFamily.label(for: "opus")), Working…", "b, Working…, started by a", "3 earlier subagents, started by a"])
+            "a, Opus, Working…", "b, Working…, started by a", "3 earlier subagents, started by a"])
     }
 }

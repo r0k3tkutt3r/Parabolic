@@ -227,8 +227,7 @@ import Testing
         store.onAlert = { alerts.append($0) }
 
         for event in [AgentEvent.status(.working), .subagent(child), .approvalRequested(approval), .questionAsked(question),
-                      .turnCompleted(TurnSummary(finalText: "done")), .status(.idle),
-                      .approvalRequested(approval), .questionAsked(question)] {
+                      .turnCompleted(TurnSummary(finalText: "done")), .status(.idle)] {
             agent.ingest(event)
         }
         #expect(agent.status == .awaitingApproval)

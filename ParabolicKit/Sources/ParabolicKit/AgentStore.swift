@@ -362,6 +362,8 @@ public final class AgentSession: Identifiable {
         dropConnection()
         held = nil
         ingest(.rewound(toItem: userItemID))
+        // One that finished after the cut is back as it was before, but its harness has gone.
+        stopSubagents()
         return text
     }
 
@@ -523,7 +525,6 @@ public final class AgentSession: Identifiable {
     }
 
     func ingest(_ event: AgentEvent, notify: Bool = true) {
-        guard !transcript.alreadyReportedChildRequest(event) else { return }
         switch event {
         case .turnCompleted, .turnFailed:
             transcript.unfinishedMessages.forEach { ingest($0) }
@@ -582,7 +583,7 @@ public final class AgentStore {
         }
     }
     /// Messages now on their way along the tree's lines, oldest first. Memory only.
-    var liveTreePulses: [LiveTreePulse] = []
+    public internal(set) var treePulses: [AgentTreePulse] = []
     /// The agent whose removal the window is asking about.
     public var pendingRemoval: AgentID?
     /// What the right-hand panel was last asked to show; nil while it's closed. See `shownPanel`.

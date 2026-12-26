@@ -46,40 +46,13 @@ extension AgentStore {
         }
     }
 
-    struct LiveTreePulse {
-        let pulse: AgentTreePulse
-        /// The actual subagent whose result a folded dot is showing.
-        let foldedCall: String?
-    }
-
-    public var treePulses: [AgentTreePulse] {
-        liveTreePulses.compactMap { live in
-            if let call = live.foldedCall {
-                guard session(live.pulse.from.owner)?.transcript.subagents.contains(where: { $0.id == call }) == true else { return nil }
-            }
-            return live.pulse
-        }
-    }
-
     /// Shows one pulse for `AgentTreePulse.lifetime`.
     func pulse(from: AgentTreeNode.ID, to: AgentTreeNode.ID) {
         let pulse = AgentTreePulse(from: from, to: to)
-        var live = LiveTreePulse(pulse: pulse, foldedCall: nil)
-        if case .subagent(let owner, let call) = from, let session = session(owner),
-           let child = session.transcript.subagents.first(where: { $0.id == call }), child.status != .running {
-            let parent = child.parentID.map { AgentTreeNode.ID.subagent(owner: owner, call: $0) } ?? .agent(owner)
-            if to == parent {
-                let member = AgentTree.Member(record: session.record, subagents: session.transcript.subagents,
-                                              earlier: session.transcript.earlierSubagents)
-                if let routed = member.visibleReturn(pulse, from: child), routed.from != from {
-                    live = LiveTreePulse(pulse: routed, foldedCall: call)
-                }
-            }
-        }
-        liveTreePulses.append(live)
+        treePulses.append(pulse)
         Task { [weak self] in
             try? await Task.sleep(for: AgentTreePulse.lifetime)
-            self?.liveTreePulses.removeAll { $0.pulse.id == pulse.id }
+            self?.treePulses.removeAll { $0.id == pulse.id }
         }
     }
 }

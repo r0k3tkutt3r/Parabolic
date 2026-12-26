@@ -272,6 +272,15 @@ private struct Hop: Equatable {
         await eventuallyLong({ team.store.treePulses.isEmpty }, "it expires")
     }
 
+    @Test func aPulseThatExpiresLeavesTheOthers() async throws {
+        let team = try Team()
+        let first = team.agent(), second = team.agent()
+        team.store.pulse(from: .agent(first.id), to: .agent(second.id))
+        try await Task.sleep(for: AgentTreePulse.lifetime / 2)
+        team.store.pulse(from: .agent(second.id), to: .agent(first.id))
+        await eventuallyLong({ team.store.treePulses.map(\.from) == [.agent(second.id)] }, "only the later one is left")
+    }
+
     @Test func anAgentRemembersWhenItsLastTurnStarted() async throws {
         let team = try Team()
         let agent = team.agent()
@@ -350,6 +359,23 @@ private struct Hop: Equatable {
         #expect(states(agent) == (end == .clear || end == .rewind ? [] : [.completed, .stopped]))
         #expect(team.pulses.hops == before)
         await agent.disconnect()
+    }
+
+    /// Its end came after the cut, and the process that ran it is gone.
+    @Test func rewindingLeavesNoSubagentRunning() async throws {
+        let team = try Team()
+        let agent = team.agent()
+        let harness = try await team.harness(of: agent)
+        harness.report(.subagent(Subagent(id: "call", title: "Look around")))
+        await eventually({ states(agent) == [.running] }, "it's running")
+        agent.send("two")
+        await eventually({ agent.status == .idle && agent.transcript.items.count > 4 }, "the next turn ends")
+        harness.report(.subagent(Subagent(id: "call", title: "Look around", status: .completed)))
+        await eventually({ states(agent) == [.completed] }, "it finishes")
+        let message = try #require(agent.transcript.items.last { if case .user = $0 { true } else { false } })
+        #expect(agent.rewind(to: message.id) == "two")
+        #expect(states(agent) == [.stopped])
+        #expect(states(try #require(team.relaunched().session(agent.id))) == [.stopped])
     }
 
     @Test func aSubagentCutShortByQuittingIsStoppedOnTheNextLaunch() async throws {

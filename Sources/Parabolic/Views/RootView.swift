@@ -14,6 +14,7 @@ struct RootView: View {
     /// The panes are too wide for the side panel to sit beside them. It stays asked for and returns with room.
     @State private var panelYields = false
     @State private var explainsPanel = false
+    @State private var treeMoved = Date.distantPast
 
     /// The panes and the side panel together. Measured from outside them, so hiding the panel can't change it.
     private var detailWidth: CGFloat {
@@ -89,6 +90,7 @@ struct RootView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .onChange(of: detailWidth) { fitSidePanel() }
         .onChange(of: store.layout) { fitSidePanel() }
+        .onChange(of: store.isTreeOpen) { treeMoved = .now }
         // Asked for while there's no room, by the button, a menu or a change card: say so.
         .onChange(of: store.shownPanel) { old, new in explainsPanel = old == nil && new != nil && panelYields }
         .environment(\.requestRename, RenameRequest { startRename($0) })
@@ -132,7 +134,8 @@ struct RootView: View {
     private func sidePanelMoved(isPresented: Bool) {
         // Already on screen, and the window widens for it when it can.
         if isPresented, !store.isTreeOpen { panelYields = false }
-        store.sidePanelColumnMoved(isPresented: isPresented, yields: panelYields)
+        // The column says it has hidden only once it's out of sight, which can be after a quick look at the tree.
+        store.sidePanelColumnMoved(isPresented: isPresented, yields: panelYields || treeMoved.timeIntervalSinceNow > -1)
     }
 
     private func fitSidePanel() {

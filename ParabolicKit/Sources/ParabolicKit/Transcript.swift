@@ -364,19 +364,8 @@ public struct Transcript: Sendable {
 
     private var hasTurnRequest: Bool { pendingRequests.contains { $0.subagent == nil } }
 
-    func alreadyReportedChildRequest(_ event: AgentEvent) -> Bool {
-        switch event {
-        case .approvalRequested(let approval) where approval.subagent != nil:
-            positions["approval-\(approval.id.raw)"] != nil
-        case .questionAsked(let question) where question.subagent != nil:
-            positions["question-\(question.id.raw)"] != nil
-        default: false
-        }
-    }
-
     private mutating func openRequest(_ item: TranscriptItem, subagent: String?) {
         if subagent != nil {
-            guard positions[item.id] == nil else { return }
             childRequests.insert(item.id)
         } else {
             turnStatus = .awaitingApproval
@@ -429,7 +418,6 @@ public struct Transcript: Sendable {
             }
         }
     }
-
 }
 
 extension ToolCard {

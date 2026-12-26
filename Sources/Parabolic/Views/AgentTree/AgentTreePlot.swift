@@ -123,7 +123,7 @@ struct AgentTreePlot: View {
     }
 
     private var titles: some View {
-        let roots = Dictionary(layout.dots.filter { $0.parent == nil }.map { ($0.id, $0.center.x) }) { first, _ in first }
+        let roots = Dictionary(layout.dots.enumerated().filter { $1.parent == nil }.map { ($1.id, (index: $0, x: $1.center.x)) }) { first, _ in first }
         return AtPoints(size: layout.size) {
             ForEach(layout.regions) { region in
                 Text(region.project)
@@ -131,7 +131,9 @@ struct AgentTreePlot: View {
                     .foregroundStyle(theme[.textSecondary])
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
-                    .layoutValue(key: PointKey.self, value: CGPoint(x: (roots[region.id] ?? 0) - style.radius(region.id), y: region.frame.minY + 6))
+                    // Read just before its root.
+                    .accessibilitySortPriority(Double(layout.dots.count - (roots[region.id]?.index ?? 0)) + 0.5)
+                    .layoutValue(key: PointKey.self, value: CGPoint(x: (roots[region.id]?.x ?? 0) - style.radius(region.id), y: region.frame.minY + 6))
                     .transition(.opacity)
             }
         }

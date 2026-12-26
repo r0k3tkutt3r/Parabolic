@@ -22,6 +22,20 @@ import Testing
         #expect(AgentStore(root: root, makeHarness: FakeHarnesses().make).session(second.id)?.record.parent == first.id)
     }
 
+    /// As version 0.1.2 wrote it.
+    @Test func aWorkspaceFileFromBeforeTheTreeLoads() throws {
+        let root = try temporaryRoot(), workspace = UUID(), agent = UUID()
+        try Data("""
+        {"agents": [{"createdAt": 788000000, "harness": "claude", "id": {"raw": "\(agent)"}, "model": "haiku", "name": "Claude 1",
+          "nameSource": "automatic", "sessionID": "s", "workspaceID": "\(workspace)"}], "chains": [],
+         "workspaces": [{"folder": "file:///tmp/", "id": "\(workspace)"}]}
+        """.utf8).write(to: root.appending(path: "workspaces.json"))
+        let store = AgentStore(root: root, makeHarness: FakeHarnesses().make)
+        let record = try #require(store.sessions.first?.record)
+        #expect(record.id == AgentID(agent) && record.sessionID == "s")
+        #expect(record.parent == nil && record.lastActive == nil)
+    }
+
     @Test func aSubagentIsSavedAndItsLatestStateWins() throws {
         let log = EventLog(url: try temporaryRoot().appending(path: "log.jsonl"))
         var subagent = Subagent(id: "call", title: "Look around")

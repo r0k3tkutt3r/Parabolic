@@ -156,6 +156,20 @@ import Testing
         ]) == [Subagent(id: "c", title: "Subagent")])
     }
 
+    @Test func aTaskWithoutADescriptionIsCalledByItsType() {
+        #expect(reports([
+            #"{"type":"system","subtype":"task_started","task_id":"t","tool_use_id":"c","task_type":"local_agent","subagent_type":"reviewer"}"#,
+        ]).map(\.title) == ["reviewer"])
+    }
+
+    @Test func theModelASubagentRunsOnOutranksTheOneItsLaunchNamed() {
+        #expect(reports([
+            #"{"type":"system","subtype":"task_started","task_id":"t","tool_use_id":"c","task_type":"local_agent","description":"Look"}"#,
+            #"{"type":"assistant","parent_tool_use_id":"c","message":{"model":"claude-haiku-5-5","content":[]}}"#,
+            #"{"type":"user","message":{"content":[]},"tool_use_result":{"agentId":"t","resolvedModel":"claude-opus-5-6"}}"#,
+        ]).map(\.model) == [nil, "claude-haiku-5-5"])
+    }
+
     /// The parity test reads only the folder above.
     @Test func theSubagentCapturesParseWithoutUnknownEvents() throws {
         for name in ["background-bash", "failed", "nested", "resumed", "resumed-later", "stopped"] {
