@@ -31,6 +31,8 @@ public struct PaneLayout: Codable, Equatable, Sendable {
         /// A shell in an agent's folder.
         case terminal(AgentID)
 
+        public var isNewChat: Bool { if case .newChat = self { true } else { false } }
+
         /// The agent that has to exist for this to be shown.
         var agent: AgentID? {
             switch self {

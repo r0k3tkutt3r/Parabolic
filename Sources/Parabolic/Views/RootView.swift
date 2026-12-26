@@ -52,9 +52,10 @@ struct RootView: View {
             // content past its edges. So neither the panes nor the panel has a say in the least height.
             .frame(minHeight: 0, maxHeight: .infinity)
             .background { theme[isSplit ? .sidebar : .surface].ignoresSafeArea() }
-            // The toolbar's own grey would sit beside the pane's color.
+            // The toolbar's own grey would sit beside the pane's color. A lone pane shows through instead: a new
+            // chat's art runs on under it.
             .toolbarBackground(theme[isSplit ? .sidebar : .surface], for: .windowToolbar)
-            .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+            .toolbarBackgroundVisibility(isSplit ? .visible : .hidden, for: .windowToolbar)
             .inspector(isPresented: Binding(get: { store.shownPanel != nil && !panelYields }, set: sidePanelMoved)) {
                 SidePanelView()
                     .frame(minHeight: 0, maxHeight: .infinity)

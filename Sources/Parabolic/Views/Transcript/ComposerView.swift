@@ -25,7 +25,11 @@ struct ComposerView: View {
     var onSwitchHarness: (() -> Void)?
     /// What ⇧⇥ goes to.
     var onBacktab: (() -> Void)?
+    /// What ↑ (-1) and ↓ (1) go to from an empty box.
+    var onArrow: ((Int) -> Void)?
     var folder: URL?
+    /// Lets a little of what is behind the box through.
+    var isOverArt = false
     let onSend: (String, [Attachment]) -> ComposerRequest?
     let onStop: () -> Void
 
@@ -189,7 +193,8 @@ struct ComposerView: View {
                              maxHeight: max(32, min(220, paneHeight * (attachments.isEmpty ? 0.3 : 0.2))),
                              font: type.transcript.nsFont(monospaced: false),
                              textColor: NSColor(theme[.textPrimary]), returnSends: sendKey == .returnKey,
-                             onSend: send, onBacktab: onBacktab, reviewRequest: attachments.isEmpty ? reviewRequest : nil,
+                             onSend: send, onBacktab: onBacktab, onArrow: onArrow,
+                             reviewRequest: attachments.isEmpty ? reviewRequest : nil,
                              onSuggestionKey: selection.map { index in { press($0, in: suggestions, at: index) } },
                              onAttach: attach, onFileDrag: { isTextDropTarget = $0 },
                              onCaret: { draft.caret = $0 }, caretRequest: draft.caretRequest,
@@ -244,7 +249,10 @@ struct ComposerView: View {
             .animation(motion.ease, value: attachments)
             .background {
                 let glows = isTyping && windowIsActive && highlights.glows
-                shape.fill(theme[.composer])
+                let isGlass = isOverArt && glass != .solid && !reducesTransparency && contrast != .increased
+                // Under the words rather than around them, where the glass would dim them.
+                shape.fill(theme[.composer].opacity(isGlass ? 0.72 : 1))
+                    .background { if isGlass { Color.clear.glassEffect(.regular, in: shape) } }
                     .shadow(color: theme[.accent].opacity(glows ? 0.25 : 0), radius: 12)
                     .animation(motion.ease, value: glows)
             }

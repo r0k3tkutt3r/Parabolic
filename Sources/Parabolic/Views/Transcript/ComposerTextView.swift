@@ -24,6 +24,8 @@ enum SuggestionKey {
 final class SendingTextView: NSTextView {
     var onSend: (() -> Void)?
     var onBacktab: (() -> Void)?
+    /// Takes ↑ (-1) and ↓ (1) from an empty box, where they have nowhere to go.
+    var onArrow: ((Int) -> Void)?
     var onAttach: (([URL]) -> Bool)?
     var onFileDrag: ((Bool) -> Void)?
     var onWidthChange: (() -> Void)?
@@ -68,6 +70,8 @@ final class SendingTextView: NSTextView {
     override func keyDown(with event: NSEvent) {
         if let onSuggestionKey, !hasMarkedText(), let key = SuggestionKey(event) {
             onSuggestionKey(key)
+        } else if let onArrow, string.isEmpty, !hasMarkedText(), let step = arrowStep(event) {
+            onArrow(step)
         } else {
             switch returnAction(for: event) {
             case .send: onSend?()
@@ -75,6 +79,15 @@ final class SendingTextView: NSTextView {
             case .reviewRequest: if !event.isARepeat { reviewRequest?() }
             case .leaveToTextView, nil: super.keyDown(with: event)
             }
+        }
+    }
+
+    /// nil for any key but a plain ↑ or ↓.
+    private func arrowStep(_ event: NSEvent) -> Int? {
+        switch SuggestionKey(event) {
+        case .up: -1
+        case .down: 1
+        default: nil
         }
     }
 
@@ -152,6 +165,7 @@ struct ComposerTextView: NSViewRepresentable {
     let returnSends: Bool
     let onSend: () -> Void
     var onBacktab: (() -> Void)?
+    var onArrow: ((Int) -> Void)?
     let reviewRequest: (() -> Void)?
     var onSuggestionKey: ((SuggestionKey) -> Void)?
     let onAttach: ([URL]) -> Bool
@@ -177,6 +191,7 @@ struct ComposerTextView: NSViewRepresentable {
         let textView = SendingTextView(frame: .zero)
         textView.onSend = onSend
         textView.onBacktab = onBacktab
+        textView.onArrow = onArrow
         textView.onAttach = onAttach
         textView.onFileDrag = onFileDrag
         textView.reviewRequest = reviewRequest
@@ -229,6 +244,7 @@ struct ComposerTextView: NSViewRepresentable {
         guard let textView = scrollView.documentView as? SendingTextView else { return }
         textView.onSend = onSend
         textView.onBacktab = onBacktab
+        textView.onArrow = onArrow
         textView.onAttach = onAttach
         textView.onFileDrag = onFileDrag
         textView.reviewRequest = reviewRequest

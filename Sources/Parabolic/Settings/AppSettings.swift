@@ -125,7 +125,11 @@ struct ChromeFonts: Equatable {
     }
 
     var name: Font { .system(size: 13 + step, weight: .medium) }
-    var pageTitle: Font { .system(size: 24 + step, weight: .semibold) }
+    /// The first run's one line, and the projects a new chat can start in.
+    func welcome(isCompact: Bool) -> Font { .system(size: (isCompact ? 24 : 34) + step, weight: .semibold) }
+    func projectName(isCompact: Bool, isChosen: Bool) -> Font {
+        .system(size: (isCompact ? 18 : 23) + step, weight: isChosen ? .semibold : .regular)
+    }
     var groupTitle: Font { .system(size: 13 + step, weight: .semibold) }
     var settingsHeading: Font { .system(size: 15 + step, weight: .semibold) }
     var settingTitle: Font { .system(size: 13 + step) }
@@ -139,6 +143,8 @@ struct ChromeFonts: Equatable {
 struct Motion: Equatable {
     var reduced = false
     var spring: Animation? { reduced ? nil : .spring(response: 0.35, dampingFraction: 0.85) }
+    /// The opening page giving way to the agent it started: long enough to see the ball leave.
+    var launch: Animation? { reduced ? nil : .easeIn(duration: 0.4) }
 }
 
 extension EnvironmentValues {

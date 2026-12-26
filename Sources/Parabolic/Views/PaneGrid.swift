@@ -8,6 +8,8 @@ extension EnvironmentValues {
     @Entry var isFocusedPane = true
     /// The height of the pane's content, so what floats over it or sits under it can fit.
     @Entry var paneHeight = CGFloat.infinity
+    /// How far a lone pane's page may run on above its top, under the toolbar.
+    @Entry var toolbarOverlap: CGFloat = 0
 }
 
 /// The coordinate space of a pane's content.
@@ -67,6 +69,7 @@ struct PaneGrid: View {
         GeometryReader { proxy in
             let shown = dragged(in: proxy.size)
             let arrangement = shown.arrangement(in: proxy.size)
+            let toolbarOverlap = shown.panes.count > 1 ? 0 : proxy.safeAreaInsets.top
             ZStack(alignment: .topLeading) {
                 PaneFrames(layout: shown) {
                     ForEach(shown.panes) { pane in
@@ -84,7 +87,8 @@ struct PaneGrid: View {
             }
             .coordinateSpace(.named(Self.space))
             // A pane leaving by the left edge would otherwise cross the sidebar.
-            .clipped()
+            .clipShape(PaneShape(topOverlap: toolbarOverlap))
+            .environment(\.toolbarOverlap, toolbarOverlap)
         }
     }
 
@@ -159,6 +163,17 @@ private struct DividerHandle: View {
     }
 }
 
+/// A pane's outline, reaching above its top by `topOverlap`.
+private nonisolated struct PaneShape: Shape {
+    var radius: CGFloat = 0
+    let topOverlap: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .path(in: CGRect(x: rect.minX, y: rect.minY - topOverlap, width: rect.width, height: rect.height + topOverlap))
+    }
+}
+
 private nonisolated struct PaneKey: LayoutValueKey {
     static let defaultValue: UUID? = nil
 }
@@ -194,9 +209,13 @@ private struct PaneView: View {
     @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
     @Environment(\.motion) private var motion
+    @Environment(\.toolbarOverlap) private var toolbarOverlap
 
     private var isFocused: Bool { store.layout.focusedID == pane.id }
     private var session: AgentSession? { pane.agent.flatMap(store.session) }
+    private var isNewChat: Bool { pane.content.isNewChat }
+    /// The new chat here is giving way to the agent it just started.
+    @State private var startsAgent = false
     @State private var contentHeight = CGFloat.infinity
 
     var body: some View {
@@ -206,16 +225,19 @@ private struct PaneView: View {
             // Stacked, so the outgoing and incoming content cross-fade in place.
             ZStack {
                 content
+                    .clipShape(PaneShape(topOverlap: isNewChat ? toolbarOverlap : 0))
                     // Not the whole pane: switching to raw output keeps the transcript's place and the draft.
                     .id(PaneIdentity(pane: pane.id, content: pane.content))
                     .transition(.opacity)
+                    // On its way out, the opening page fades over the agent it started.
+                    .zIndex(isNewChat ? 1 : 0)
             }
-            .animation(motion.ease, value: pane.content)
+            .animation(startsAgent ? motion.launch : motion.ease, value: pane.content)
+            .onChange(of: pane.content) { startsAgent = false }
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .coordinateSpace(.named(paneSpace))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             .environment(\.paneHeight, contentHeight)
-            .clipped()
         }
         // Final size at once, so text wraps once and a transcript's scroll to its end isn't cut short.
         .frame(width: size.width, height: size.height)
@@ -224,7 +246,7 @@ private struct PaneView: View {
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .environment(\.isFocusedPane, isFocused)
         .background(theme[.surface])
-        .clipShape(shape)
+        .clipShape(PaneShape(radius: isSplit ? 10 : 0, topOverlap: toolbarOverlap))
         // The outline means focus and nothing else; what wants attention says so in the header. It
         // animates on its own: an animation on the whole pane would also animate the transcript's
         // scroll to its last row, which then stops short of the end.
@@ -252,7 +274,10 @@ private struct PaneView: View {
                 theme[.surface]
             }
         case .newChat(let folder):
-            NewChatView(pane: pane.id, initialFolder: folder) { id in store.arrange { $0.set(.agent(id), in: pane.id) } }
+            NewChatView(pane: pane.id, initialFolder: folder) { id in
+                startsAgent = true
+                store.arrange { $0.set(.agent(id), in: pane.id) }
+            }
         case .diff(let folder):
             DiffPane(folder: folder)
         case .browser(let agent):

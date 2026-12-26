@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 import ParabolicKit
 
-/// A new chat before it has an agent: pick the project in the middle, the harness and model under
-/// the message box. Sending creates the agent and sends the first message.
+/// A new chat before it has an agent: pick the project beside the glass, the harness and model under the
+/// message box. Sending creates the agent and sends the first message.
 struct NewChatView: View {
     /// The pane it's in, which its unsent draft and picks belong to until there's an agent.
     let pane: UUID
@@ -15,37 +15,72 @@ struct NewChatView: View {
     @Environment(CommandLibrary.self) private var commands
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
+    @Environment(\.toolbarOverlap) private var toolbarOverlap
     @FocusState private var isPickerFocused: Bool
+    @State private var entryStep = 0
+    @State private var launcher = GlassLauncher()
     /// The store drops the draft as the pane closes, while this is still on its way out.
     @State private var held: DraftBox?
 
+    /// What it sent with, which it goes on showing while it fades out.
+    @State private var sent: NewChatPicks?
+
     private var draft: DraftBox { held ?? store.drafts.box(for: .newChat(pane: pane)) }
-    private var harness: HarnessKind { draft.picks.harness ?? settings.defaultHarness }
-    private var folder: URL? { draft.picks.folder }
-    private var mode: PermissionMode { draft.picks.mode ?? settings.defaultMode(for: harness) }
+    private var picks: NewChatPicks { sent ?? draft.picks }
+    private var harness: HarnessKind { picks.harness ?? settings.defaultHarness }
+    private var folder: URL? { picks.folder }
+    private var mode: PermissionMode { picks.mode ?? settings.defaultMode(for: harness) }
 
     /// The picked one, else the Settings default, else the harness's own default once its list loads.
     private var model: String {
-        if let picked = draft.picks.model { return picked }
+        if let picked = picks.model { return picked }
         let listed = ModelCatalog.shared.options(for: harness)
         return settings.defaultModel(for: harness) ?? (listed.first(where: \.isDefault) ?? listed.first)?.id ?? ""
     }
 
     private var readiness: NewChatReadiness {
-        NewChatReadiness(folder: folder, lostFolder: draft.picks.lostFolder, harness: harness,
+        NewChatReadiness(folder: folder, lostFolder: picks.lostFolder, harness: harness,
                          models: ModelCatalog.shared.availability(for: harness), model: model)
     }
 
     var body: some View {
-        let readiness = readiness
-        VStack(spacing: 0) {
-            // A split or short pane drops the mark, then scrolls, so the message box stays in view.
-            ViewThatFits(in: .vertical) {
-                page(readiness, showsMark: store.layout.panes.count == 1).padding(24)
-                page(readiness, showsMark: false).padding(12)
-                ScrollView { page(readiness, showsMark: false).padding(12) }
+        GeometryReader { proxy in
+            let layout = OpeningLayout(size: CGSize(width: proxy.size.width, height: proxy.size.height + toolbarOverlap))
+            ZStack(alignment: .topLeading) {
+                if let glass = layout.glass {
+                    GlassStage(glass: glass, chosen: folder, launcher: launcher)
+                        .padding(.top, -toolbarOverlap)
+                        .accessibilityHidden(true)
+                }
+                if layout.listTop > 0 {
+                    // Quiets the glass's shadow, which falls behind the names.
+                    LinearGradient(colors: [theme[.surface].opacity(0), theme[.surface].opacity(0.75)], startPoint: .top,
+                                   endPoint: UnitPoint(x: 0.5, y: 0.1))
+                        .padding(.top, layout.listTop - toolbarOverlap)
+                        .allowsHitTesting(false)
+                }
+                page(layout)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(theme[.surface])
+        .onAppear {
+            held = draft
+            refresh()
+        }
+        // Coming back from installing a CLI, signing in or moving a folder.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private func page(_ layout: OpeningLayout) -> some View {
+        let readiness = readiness
+        return VStack(spacing: 0) {
+            // A pane too short for the projects scrolls them, so the message box stays in view.
+            ViewThatFits(in: .vertical) {
+                projects(readiness, layout, maxListHeight: layout.maxListHeight)
+                ScrollView { projects(readiness, layout, maxListHeight: .infinity) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: layout.isWide ? .leading : .bottomLeading)
+            .padding(.top, max(0, layout.listTop - toolbarOverlap))
             ComposerView(draft: draft,
                          isWorking: false,
                          harness: harness,
@@ -55,18 +90,19 @@ struct NewChatView: View {
                          canSend: readiness.blocker == nil,
                          blockedReason: readiness.blocker?.reason,
                          onSwitchHarness: switchHarness,
-                         onBacktab: { isPickerFocused = true },
+                         onBacktab: { enterPicker(0) },
+                         onArrow: enterPicker,
                          folder: folder,
+                         isOverArt: layout.glass != nil,
                          onSend: start,
                          onStop: {})
         }
-        .background(theme[.surface])
-        .onAppear {
-            held = draft
-            refresh()
-        }
-        // Coming back from installing a CLI, signing in or moving a folder.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    /// `step` rows from the chosen project.
+    private func enterPicker(_ step: Int) {
+        entryStep = step
+        isPickerFocused = true
     }
 
     private func refresh() {
@@ -80,36 +116,48 @@ struct NewChatView: View {
                            hasDraft: draft.hasInput)
     }
 
-    private func page(_ readiness: NewChatReadiness, showsMark: Bool) -> some View {
+    private func projects(_ readiness: NewChatReadiness, _ layout: OpeningLayout, maxListHeight: CGFloat) -> some View {
         let isFirstProject = store.workspaces.isEmpty && folder == nil
-        return VStack(spacing: 14) {
-            if showsMark && isFirstProject { BrandMark(size: 42) }
+        return VStack(alignment: .leading, spacing: 14) {
             if isFirstProject {
-                welcome
+                welcome(isCompact: layout.isCompact)
             } else {
-                recentProjects
+                ProjectPicker(folders: folders, labels: labels, chosen: folder, isCompact: layout.isCompact,
+                              maxHeight: maxListHeight, entryStep: $entryStep, isFocused: $isPickerFocused,
+                              choose: choose, chooseFolder: chooseFolder) { typed in
+                    draft.text += typed
+                    draft.focus()
+                }
             }
-            // The first page's button already asks for a project.
-            if let blocker = readiness.folderBlocker, !isFirstProject || blocker != .noFolder {
-                Label(blocker.reason, systemImage: "folder.badge.questionmark")
-                    .font(chrome.status)
-                    .foregroundStyle(theme[.textSecondary])
-                    .fixedSize(horizontal: false, vertical: true)
+            Group {
+                // The first page's button already asks for a project.
+                if let blocker = readiness.folderBlocker, !isFirstProject || blocker != .noFolder {
+                    Label(blocker.reason, systemImage: "folder.badge.questionmark")
+                        .font(chrome.status)
+                        .foregroundStyle(theme[.textSecondary])
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if folder != nil, let blocker = readiness.modelBlocker { modelNotice(blocker) }
             }
-            if folder != nil, let blocker = readiness.modelBlocker { modelNotice(blocker) }
+            // In line with the names.
+            .padding(.leading, isFirstProject ? 0 : 26)
         }
-        .frame(maxWidth: 380)
+        .frame(maxWidth: min(layout.listWidth, 440), alignment: .leading)
+        .padding(.leading, layout.leading)
+        .padding(.vertical, 12)
     }
 
-    private var welcome: some View {
-        VStack(spacing: 14) {
-            Text("Start your first agent")
-                .font(chrome.pageTitle)
+    private func welcome(isCompact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Choose a folder\nto start")
+                .font(chrome.welcome(isCompact: isCompact))
+                .tracking(isCompact ? -0.5 : -0.9)
                 .foregroundStyle(theme[.textPrimary])
                 .accessibilityAddTraits(.isHeader)
-            Text("Choose a folder for the agent to work in when you send your first message.")
-                .font(chrome.name.weight(.regular))
+            Text("Your agents read and edit the files inside it.")
+                .font(chrome.settingTitle)
                 .foregroundStyle(theme[.textSecondary])
+                .padding(.top, 8)
             Button("Choose Folder…", action: chooseFolder)
                 .buttonStyle(FilledButtonStyle())
                 .focusable()
@@ -118,25 +166,9 @@ struct NewChatView: View {
                     chooseFolder()
                     return .handled
                 }
-                .padding(.top, 6)
+                .padding(.top, 22)
         }
-        .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var recentProjects: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Recent projects")
-                .font(chrome.groupTitle)
-                .foregroundStyle(theme[.textPrimary])
-                .accessibilityAddTraits(.isHeader)
-            ProjectPicker(folders: recentFolders, labels: labels, chosen: folder, isFocused: $isPickerFocused,
-                          choose: choose, chooseFolder: chooseFolder, leave: { draft.focus() })
-            Text("The agent starts when you send your first message.")
-                .font(chrome.caption)
-                .foregroundStyle(theme[.textSecondary])
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 
     private func modelNotice(_ blocker: NewChatBlocker) -> some View {
@@ -167,11 +199,11 @@ struct NewChatView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme[.cardStroke]))
     }
 
-    /// Recent workspace folders, newest first, with the picked one among them.
-    private var recentFolders: [URL] {
-        let recent = store.workspaces.reversed().map(\.folder).filter(NewChatPicks.isFolder).prefix(5)
-        guard let folder, !recent.contains(where: { $0.isSameFile(as: folder) }) else { return Array(recent) }
-        return [folder] + recent
+    /// Every workspace folder, newest first, with the picked one among them.
+    private var folders: [URL] {
+        let known = store.workspaces.reversed().map(\.folder).filter(NewChatPicks.isFolder)
+        guard let folder, !known.contains(where: { $0.isSameFile(as: folder) }) else { return known }
+        return [folder] + known
     }
 
     /// Told apart from every project, as the sidebar does, not only from the ones listed here.
@@ -205,7 +237,7 @@ struct NewChatView: View {
     }
 
     private var modelChoice: ModelChoice {
-        ModelChoice(current: model, effort: draft.picks.effort, fastMode: draft.picks.fastMode, fastStatus: nil,
+        ModelChoice(current: model, effort: picks.effort, fastMode: picks.fastMode, fastStatus: nil,
                     options: options,
                     setModel: { draft.picks.model = $0 }, setEffort: { draft.picks.effort = $0 },
                     setFastMode: { draft.picks.fastMode = $0 })
@@ -229,115 +261,16 @@ struct NewChatView: View {
         // The project may have gone since the page last looked.
         settleFolder()
         guard let folder, readiness.blocker == nil else { return .keepDraft }
+        launcher.launch()
         let session = store.createAgent(harness: harness, model: model, folder: folder, permissionMode: mode)
         if let effort = draft.picks.effort { session.setEffort(effort) }
         if draft.picks.fastMode { session.setFastMode(true) }
         // The next new chat in this pane starts afresh.
+        sent = draft.picks
         draft.picks = NewChatPicks()
         let request = session.submit(text, attachments: attachments, commands: commands.table, set: settings.commandSet)
         onCreate(session.id)
         return request
-    }
-}
-
-private extension URL {
-    func isSameFile(as other: URL) -> Bool { standardizedFileURL.path == other.standardizedFileURL.path }
-}
-
-/// The projects a new chat can work in, newest first, with the chosen one checked. With the
-/// keyboard, the arrows move through the rows and Return or Space picks one.
-private struct ProjectPicker: View {
-    let folders: [URL]
-    let labels: [URL: String]
-    let chosen: URL?
-    let isFocused: FocusState<Bool>.Binding
-    let choose: (URL) -> Void
-    let chooseFolder: () -> Void
-    /// Back to the message box.
-    let leave: () -> Void
-    /// The row the arrows are on, counting the folder panel's after the folders.
-    @State private var cursor = 0
-    @Environment(\.theme) private var theme
-
-    private var chosenRow: Int? { folders.firstIndex { url in chosen.map(url.isSameFile) ?? false } }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(folders.enumerated()), id: \.element) { index, url in
-                Row(symbol: "folder", title: labels[url] ?? url.lastPathComponent, isChosen: index == chosenRow,
-                    isUnderCursor: isFocused.wrappedValue && cursor == index) { choose(url) }
-                    .help((url.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath)
-            }
-            if !folders.isEmpty { Divider().overlay(theme[.cardStroke]).padding(.vertical, 4) }
-            Row(symbol: "folder.badge.plus", title: "Choose Folder…", isChosen: false,
-                isUnderCursor: isFocused.wrappedValue && cursor == folders.count, action: chooseFolder)
-        }
-        .padding(6)
-        .background(theme[.cardFill], in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme[.cardStroke]))
-        .focusable()
-        .focused(isFocused)
-        .focusEffectDisabled()
-        .onChange(of: isFocused.wrappedValue) { cursor = chosenRow ?? 0 }
-        .onKeyPress(.upArrow) { move(-1) }
-        .onKeyPress(.downArrow) { move(1) }
-        .onKeyPress(keys: [.return, .space]) { _ in
-            if folders.indices.contains(cursor) { choose(folders[cursor]) } else { chooseFolder() }
-            return .handled
-        }
-        .onKeyPress(.escape) {
-            leave()
-            return .handled
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Projects")
-    }
-
-    private func move(_ step: Int) -> KeyPress.Result {
-        cursor = min(max(cursor + step, 0), folders.count)
-        return .handled
-    }
-
-    private struct Row: View {
-        let symbol: String
-        let title: String
-        let isChosen: Bool
-        let isUnderCursor: Bool
-        let action: () -> Void
-        @State private var isHovered = false
-        @Environment(\.theme) private var theme
-        @Environment(\.chrome) private var chrome
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-            Button(action: action) {
-                HStack(spacing: 10) {
-                    Image(systemName: symbol)
-                        .frame(width: 18)
-                        .foregroundStyle(theme[.textSecondary])
-                        .accessibilityHidden(true)
-                    Text(title)
-                        .font(chrome.name)
-                        .foregroundStyle(theme[.textPrimary])
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    if isChosen {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(theme[.accent])
-                            .accessibilityHidden(true)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(theme[isChosen ? .selection : .userBubble].opacity(isChosen || isHovered ? 1 : 0), in: shape)
-                .overlay(shape.strokeBorder(theme[.accent], lineWidth: 2).opacity(isUnderCursor ? 1 : 0))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { isHovered = $0 }
-            .accessibilityAddTraits(isChosen ? .isSelected : [])
-        }
     }
 }
 
@@ -350,10 +283,10 @@ private struct FilledButtonStyle: ButtonStyle {
         configuration.label
             .font(chrome.groupTitle)
             .foregroundStyle(theme[.onAccent])
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(theme[.accent], in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 18)
+            .frame(height: 38)
+            .background(theme[.accent], in: .capsule)
+            .contentShape(.capsule)
+            .modifier(PressEffect(isPressed: configuration.isPressed))
     }
 }
