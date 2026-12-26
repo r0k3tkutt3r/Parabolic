@@ -2,9 +2,10 @@ import Darwin
 import Foundation
 
 /// The one `codex app-server` every Codex agent shares, speaking JSON-RPC over stdio. Spawned on
-/// first use; when it dies, each attached thread hears why, and the next use spawns a fresh one.
+/// first use; when it dies, each attached agent hears why, and the next use spawns a fresh one.
 actor CodexAppServer {
-    /// What a thread's inbox receives: its own lines in order, then possibly the server's death.
+    /// What an agent's inbox receives: the lines of its thread and its subagents' in order, then
+    /// possibly the server's death.
     enum Signal: Sendable {
         case line(CodexLine)
         case exited(String)
@@ -197,8 +198,10 @@ actor CodexAppServer {
             // Another account or plan can have other windows, which an update wouldn't clear.
             refreshLimits()
         case .notification:
-            guard let thread = line.threadID else { return }
-            threads[thread]?.yield(.line(line))
+            guard let thread = line.threadID, let inbox = threads[thread] else { return }
+            // A subagent's thread is its agent's. Codex names it before the thread's first turn starts.
+            for subagent in line.item?.workingThreads ?? [] where threads[subagent] == nil { threads[subagent] = inbox }
+            inbox.yield(.line(line))
         case .request(let id, let method):
             guard let thread = line.threadID, let inbox = threads[thread] else {
                 // Unanswered, the request would stall whatever turn is waiting on it.

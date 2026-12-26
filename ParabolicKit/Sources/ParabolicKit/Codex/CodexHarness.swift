@@ -256,9 +256,12 @@ actor CodexHarness: Harness {
         stopped = true
         for _ in 0..<40 where isTurnPending { try? await Task.sleep(for: .milliseconds(50)) }
         if let thread {
-            if let turn { await server.post("turn/interrupt", TurnParams(threadId: thread, turnId: turn)) }
-            await server.post("thread/unsubscribe", ThreadParams(threadId: thread))
-            await server.detach(thread)
+            // Codex lets subagents work on when their agent's turn is interrupted.
+            for (thread, turn) in [(thread, turn)] + parser.subagentThreads {
+                if let turn { await server.post("turn/interrupt", TurnParams(threadId: thread, turnId: turn)) }
+                await server.post("thread/unsubscribe", ThreadParams(threadId: thread))
+                await server.detach(thread)
+            }
         }
         thread = nil
         continuation.finish()

@@ -1,5 +1,6 @@
 """A scripted stand-in for `codex app-server`, for CodexHarnessTests. The first word of a turn's
-text picks what the turn does: hello, approve, policy, config, mcp, ask, params, init, opened, name, limits, plan, overtake, ghost, die."""
+text picks what the turn does: hello, approve, policy, config, mcp, ask, params, init, opened, name, limits, plan, overtake, ghost, die,
+subagent, running, stray."""
 import json, sys, time
 
 threads = 0
@@ -162,6 +163,26 @@ for raw in sys.stdin:
             waiting[ask] = (thread, turn, item)
             out({"id": ask, "method": "item/commandExecution/requestApproval",
                  "params": {"threadId": thread, "turnId": turn, "itemId": item, "command": "/bin/zsh -lc 'touch x'"}})
+        elif word == "subagent":
+            # A subagent, which asks before its command and outlives the turn unless the answer comes first.
+            child, item = f"{thread}-sub", f"exec-sub-{turn}"
+            note("item/completed", threadId=thread, turnId=turn,
+                 item={"type": "collabAgentToolCall", "id": f"spawn-{turn}", "tool": "spawnAgent", "status": "completed",
+                       "senderThreadId": thread, "receiverThreadIds": [child], "prompt": "Touch x", "model": "small", "agentsStates": {}})
+            active[child] = f"sub-{turn}"
+            note("turn/started", threadId=child, turn={"id": f"sub-{turn}", "status": "inProgress"})
+            ask = 100 + turns
+            waiting[ask] = (child, f"sub-{turn}", item)
+            out({"id": ask, "method": "item/commandExecution/requestApproval",
+                 "params": {"threadId": child, "turnId": f"sub-{turn}", "itemId": item, "command": "/bin/zsh -lc 'touch x'"}})
+            finish(thread, turn, "spawned")
+        elif word == "running":
+            finish(thread, turn, " ".join(sorted(t for t in active if t != thread)))
+        elif word == "stray":
+            # Asked in a thread that belongs to no agent.
+            waiting[100 + turns] = (thread, turn, None)
+            out({"id": 100 + turns, "method": "item/commandExecution/requestApproval",
+                 "params": {"threadId": "nobody", "turnId": "t", "itemId": "i", "command": "touch x"}})
         elif word == "ghost":
             # Ends the turn without telling the client, as when turn/completed is still in flight.
             active.pop(thread, None)

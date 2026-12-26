@@ -82,6 +82,12 @@ struct CodexLine: Sendable {
         (try? JSONDecoder().decode(Envelope<P>.self, from: data))?.params
     }
 
+    /// The item a notification starts or completes.
+    var item: ThreadItem? {
+        guard method == "item/started" || method == "item/completed" else { return nil }
+        return params(ItemNotification.self)?.item
+    }
+
     private struct Envelope<P: Decodable>: Decodable { let params: P }
 
     /// The request to answer, if this asks whether one of `tools` may run.
@@ -368,6 +374,14 @@ struct ThreadItem: Decodable {
     /// What a web search looked for, and what it did: searched, or opened a page.
     let query: String?
     let action: WebAction?
+    /// What a subagent was asked, on which model, and the threads it concerns.
+    let prompt: String?
+    let model: String?
+    let receiverThreadIds: [String]?
+    /// The same from models whose subagents have names, as in `/root/tests`, and what happened to this one.
+    let agentThreadId: String?
+    let agentPath: String?
+    let kind: String?
 
     struct MCPResult: Decodable { let content: [JSONValue] }
 
@@ -394,11 +408,36 @@ struct ThreadItem: Decodable {
         path = c.lenient(.path)
         query = c.lenient(.query)
         action = c.lenient(.action)
+        prompt = c.lenient(.prompt)
+        model = c.lenient(.model)
+        receiverThreadIds = c.lenient(.receiverThreadIds)
+        agentThreadId = c.lenient(.agentThreadId)
+        agentPath = c.lenient(.agentPath)
+        kind = c.lenient(.kind)
     }
 
     enum CodingKeys: CodingKey {
         case type, id, text, summary, content, command, cwd, commandActions, aggregatedOutput, exitCode, status, changes, review
         case server, tool, arguments, result, error, path, query, action
+        case prompt, model, receiverThreadIds, agentThreadId, agentPath, kind
+    }
+}
+
+/// Codex has two ways of running subagents, and the agent's model decides which it gets.
+extension ThreadItem {
+    /// Whether this gives a subagent work, rather than waiting for one or stopping it.
+    var givesWork: Bool {
+        switch type {
+        case "collabAgentToolCall": ["spawnAgent", "sendInput", "resumeAgent"].contains(tool)
+        case "subAgentActivity": ["started", "interacted"].contains(kind)
+        default: false
+        }
+    }
+
+    /// The threads of the subagents this put to work. After a relaunch, one from before can be among them.
+    var workingThreads: [String] {
+        guard givesWork, status == nil || status == "completed" else { return [] }
+        return agentThreadId.map { [$0] } ?? receiverThreadIds ?? []
     }
 }
 
