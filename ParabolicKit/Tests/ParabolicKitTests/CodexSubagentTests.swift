@@ -54,6 +54,7 @@ import Testing
         #expect(Self.cards(transcript).count == 1, "waiting for it is no step of its own")
         #expect(card.call.id == transcript.subagents.first?.id)
         #expect(card.call.name == "Agent" && card.call.summary == Self.pong)
+        #expect(card.call.inputJSON.contains(Self.pong), "what it was asked, in full")
         #expect(card.result == ToolResult(output: "pong", isError: false), "its answer")
     }
 
@@ -74,8 +75,11 @@ import Testing
         #expect(events.filter { $0 == .status(.working) }.count == 1)
         #expect(turnSummaries(events).count == 1)
         let context = events.compactMap { if case .contextUsage(let usage) = $0 { usage } else { nil } }
-        let own = try CodexFixture.lines("subagents/subagent-named-nested.jsonl").filter { $0.method == "thread/tokenUsage/updated" }
-        #expect(context.count < own.count, "a subagent's context isn't the agent's")
+        let lines = try CodexFixture.lines("subagents/subagent-named-nested.jsonl").filter { $0.threadID != nil }
+        let reports = lines.filter { $0.method == "thread/tokenUsage/updated" }.map(\.threadID)
+        let main = try #require(lines.first?.threadID)
+        try #require(Set(reports).count == 3, "all three threads report theirs")
+        #expect(context.count == reports.filter { $0 == main }.count, "a subagent's context isn't the agent's")
     }
 
     @Test func aFailedSubagentSaysWhyAndItsAgentGoesOn() throws {
@@ -160,6 +164,7 @@ import Testing
     /// Built from the captured spawn: Codex 0.179.0 reports nothing for one it refuses outright.
     @Test(arguments: [
         #"{"type":"collabAgentToolCall","id":"c","tool":"spawnAgent","status":"failed","receiverThreadIds":[],"prompt":"Go","agentsStates":{}}"#,
+        #"{"type":"collabAgentToolCall","id":"c","tool":"sendInput","status":"failed","receiverThreadIds":["x"],"prompt":"Go"}"#,
         #"{"type":"collabAgentToolCall","id":"c","tool":"spawnAgent","status":"completed"}"#,
         #"{"type":"collabAgentToolCall","id":"c"}"#,
         #"{"type":"collabAgentToolCall","id":"c","tool":"brandNew","status":"completed","receiverThreadIds":["x"]}"#,
@@ -174,6 +179,20 @@ import Testing
         #expect(Self.subagents(events).isEmpty)
         let failed = Self.cards(Transcript(replaying: events)).contains { $0.result?.isError == true }
         #expect(failed == item.contains("failed"), "a refused one says so on its card")
+    }
+
+    /// Whichever call is the first a process hears of, as after a relaunch.
+    @Test(arguments: [
+        ("item/completed", #"{"type":"collabAgentToolCall","id":"c","tool":"sendInput","status":"completed","receiverThreadIds":["x"]}"#),
+        ("item/completed", #"{"type":"collabAgentToolCall","id":"c","tool":"resumeAgent","status":"completed","receiverThreadIds":["x"]}"#),
+        ("item/started", #"{"type":"subAgentActivity","id":"c","kind":"started","agentThreadId":"x","agentPath":"/root/a"}"#),
+        ("item/started", #"{"type":"subAgentActivity","id":"c","kind":"interacted","agentThreadId":"x","agentPath":"/root/a"}"#),
+    ])
+    func anItemThatGivesWorkMakesASubagent(method: String, item: String) throws {
+        var parser = CodexEventParser()
+        let line = #"{"method":"METHOD","params":{"threadId":"main","turnId":"t","item":ITEM}}"#
+            .replacing("METHOD", with: method).replacing("ITEM", with: item)
+        #expect(Self.subagents(parser.parse(try #require(CodexLine(line)))).map(\.thread) == ["x"])
     }
 
     // MARK: Over the wire, against the fake server

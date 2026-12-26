@@ -264,6 +264,7 @@ import Testing
         var running = first
         running.status = .running
         #expect(agent.transcript.subagents == [parent, running])
+        #expect(store.agentTrees.first?.root.children.map(\.harness) == [.codex])
         let pulse = try #require(store.treePulses.last)
         #expect(pulse.to == .subagent(owner: agent.id, call: first.id))
         #expect(pulse.from == .subagent(owner: agent.id, call: parent.id))
