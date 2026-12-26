@@ -1,5 +1,28 @@
 # Notes
 
+## Agent tree (branch `agent-tree`, 2026-12-26)
+
+The sidebar's Agent Tree button (⇧⌘T) covers the panes with a live tree of who started whom: orchestrator, workers, subagents, to any depth. A dot's fill is its model's family and its ring is its status. A pulse runs along the line for each message and result. Clicking a dot opens its agent, at the subagent's card where the transcript has one.
+
+`AgentRecord.parent` holds the link between agents. `AgentStore.deliver` is the one way a message gets from agent to agent, so linking and pulsing happen there. `AgentEvent.subagent` reports each subagent a harness runs, and `Transcript` keeps every state with its place, which is how a rewind brings them back. `AgentTree` builds the dots, `AgentTreeLayout` places them, `AgentTreeDrawing` has the curves and routes, and the views only draw.
+
+### Decisions
+
+- **The first agent to start or message another is its parent, for good.** A later sender only pulses. Clearing or removing an agent ends its links.
+- **Finished is green whether or not it has been seen.** The tree shows state, and the sidebar shows what is new.
+- **Subagents of earlier tasks fold into "+N"** once finished. A task starts when a message starts a turn, so `/status` folds nothing.
+- **A subagent's request outlives its agent's turn.** `Approval.subagent` and `Question.subagent` say who asks. The agent needs input for as long as one is open, and it alerts once.
+- **Stop on Codex ends the agent's own turn first**, as Codex does. Pressed again, it stops the subagents still at work.
+- **Messages for a Codex thread nobody owns yet are held for two seconds**, up to 256 lines or 1 MB, because a subagent can start before the call that names it returns.
+
+### Accepted as they are
+
+- A chain thousands of levels deep overflows the stack.
+- After a relaunch, the dot of a Claude subagent whose start isn't in the transcript opens its agent, but no card.
+- Claude's task notifications are taken in the order they arrive. A late one could end a newer run early; no capture shows that.
+- After a handoff, a Codex subagent known only by a short model name changes color.
+- A long name's label covers a line that passes behind it.
+
 ## Closing the open items (2026-12-21)
 
 Three parallel lanes went through every open item in this file. What is still open stays under its milestone below.
