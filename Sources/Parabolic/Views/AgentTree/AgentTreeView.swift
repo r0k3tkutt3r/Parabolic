@@ -71,10 +71,6 @@ struct AgentTreeStyle: Equatable {
 }
 
 extension AgentTreeCurve {
-    init(from: AgentTreeLayout.Dot, to: AgentTreeLayout.Dot, style: AgentTreeStyle) {
-        self.init(from: from.center, radius: style.reach(from.id), to: to.center, radius: style.reach(to.id))
-    }
-
     nonisolated var path: Path {
         Path {
             $0.move(to: start)

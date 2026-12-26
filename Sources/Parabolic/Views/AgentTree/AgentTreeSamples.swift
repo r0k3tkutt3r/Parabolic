@@ -29,7 +29,7 @@ enum AgentTreeSamples {
                     subagent("Count the lines", of: "Parser", nil, .working, "Working…"),
                 ]),
             ]),
-            AgentTreeNode(id: .earlier(owner: id("Parser"), parent: nil), name: "+4", model: nil, harness: .claude, status: .finished,
+            AgentTreeNode(id: .earlier(owner: id("Parser"), parent: nil), name: "+4", model: nil, harness: .claude, status: .idle,
                           statusText: "4 earlier subagents"),
         ]),
         agent("Layout", "gpt-6.2-sol", .codex, .failed, "Error: the build failed"),
