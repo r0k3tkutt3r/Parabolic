@@ -276,9 +276,12 @@ private struct Hop: Equatable {
         let team = try Team()
         let first = team.agent(), second = team.agent()
         team.store.pulse(from: .agent(first.id), to: .agent(second.id))
-        try await Task.sleep(for: AgentTreePulse.lifetime / 2)
-        team.store.pulse(from: .agent(second.id), to: .agent(first.id))
-        await eventuallyLong({ team.store.treePulses.map(\.from) == [.agent(second.id)] }, "only the later one is left")
+        // One more every moment, so some are always young when the first goes.
+        while team.store.treePulses.contains(where: { $0.from == .agent(first.id) }) {
+            team.store.pulse(from: .agent(second.id), to: .agent(first.id))
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!team.store.treePulses.isEmpty)
     }
 
     @Test func anAgentRemembersWhenItsLastTurnStarted() async throws {

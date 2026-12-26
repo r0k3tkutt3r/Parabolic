@@ -17,11 +17,13 @@ extension AgentStore {
         closeTree()
     }
 
-    /// Leaves the tree for a dot: its agent's pane, and for a subagent also the card of the call that started it.
+    /// Leaves the tree for a dot: its agent's pane, and for a subagent also what it asks, or the card of the call that started it.
     public func open(_ dot: AgentTreeNode.ID) {
         guard let agent = session(dot.owner) else { return }
         pick(agent.id)
-        if case .subagent(_, let call) = dot { agent.reveal(row: Self.card(of: call, among: agent.transcript.subagents)) }
+        guard case .subagent(_, let call) = dot else { return }
+        let request = agent.transcript.subagentRequests[call]?.first?.id
+        agent.reveal(row: request ?? Self.card(of: call, among: agent.transcript.subagents))
     }
 
     /// The call whose card holds this one's: a subagent started by another has no row of its own.

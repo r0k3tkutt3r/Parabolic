@@ -81,6 +81,21 @@ import Testing
         }
     }
 
+    @Test func aWaitingSubagentsDotRevealsWhatItAsks() throws {
+        let store = try makeStore()
+        let owner = agents(1, in: store)[0]
+        let (asks, works) = (Subagent(id: "asks", title: "Write"), Subagent(id: "works", title: "Read"))
+        let approval = Approval(id: ApprovalID("p"), tool: "Bash", summary: "touch x", subagent: asks.id)
+        for event in [AgentEvent.status(.working), .subagent(asks), .subagent(works), .approvalRequested(approval)] { owner.ingest(event) }
+        store.open(.subagent(owner: owner.id, call: works.id))
+        #expect(owner.rowReveal?.row == works.id)
+        store.open(.subagent(owner: owner.id, call: asks.id))
+        #expect(owner.rowReveal?.row == ApprovalCard(approval: approval).id)
+        owner.respond(to: approval.id, .deny)
+        store.open(.subagent(owner: owner.id, call: asks.id))
+        #expect(owner.rowReveal?.row == asks.id)
+    }
+
     @Test(.timeLimit(.minutes(1))) func subagentsThatNameEachOtherAsParentStillOpen() throws {
         let store = try makeStore()
         let agent = agents(1, in: store)[0]

@@ -7,11 +7,14 @@ final class ReadingPlace {
     var visible: Set<String> = []
     /// The first row that began on screen when the reader stopped scrolling.
     var row: String?
+    /// What was asked for and centered, until the reader scrolls on.
+    var centered: String?
     /// Where the view under the last row is, from the top of what's on screen.
     var end: CGFloat = 0
     static let endID = "transcript-end"
 
     func settle(on rows: [String]) {
+        centered = nil
         let shown = rows.filter(visible.contains)
         row = shown.dropFirst().first ?? shown.first
     }
@@ -32,13 +35,19 @@ struct KeepsPlace: ViewModifier {
         content
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { [place] in place.visible = Set($0) }
             .onScrollGeometryChange(for: CGSize.self, of: \.containerSize) { size = $1 }
-            .task(id: size) {
-                for wait in [20, 40, 60, 80, 120, 160] {
-                    try? await Task.sleep(for: .milliseconds(wait))
-                    guard !Task.isCancelled, !isScrolling else { return }
-                    restore()
-                }
+            .task(id: size) { await settle() }
+            // The way to a row asked for goes by the same guesses, and a new size meanwhile finds it still scrolling.
+            .task(id: isScrolling) {
+                if place.centered != nil { await settle() }
             }
+    }
+
+    private func settle() async {
+        for wait in [20, 40, 60, 80, 120, 160] {
+            try? await Task.sleep(for: .milliseconds(wait))
+            guard !Task.isCancelled, !isScrolling else { return }
+            restore()
+        }
     }
 
     private func restore() {
@@ -46,6 +55,8 @@ struct KeepsPlace: ViewModifier {
             // The padding under the last row may be in view or not.
             guard !(-Layout.transcriptEnd - 2...2).contains(place.end - size.height) else { return }
             proxy.scrollTo(ReadingPlace.endID, anchor: .bottom)
+        } else if let centered = place.centered {
+            proxy.scrollTo(centered, anchor: .center)
         } else if let row = place.row, !place.visible.contains(row) {
             proxy.scrollTo(row, anchor: .top)
         }

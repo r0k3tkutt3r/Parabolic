@@ -147,6 +147,7 @@ struct TranscriptView: View {
             // The row has to arrive and open before there is anything inside it to scroll to.
             try? await Task.sleep(for: .milliseconds(motion.reduced ? 100 : 400))
             guard !Task.isCancelled else { return }
+            place.centered = inner.scrollID
             withAnimation(motion.spring) { proxy.scrollTo(inner.scrollID, anchor: .center) }
         }
         .onChange(of: items.last?.id) {
@@ -192,6 +193,7 @@ struct TranscriptView: View {
         guard let entry = entries.first(where: { $0.contains(item: row) }) else { return }
         isNearBottom = row == items.last?.id
         place.row = entry.id
+        place.centered = entry.id
         withAnimation(motion.spring) { position.scrollTo(id: entry.id, anchor: .center) }
         inner = entry.id == target.target ? nil : target
     }
