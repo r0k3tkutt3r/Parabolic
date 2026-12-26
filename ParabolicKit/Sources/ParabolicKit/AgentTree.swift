@@ -60,5 +60,127 @@ public struct AgentTree: Identifiable, Hashable, Sendable {
 
 extension AgentStore {
     /// Every tree with at least two dots, the most recently active first.
-    public var agentTrees: [AgentTree] { [] }
+    public var agentTrees: [AgentTree] {
+        let projects = ProjectLabel.labels(for: workspaces.map(\.folder))
+        return AgentTree.trees(of: sessions.map { session in
+            AgentTree.Member(record: session.record, state: session.displayState(),
+                             project: projects[session.folder] ?? session.folder.lastPathComponent,
+                             subagents: session.transcript.subagents, earlier: session.transcript.earlierSubagents)
+        })
+    }
+}
+
+extension AgentTree {
+    /// One agent as the trees are built from it.
+    struct Member {
+        var record: AgentRecord
+        var state = AgentDisplayState.ready
+        var project = ""
+        var subagents: [Subagent] = []
+        /// The ids of those from earlier tasks.
+        var earlier: Set<String> = []
+    }
+
+    /// Every tree with at least two dots, the most recently active first. Linear in agents and subagents, but for
+    /// sorting agents by age.
+    static func trees(of members: [Member]) -> [AgentTree] {
+        let agents = members.sorted { $0.record.createdAt < $1.record.createdAt }
+        let positions = Dictionary(agents.enumerated().map { ($1.record.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let forest = Forest(parents: agents.map { $0.record.parent.flatMap { positions[$0] } })
+        let trees = forest.roots.compactMap { root -> (tree: AgentTree, active: Date)? in
+            var active = Date.distantPast
+            func node(_ i: Int) -> AgentTreeNode {
+                active = max(active, agents[i].record.lastActive ?? agents[i].record.createdAt)
+                return agents[i].node(over: forest.children[i].map(node))
+            }
+            let top = node(root)
+            return top.children.isEmpty ? nil : (AgentTree(root: top, project: agents[root].project), active)
+        }
+        return trees.sorted { $0.active > $1.active }.map(\.tree)
+    }
+}
+
+/// Who is under whom, for items listed oldest first, each with its parent's position.
+private struct Forest {
+    private(set) var roots: [Int] = []
+    /// Oldest first, as the items are.
+    private(set) var children: [[Int]]
+
+    init(parents: [Int?]) {
+        var parents = parents
+        var seen = [Bool](repeating: false, count: parents.count)
+        for start in parents.indices {
+            var path: [Int] = [], next: Int? = start
+            while let i = next, !seen[i] {
+                seen[i] = true
+                path.append(i)
+                next = parents[i]
+            }
+            // Back onto this walk's own path is a circle: its oldest becomes a root.
+            if let back = next, let entry = path.firstIndex(of: back), let oldest = path[entry...].min() { parents[oldest] = nil }
+        }
+        children = Array(repeating: [], count: parents.count)
+        for (i, parent) in parents.enumerated() {
+            if let parent { children[parent].append(i) } else { roots.append(i) }
+        }
+    }
+}
+
+extension AgentTree.Member {
+    fileprivate func node(over workers: [AgentTreeNode]) -> AgentTreeNode {
+        AgentTreeNode(id: .agent(record.id), name: record.name, model: record.model, harness: record.harness,
+                      status: AgentTreeNode.Status(state), statusText: state.label, children: workers + subagentNodes)
+    }
+
+    /// The dots for the subagents the agent started itself, each with its own below it.
+    private var subagentNodes: [AgentTreeNode] {
+        let positions = Dictionary(subagents.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let forest = Forest(parents: subagents.map { $0.parentID.flatMap { positions[$0] } })
+
+        /// `count` is every subagent in and under these; `isAnyShown`, whether one has a dot to itself.
+        func dots(_ siblings: [Int], under parent: String?) -> (nodes: [AgentTreeNode], count: Int, isAnyShown: Bool) {
+            var nodes: [AgentTreeNode] = [], count = 0, folded = 0
+            for i in siblings {
+                let subagent = subagents[i]
+                let below = dots(forest.children[i], under: subagent.id)
+                count += 1 + below.count
+                if earlier.contains(subagent.id), subagent.status != .running, !below.isAnyShown {
+                    folded += 1 + below.count
+                } else {
+                    nodes.append(node(for: subagent, over: below.nodes))
+                }
+            }
+            let isAnyShown = !nodes.isEmpty
+            if folded > 0 {
+                nodes.append(AgentTreeNode(id: .earlier(owner: record.id, parent: parent), name: "+\(folded)", model: nil,
+                                           harness: record.harness, status: .idle,
+                                           statusText: "\(folded) earlier subagent\(folded == 1 ? "" : "s")"))
+            }
+            return (nodes, count, isAnyShown)
+        }
+        return dots(forest.roots, under: nil).nodes
+    }
+
+    private func node(for subagent: Subagent, over children: [AgentTreeNode]) -> AgentTreeNode {
+        let (status, words): (AgentTreeNode.Status, String) = switch subagent.status {
+        case .running: (.working, "Working…")
+        case .completed: (.finished, "Finished")
+        case .failed: (.failed, "Failed")
+        case .stopped: (.idle, "Stopped")
+        }
+        return AgentTreeNode(id: .subagent(owner: record.id, call: subagent.id), name: subagent.title, model: subagent.model,
+                             harness: record.harness, status: status, statusText: words, children: children)
+    }
+}
+
+extension AgentTreeNode.Status {
+    fileprivate init(_ state: AgentDisplayState) {
+        self = switch state {
+        case .ready, .stopped: .idle
+        case .working, .waitingForReset: .working
+        case .needs, .readyToContinue: .awaiting
+        case .finished: .finished
+        case .failed: .failed
+        }
+    }
 }

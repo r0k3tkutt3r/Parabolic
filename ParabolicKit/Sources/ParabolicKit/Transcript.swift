@@ -103,6 +103,10 @@ public struct Transcript: Sendable {
     public private(set) var contextUsage: ContextUsage?
     /// Every subagent of the conversation, in the order they started.
     public private(set) var subagents: [Subagent] = []
+    /// The user message that opened each task, by row id, oldest first.
+    private var tasks: [String] = []
+    /// The task each subagent last began working in, by the subagent's id.
+    private var subagentTasks: [String: String] = [:]
     /// Row position by row id, so deltas and tool updates land on their row in O(1).
     private var positions: [String: Int] = [:]
     /// The top-level row a subagent's call is nested in, by the call's id.
@@ -116,6 +120,8 @@ public struct Transcript: Sendable {
     public mutating func apply(_ event: AgentEvent) {
         switch event {
         case .userMessage(let id, let text, let attachments):
+            // One that steers a running turn belongs to the task already going.
+            if !status.isMidTurn { tasks.append(id) }
             upsert(.user(id: id, text: text, attachments: attachments ?? []))
         case .assistantDelta(let id, let text):
             if case .assistant(_, let sofar, _)? = row(id) {
@@ -175,16 +181,33 @@ public struct Transcript: Sendable {
             upsert(.plan(card))
             if status == .awaitingApproval && !hasPendingApproval { status = .working }
         case .subagent(let subagent):
-            if let i = subagents.firstIndex(where: { $0.id == subagent.id }) { subagents[i] = subagent } else { subagents.append(subagent) }
+            if let i = subagents.firstIndex(where: { $0.id == subagent.id }) {
+                // A finished one that was sent more now works for the current task.
+                if subagents[i].status != .running, subagent.status == .running { subagentTasks[subagent.id] = tasks.last }
+                subagents[i] = subagent
+            } else {
+                subagentTasks[subagent.id] = tasks.last
+                subagents.append(subagent)
+            }
         case .todos(let list):
             todos = list
         case .contextUsage(let usage):
             contextUsage = usage
         case .rewound(let item):
             guard let index = positions[item] else { return }
+            let carded = subagents.map(\.id).filter(hasCard)
             items.removeSubrange(index...)
             positions = positions.filter { $0.value < index }
             nested = nested.filter { positions[$0.value] != nil }
+            tasks.removeAll { positions[$0] == nil }
+            subagentTasks = subagentTasks.compactMapValues { positions[$0] == nil ? tasks.last : $0 }
+            var gone = Set(carded.filter { !hasCard($0) })
+            // Parents start first, so this also takes those under a removed one that have no card of their own.
+            subagents = subagents.filter { subagent in
+                guard gone.contains(subagent.id) || subagent.parentID.map(gone.contains) == true else { return true }
+                gone.insert(subagent.id)
+                return false
+            }
         case .notice(let text):
             upsert(.notice(id: nextID("notice"), text: text))
         case .handedOff(let handoff):
@@ -209,6 +232,11 @@ public struct Transcript: Sendable {
         case .sessionStarted, .fileChange, .fastMode, .permissionMode, .rateLimits, .left:
             break
         }
+    }
+
+    /// The ids of the subagents that haven't worked for the current task.
+    public var earlierSubagents: Set<String> {
+        Set(subagents.lazy.map(\.id).filter { subagentTasks[$0] != tasks.last })
     }
 
     /// Final messages for the rows still streaming. Deltas aren't persisted, so a turn that ends
@@ -247,6 +275,8 @@ public struct Transcript: Sendable {
     func isPending(_ id: ApprovalID) -> Bool {
         if case .approval(let card)? = row("approval-\(id.raw)") { card.state == .pending } else { false }
     }
+
+    private func hasCard(_ call: String) -> Bool { positions[call] != nil || nested[call] != nil }
 
     private func row(_ id: String) -> TranscriptItem? {
         positions[id].map { items[$0] }
