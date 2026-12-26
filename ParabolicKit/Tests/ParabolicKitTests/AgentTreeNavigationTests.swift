@@ -145,6 +145,39 @@ import Testing
         #expect(store.isTreeOpen)
     }
 
+    @Test func anAgentOpeningAPaneUnderTheTreeMarksNothingSeen() async throws {
+        let store = try makeStore()
+        let all = agents(2, in: store)
+        store.arrange { $0.show(all[0].id) }
+        store.toggleTree()
+        for agent in all { agent.ingest(.turnCompleted(TurnSummary(finalText: "done"))) }
+        _ = try await store.perform(.openAgent(all[1].record.name), for: all[0].id)
+        #expect(all.map(\.hasUnseenResult) == [true, true])
+    }
+
+    /// The transcript of an agent without a pane is made only after its row was asked for.
+    @Test func aRowAskedForIsShownOnceEvenByATranscriptMadeLater() throws {
+        let store = try makeStore()
+        let agent = agents(1, in: store)[0]
+        #expect(agent.takeReveal() == nil)
+        agent.reveal(row: "card")
+        #expect(agent.takeReveal()?.row == "card")
+        #expect(agent.takeReveal() == nil, "a transcript opened later stays at its end")
+        agent.reveal(row: "card")
+        #expect(agent.takeReveal()?.row == "card", "asking again is a new request")
+    }
+
+    @Test func aRequestStillWaitingIsShownByEveryNewTranscript() throws {
+        let store = try makeStore()
+        let agent = agents(1, in: store)[0]
+        agent.ingest(.approvalRequested(Approval(id: ApprovalID("1"), tool: "Bash", summary: "ls")))
+        store.showRequest(of: agent.id)
+        let row = try #require(agent.transcript.pendingRequests.first?.id)
+        #expect([agent.takeReveal()?.row, agent.takeReveal()?.row] == [row, row])
+        agent.ingest(.approvalResolved(id: ApprovalID("1"), decision: .deny))
+        #expect(agent.takeReveal() == nil)
+    }
+
     @Test func theTreeHidingTheSidePanelDoesNotCloseIt() throws {
         let store = try makeStore()
         store.show(.changes)

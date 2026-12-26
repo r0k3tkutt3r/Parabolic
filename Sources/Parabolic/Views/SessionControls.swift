@@ -42,6 +42,7 @@ extension AgentStore {
                 layout.show(forked.id)
             }
         }
+        closeTree()
     }
 }
 

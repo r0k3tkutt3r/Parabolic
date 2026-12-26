@@ -51,6 +51,7 @@ struct AgentView: View {
                     TranscriptView(items: items, showsRawOutput: showsRawOutput, status: session.status, activity: session.transcript.activity,
                                    verb: session.activityVerb(enabled: settings.showsClaudeVerbs),
                                    keyTargetID: selection.target(in: pending), reveal: session.rowReveal,
+                                   takeReveal: { session.takeReveal() },
                                    find: session.find)
                         .environment(\.pausesActivityOrbs, composerActivity.showsBand)
                 }

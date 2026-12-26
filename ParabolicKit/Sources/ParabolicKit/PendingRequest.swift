@@ -35,5 +35,16 @@ public struct RowReveal: Hashable, Sendable {
 
 extension AgentSession {
     /// Shows the row without deciding anything or moving the keyboard.
-    public func reveal(row: String) { rowReveal = RowReveal(row: row) }
+    public func reveal(row: String) {
+        rowReveal = RowReveal(row: row)
+        hasNewReveal = true
+    }
+
+    /// The row to scroll to, for a transcript on screen or one just made. Each is given out once, but a request
+    /// still waiting every time.
+    public func takeReveal() -> RowReveal? {
+        defer { hasNewReveal = false }
+        guard let rowReveal else { return nil }
+        return hasNewReveal || transcript.pendingRequests.contains { $0.id == rowReveal.row } ? rowReveal : nil
+    }
 }

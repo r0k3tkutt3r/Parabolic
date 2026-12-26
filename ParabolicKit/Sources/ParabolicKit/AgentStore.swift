@@ -22,6 +22,8 @@ public final class AgentSession: Identifiable {
     }
     /// The last row anyone asked to see.
     public internal(set) var rowReveal: RowReveal?
+    /// No transcript has shown it yet.
+    @ObservationIgnored var hasNewReveal = false
     /// What the list of earlier conversations is searched for; nil while it's closed.
     public var conversationSearch: String?
     /// The pane's Find bar.
@@ -756,7 +758,7 @@ public final class AgentStore {
         guard updated != layout else { return }
         drafts.follow(layout.panes, to: updated.panes)
         layout = updated
-        if let focused = layout.focusedAgent { session(focused)?.hasUnseenResult = false }
+        if !isTreeOpen, let focused = layout.focusedAgent { session(focused)?.hasUnseenResult = false }
         save()
     }
 

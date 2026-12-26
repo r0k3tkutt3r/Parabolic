@@ -244,7 +244,8 @@ private struct PaneView: View {
         .transaction(value: store.layout.panes.map(\.id)) { $0.animation = nil }
         // Zero minimums: a pane takes the frame it is given and clips, whatever its content asks for.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-        .environment(\.isFocusedPane, isFocused)
+        // Under the agent tree a pane takes no keyboard, not even for a message box that appears there.
+        .environment(\.isFocusedPane, isFocused && !store.isTreeOpen)
         .background(theme[.surface])
         .clipShape(PaneShape(radius: isSplit ? 10 : 0, topOverlap: toolbarOverlap))
         // The outline means focus and nothing else; what wants attention says so in the header. It
@@ -261,7 +262,8 @@ private struct PaneView: View {
         }
         // The content holds still inside the pane while the pane moves.
         .geometryGroup()
-        .background(PaneClickMonitor { store.arrange { $0.focus(pane.id) } })
+        // It sees every click in the window, so the tree's would focus the pane under them.
+        .background { if !store.isTreeOpen { PaneClickMonitor { store.arrange { $0.focus(pane.id) } } } }
     }
 
     @ViewBuilder private var content: some View {

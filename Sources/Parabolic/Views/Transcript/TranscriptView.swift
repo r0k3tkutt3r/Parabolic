@@ -13,6 +13,8 @@ struct TranscriptView: View {
     /// The approval card that has been given the keyboard, if any.
     var keyTargetID: String?
     var reveal: RowReveal?
+    /// Gives out what `reveal` asks for, unless another transcript has shown it.
+    var takeReveal: () -> RowReveal? = { nil }
     /// The pane's Find bar.
     var find: TranscriptFind?
 
@@ -127,11 +129,11 @@ struct TranscriptView: View {
         .onChange(of: status) { follow() }
         .onChange(of: isNearBottom) { if isNearBottom { hasNewOutput = false } }
         .onChange(of: reveal) {
-            if let reveal { show(reveal) }
+            if let reveal = takeReveal() { show(reveal) }
         }
         // Asked for before this view existed, as when the agent wasn't on screen.
         .onAppear {
-            if let reveal, items.pendingRequests.contains(where: { $0.id == reveal.row }) { show(reveal) }
+            if let reveal = takeReveal() { show(reveal) }
         }
         .onChange(of: find?.isOpen, initial: true) { search() }
         .onChange(of: find?.query) { search() }
