@@ -12,7 +12,7 @@ The sidebar's Agent Tree button (⇧⌘T) covers the panes with a live tree of w
 - **Finished is green whether or not it has been seen.** The tree shows state, and the sidebar shows what is new.
 - **Subagents of earlier tasks fold into "+N"** once finished. A task starts when a message starts a turn, so `/status` folds nothing.
 - **A subagent's request outlives its agent's turn.** `Approval.subagent` and `Question.subagent` say who asks. The agent needs input for as long as one is open, and it alerts once.
-- **Stop on Codex ends the agent's own turn first**, as Codex does. Pressed again, it stops the subagents still at work.
+- **Stop stays while a subagent works on after its agent's turn.** On Codex it ends the agent's own turn first, and the subagents when pressed again.
 - **Messages for a Codex thread nobody owns yet are held for two seconds**, up to 256 lines or 1 MB, because a subagent can start before the call that names it returns.
 
 ### Accepted as they are
@@ -22,6 +22,13 @@ The sidebar's Agent Tree button (⇧⌘T) covers the panes with a live tree of w
 - Claude's task notifications are taken in the order they arrive. A late one could end a newer run early; no capture shows that.
 - After a handoff, a Codex subagent known only by a short model name changes color.
 - A long name's label covers a line that passes behind it.
+- Claude Code reports an empty turn when a background subagent checks in, which shows as "Done in 0.0s".
+
+### Checked in the app
+
+Driven in the background with Haiku and Luna agents: a tree four layers deep, every ring, pulses both ways and the dashed one between two workers, waiting subagents of both harnesses, Stop on a background subagent, rewinding, forking, a denied spawn, removing an agent mid-turn, eight panes, a narrow window, the light theme and a relaunch.
+
+Not checked there: a Codex subagent's own subagent (tests replay a real capture), hovering, Reduce Motion, VoiceOver's order, and whether macOS shows one banner per request.
 
 ## Closing the open items (2026-12-21)
 
