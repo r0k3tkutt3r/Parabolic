@@ -85,7 +85,7 @@ import Testing
     }
 
     @Test @MainActor func aRewoundResultDoesNotPulseFromAnUnrelatedFold() throws {
-        let earlier = Subagent(id: "earlier", title: "Earlier", status: .completed)
+        let earlier = Subagent(id: "earlier", title: "Earlier", status: .failed)
         let recent = Subagent(id: "recent", title: "Recent", status: .completed)
         let end: [AgentEvent] = [.turnCompleted(TurnSummary(finalText: "done")), .status(.idle)]
         let first = [AgentEvent.userMessage(id: "one", text: "First"), .status(.working)] + launch(earlier) + end

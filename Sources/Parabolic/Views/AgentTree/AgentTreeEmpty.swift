@@ -1,7 +1,7 @@
 import SwiftUI
 import ParabolicKit
 
-/// What the tree says before there is one, under a sketch of the smallest that branches.
+/// What the tree says while there is none, under a sketch of the smallest that branches.
 struct AgentTreeEmpty: View {
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
@@ -10,10 +10,10 @@ struct AgentTreeEmpty: View {
         VStack(spacing: 20) {
             sketch
             VStack(spacing: 6) {
-                Text("No agents have started others yet")
+                Text("No agents are working together")
                     .font(chrome.resultTitle)
                     .foregroundStyle(theme[.textPrimary])
-                Text("When an agent starts or messages another agent, or runs a subagent, they appear here with a line between them.")
+                Text("When an agent starts or messages another agent, or runs a subagent, they appear here with a line between them. Each leaves when it finishes.")
                     .font(chrome.settingTitle)
                     .foregroundStyle(theme[.textSecondary])
                     .multilineTextAlignment(.center)

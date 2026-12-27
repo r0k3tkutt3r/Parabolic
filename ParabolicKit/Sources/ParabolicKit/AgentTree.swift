@@ -1,6 +1,6 @@
 import Foundation
 
-/// One dot of the tree: an agent, a subagent, or the finished subagents of earlier tasks as one.
+/// One dot of the tree: an agent, a subagent, or the failed and stopped subagents of earlier tasks as one.
 public struct AgentTreeNode: Identifiable, Hashable, Sendable {
     public enum ID: Hashable, Sendable {
         case agent(AgentID)
@@ -141,19 +141,20 @@ extension AgentTree.Member {
         let positions = Dictionary(subagents.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         let forest = Forest(parents: subagents.map { $0.parentID.flatMap { positions[$0] } })
 
-        /// `folded` is every subagent of these without a dot to itself, and `isAnyShown`, whether one has it.
+        /// `folded` is every subagent of these without a dot to itself, and `isAnyShown`, whether one has it for long:
+        /// a finished one has a dot only for `AgentTreeExits` to see it out.
         func dots(_ siblings: [Int], under parent: String?) -> (nodes: [AgentTreeNode], folded: Set<String>, isAnyShown: Bool) {
-            var nodes: [AgentTreeNode] = [], folded: Set<String> = []
+            var nodes: [AgentTreeNode] = [], folded: Set<String> = [], isAnyShown = false
             for i in siblings {
                 let subagent = subagents[i]
                 let below = dots(forest.children[i], under: subagent.id)
-                if earlier.contains(subagent.id), subagent.status != .running, !below.isAnyShown {
+                if earlier.contains(subagent.id), [.failed, .stopped].contains(subagent.status), !below.isAnyShown {
                     folded.formUnion(below.folded.union([subagent.id]))
                 } else {
                     nodes.append(node(for: subagent, over: below.nodes))
+                    if subagent.status != .completed || below.isAnyShown { isAnyShown = true }
                 }
             }
-            let isAnyShown = !nodes.isEmpty
             if !folded.isEmpty {
                 nodes.append(AgentTreeNode(id: .earlier(owner: record.id, parent: parent), name: "+\(folded.count)", model: nil,
                                            harness: record.harness, status: .idle,

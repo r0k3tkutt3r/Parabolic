@@ -75,7 +75,7 @@ import Testing
         #expect(agent.transcript.subagents == [done])
     }
 
-    @Test func lateResultHasARouteEvenWhenItsDotFolds() async throws {
+    @Test(arguments: [Subagent.Status.completed, .failed]) func aLateEndHasARouteWhetherItsDotFoldsOrNot(ended: Subagent.Status) async throws {
         let child = Subagent(id: "a", title: "Read")
         let fakes = FakeHarnesses(FakeBehavior(turn: { text, id in
             (text == "one" ? [.subagent(child)] : []) + FakeBehavior.echo(text, id)
@@ -87,7 +87,7 @@ import Testing
         agent.send("two")
         await eventually({ agent.status == .idle }, "another task started")
         var done = child
-        done.status = .completed
+        done.status = ended
         try #require(fakes.all.first).report(.subagent(done))
         await eventually({ agent.transcript.subagents == [done] }, "the old child finished")
         let result = try #require(store.treePulses.last { $0.to == .agent(agent.id) })

@@ -164,7 +164,7 @@ import Testing
         #expect(layout.dot(.right, of: id("a"))?.id == id("middle"))
     }
 
-    /// A subagent of an earlier task folds in the moment it finishes, as its result sets off.
+    /// A subagent of an earlier task folds in the moment it fails, as word of that sets off.
     @Test func aResultWhoseDotHasFoldedLeavesFromTheFoldedOne() {
         func fold(_ call: String, under parent: String?) -> AgentTreeNode {
             AgentTreeNode(id: .earlier(owner: Self.owner, parent: parent), name: "+1", model: nil, harness: .claude, status: .idle,

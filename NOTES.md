@@ -10,7 +10,9 @@ The sidebar's Agent Tree button (⇧⌘T) covers the panes with a live tree of w
 
 - **The first agent to start or message another is its parent, for good.** A later sender only pulses. Clearing or removing an agent ends its links.
 - **Finished is green whether or not it has been seen.** The tree shows state, and the sidebar shows what is new.
-- **Subagents of earlier tasks fold into "+N"** once finished. A task starts when a message starts a turn, so `/status` folds nothing.
+- **A finished agent leaves the tree** (the user's call, 2026-12-26, from six concepts). Its ring turns green, its dot runs home along its line as a drop, and its place closes. `AgentTreeExits` has the rules and the timing, and works on what is on screen, so one that finished before the tree opened never shows. Failed, stopped and waiting ones stay, a finished parent waits for all under it, and new work brings an agent back. A lead goes after its last agent, even while it works. Under Reduce Motion they fade.
+- **The tree isn't laid out in a `GeometryReader`.** SwiftUI ran the steps of an exit on time but drew them only once something else changed.
+- **Failed and stopped subagents of earlier tasks fold into "+N".** The fold keeps no agent and no tree on screen. A task starts when a message starts a turn, so `/status` folds nothing.
 - **A subagent's request outlives its agent's turn.** `Approval.subagent` and `Question.subagent` say who asks. The agent needs input for as long as one is open, and it alerts once.
 - **Stop stays while a subagent works on after its agent's turn.** On Codex it ends the agent's own turn first, and the subagents when pressed again.
 - **Messages for a Codex thread nobody owns yet are held for two seconds**, up to 256 lines or 1 MB, because a subagent can start before the call that names it returns.

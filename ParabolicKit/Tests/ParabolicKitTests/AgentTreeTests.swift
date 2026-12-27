@@ -54,7 +54,7 @@ import Testing
     }
 
     @Test func childrenAreAgentsByAgeThenSubagentsAsTheyStartedThenTheFoldedDot() {
-        let root = agent("Lead", age: 1, subagents: [sub("old"), sub("z", .running), sub("a", .running)], earlier: ["old"])
+        let root = agent("Lead", age: 1, subagents: [sub("old", .stopped), sub("z", .running), sub("a", .running)], earlier: ["old"])
         let older = agent("Older", age: 2, under: root, active: 100)
         let newer = agent("Newer", age: 3, under: root, active: 900)
         #expect(outlines([newer, root, older]) == ["Lead(Older,Newer,z,a,+1)"])
@@ -99,23 +99,31 @@ import Testing
 
     // MARK: Folding
 
-    @Test func finishedSubagentsOfEarlierTasksFoldIntoOneDotPerParent() throws {
+    @Test func failedAndStoppedSubagentsOfEarlierTasksFoldIntoOneDotPerParent() throws {
         let subagents = [
-            sub("done"), sub("broke", .failed), sub("halted", .stopped), sub("under", in: "done"), sub("lower", in: "under"),
-            sub("now"), sub("n1", in: "now"), sub("n2", in: "now"),
+            sub("broke", .failed), sub("halted", .stopped), sub("under", in: "broke", .failed), sub("lower", in: "under", .stopped),
+            sub("now"), sub("n1", in: "now", .failed), sub("n2", in: "now", .stopped),
         ]
-        let root = agent("Lead", age: 1, subagents: subagents, earlier: ["done", "broke", "halted", "under", "lower", "n1", "n2"])
-        #expect(outlines([root]) == ["Lead(now(+2),+5)"])
-        let folded = try find("+5", in: [root])
+        let root = agent("Lead", age: 1, subagents: subagents, earlier: ["broke", "halted", "under", "lower", "n1", "n2"])
+        #expect(outlines([root]) == ["Lead(now(+2),+4)"])
+        let folded = try find("+4", in: [root])
         #expect(folded.id == .earlier(owner: root.record.id, parent: nil))
         #expect(folded.status == .idle)
-        #expect(folded.statusText == "5 earlier subagents")
+        #expect(folded.statusText == "4 earlier subagents")
         #expect(folded.model == nil)
         #expect(try find("+2", in: [root]).id == .earlier(owner: root.record.id, parent: "now"))
     }
 
+    /// It has to be there for the tree to see it out, but it keeps no failed one from folding.
+    @Test func aFinishedSubagentOfAnEarlierTaskIsNotFolded() throws {
+        let root = agent("Lead", age: 1, subagents: [sub("done"), sub("broke", .failed), sub("inner", in: "broke")],
+                         earlier: ["done", "broke", "inner"])
+        #expect(outlines([root]) == ["Lead(done,+1)"])
+        #expect(try find("done", in: [root]).status == .finished)
+    }
+
     @Test func oneFoldedSubagentIsSaidInTheSingular() throws {
-        let root = agent("Lead", age: 1, subagents: [sub("done")], earlier: ["done"])
+        let root = agent("Lead", age: 1, subagents: [sub("broke", .failed)], earlier: ["broke"])
         #expect(outlines([root]) == ["Lead(+1)"])
         #expect(try find("+1", in: [root]).statusText == "1 earlier subagent")
     }
@@ -123,9 +131,10 @@ import Testing
     @Test func anEarlierSubagentKeepsItsDotWhileItOrOneUnderItRunsOrIsCurrent() {
         let subagents = [
             sub("background", .running),
-            sub("parent"), sub("middle", in: "parent"), sub("deep", in: "middle", .running), sub("sibling", in: "parent"),
-            sub("caller"), sub("fresh", in: "caller"),
-            sub("done"), sub("done-child", in: "done"),
+            sub("parent", .failed), sub("middle", in: "parent", .failed), sub("deep", in: "middle", .running),
+            sub("sibling", in: "parent", .failed),
+            sub("caller", .failed), sub("fresh", in: "caller", .failed),
+            sub("done", .stopped), sub("done-child", in: "done", .stopped),
         ]
         let earlier = Set(subagents.map(\.id)).subtracting(["fresh"])
         #expect(outlines([agent("Lead", age: 1, subagents: subagents, earlier: earlier)])
@@ -194,7 +203,7 @@ import Testing
 
         lead.ingest(.userMessage(id: "first", text: "look"))
         lead.ingest(.status(.working))
-        lead.ingest(.subagent(sub("old")))
+        lead.ingest(.subagent(sub("old", .failed)))
         lead.ingest(.turnCompleted(TurnSummary(finalText: "done")))
         lead.ingest(.status(.idle))
         lead.ingest(.userMessage(id: "second", text: "again"))

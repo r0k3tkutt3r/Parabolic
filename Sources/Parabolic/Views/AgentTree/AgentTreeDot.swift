@@ -9,6 +9,10 @@ struct AgentTreeDot: View {
     let style: AgentTreeStyle
     let width: CGFloat
     let isUnderCursor: Bool
+    /// Its mark is a drop on its way home by now, or fades under Reduce Motion.
+    let isLeaving: Bool
+    /// How many have come home to it.
+    let landed: Int
     let action: () -> Void
     @State private var isHovered = false
     @Environment(\.theme) private var theme
@@ -24,11 +28,18 @@ struct AgentTreeDot: View {
         Button(action: action) {
             VStack(spacing: 3) {
                 AgentTreeMark(node: dot.node, radius: style.radius(dot.id))
+                    .opacity(isLeaving ? 0 : 1)
+                    .animation(motion.reduced ? .treeFade : nil, value: isLeaving)
+                    .modifier(TakesIn(landed: landed))
                     .scaleEffect(isHovered ? 1.08 : 1)
                     .frame(height: Self.top(style) + style.radius(dot.id), alignment: .bottom)
                     // Its light falls over the label's background.
                     .zIndex(1)
-                if case .earlier = dot.id {} else { label }
+                if case .earlier = dot.id {} else {
+                    label
+                        .opacity(isLeaving ? 0 : 1)
+                        .animation(.treeFade, value: isLeaving)
+                }
             }
             .frame(width: width)
             .padding(.bottom, 5)
@@ -36,6 +47,7 @@ struct AgentTreeDot: View {
             .contentShape(.rect(cornerRadius: Layout.cardRadius))
         }
         .buttonStyle(.plain)
+        .allowsHitTesting(!isLeaving)
         // The whole tree is one stop for Tab, and the arrow keys go from dot to dot.
         .focusable(false)
         .onHover { isHovered = $0 }

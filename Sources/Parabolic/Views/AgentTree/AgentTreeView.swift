@@ -17,21 +17,48 @@ struct AgentTreeCanvas: View, Equatable {
     let trees: [AgentTree]
     let pulses: [AgentTreePulse]
     let onOpen: (AgentTreeNode.ID) -> Void
+    /// What is on screen of the trees: a finished agent is on its way out.
+    @State private var exits: AgentTreeExits
+    /// nil until it is first laid out.
+    @State private var room: CGSize?
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
+    @Environment(\.motion) private var motion
+
+    init(trees: [AgentTree], pulses: [AgentTreePulse], onOpen: @escaping (AgentTreeNode.ID) -> Void) {
+        self.trees = trees; self.pulses = pulses; self.onOpen = onOpen
+        _exits = State(initialValue: AgentTreeExits(trees, at: .now))
+    }
 
     nonisolated static func == (a: Self, b: Self) -> Bool { a.trees == b.trees && a.pulses == b.pulses }
 
     var body: some View {
-        GeometryReader { room in
-            if trees.isEmpty {
-                AgentTreeEmpty().frame(width: room.size.width, height: room.size.height)
-                    .background(alignment: .topLeading) { AgentTreeGrid(size: room.size) }
-            } else {
-                let style = AgentTreeStyle(chrome)
-                AgentTreePlot(trees: trees, layout: .fitting(trees, in: room.size, roomy: style.roomy, tight: style.tight).centered(in: room.size),
-                              pulses: pulses, room: room.size, style: style, onOpen: onOpen)
+        // Not in a GeometryReader, which would leave a step of `exits` undrawn until something else changed.
+        ZStack {
+            if let room {
+                if exits.trees.isEmpty {
+                    AgentTreeEmpty().frame(width: room.width, height: room.height)
+                        .background(alignment: .topLeading) { AgentTreeGrid(size: room) }
+                        .transition(.opacity)
+                } else {
+                    let style = AgentTreeStyle(chrome)
+                    AgentTreePlot(trees: exits.trees,
+                                  layout: .fitting(exits.trees, in: room, roomy: style.roomy, tight: style.tight).centered(in: room),
+                                  pulses: pulses.filter { !exits.carries($0) }, exits: exits, room: room, style: style, onOpen: onOpen)
+                        .transition(.opacity)
+                }
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
+        .animation(motion.spring, value: exits.trees.isEmpty)
+        .onChange(of: motion, initial: true) { exits.isStill = motion.reduced }
+        .onChange(of: trees) { exits.update(trees, at: .now) }
+        .task(id: exits.nextChange) {
+            guard let next = exits.nextChange else { return }
+            try? await Task.sleep(for: .seconds(next.timeIntervalSinceNow))
+            // Not before it is due, whatever the clocks say: nothing would wake it again.
+            if !Task.isCancelled { exits.advance(to: max(next, .now)) }
         }
         .background { theme[.surface].ignoresSafeArea() }
         .accessibilityElement(children: .contain)

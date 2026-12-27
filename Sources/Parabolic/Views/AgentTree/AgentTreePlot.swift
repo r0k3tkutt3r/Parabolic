@@ -1,12 +1,13 @@
 import SwiftUI
 import ParabolicKit
 
-/// The laid-out trees: lines, then pulses, then dots, which scroll once they don't fit. The arrow keys move
-/// between dots and Return opens one.
+/// The laid-out trees: lines, then pulses and those running home, then dots, which scroll once they don't fit. The
+/// arrow keys move between dots and Return opens one.
 struct AgentTreePlot: View {
     let trees: [AgentTree]
     let layout: AgentTreeLayout
     let pulses: [AgentTreePulse]
+    let exits: AgentTreeExits
     let room: CGSize
     let style: AgentTreeStyle
     let onOpen: (AgentTreeNode.ID) -> Void
@@ -28,6 +29,7 @@ struct AgentTreePlot: View {
                 ZStack(alignment: .topLeading) {
                     lines(from: sources)
                     ForEach(layout.routes(for: pulses)) { AgentTreePulseView(route: $0, style: style) }
+                    homecomings
                     if layout.regions.count > 1 { titles }
                     dots(from: sources)
                 }
@@ -89,12 +91,39 @@ struct AgentTreePlot: View {
     private func lines(from sources: [AgentTreeNode.ID: CGPoint]) -> some View {
         let byID = Dictionary(layout.dots.map { ($0.id, $0) }) { first, _ in first }
         return ForEach(layout.edges) { edge in
-            if let from = byID[edge.from], let to = byID[edge.to] {
+            // One that runs home takes its line along.
+            if let from = byID[edge.from], let to = byID[edge.to], motion.reduced || !exits.isLeaving(to.id) {
                 ArrivingLine(from: from.center, to: to.center, fromRadius: style.reach(from.id), toRadius: style.reach(to.id),
                              source: sources[to.id])
+                    .opacity(exits.isLeaving(to.id) ? 0 : 1)
+                    .animation(.treeFade, value: exits.isLeaving(to.id))
                     .transition(.asymmetric(insertion: sources[to.id] == nil ? .opacity : .identity, removal: .opacity))
             }
         }
+        .accessibilityHidden(true)
+    }
+
+    /// Those running home, and what their parents make of the last ones to arrive. The dots lie over both.
+    private var homecomings: some View {
+        let byID = Dictionary(layout.dots.map { ($0.id, $0) }) { first, _ in first }
+        return ZStack(alignment: .topLeading) {
+            ForEach(motion.reduced ? [] : layout.dots.filter { exits.isLeaving($0.id) }) { dot in
+                if let parent = dot.parent.flatMap({ byID[$0] }) {
+                    AgentTreeDropView(node: dot.node, from: parent.center, to: dot.center, fromReach: style.reach(parent.id),
+                                      radius: style.radius(dot.id))
+                        // It takes over from the dot as it is.
+                        .transition(.identity)
+                }
+            }
+            ForEach(exits.landings) { landing in
+                if let parent = byID[landing.parent] {
+                    AgentTreeRipple(node: landing.node, radius: style.radius(parent.id)).position(parent.center)
+                }
+            }
+        }
+        // Of its own size, a ripple that goes would shift the drops.
+        .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
@@ -103,7 +132,8 @@ struct AgentTreePlot: View {
         return AtPoints(size: layout.size) {
             ForEach(Array(layout.dots.enumerated()), id: \.element.id) { index, dot in
                 AgentTreeDot(dot: dot, spoken: layout.spokenLabel(for: dot), style: style, width: width,
-                             isUnderCursor: isFocused && cursor == dot.id) { onOpen(dot.id) }
+                             isUnderCursor: isFocused && cursor == dot.id, isLeaving: exits.isLeaving(dot.id),
+                             landed: exits.landed(on: dot.id)) { onOpen(dot.id) }
                     .modifier(Arrives(from: sources[dot.id], to: dot.center))
                     .id(dot.id)
                     .layoutValue(key: PointKey.self, value: CGPoint(x: dot.center.x - width / 2,

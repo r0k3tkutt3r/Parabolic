@@ -31,6 +31,13 @@ public struct AgentTreeCurve: Equatable, Sendable {
         }
     }
 
+    /// Its place at `t`, 0 at the start and 1 at the end.
+    public func point(at t: CGFloat) -> CGPoint {
+        let u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+        return CGPoint(x: a * start.x + b * control1.x + c * control2.x + d * end.x,
+                       y: a * start.y + b * control1.y + c * control2.y + d * end.y)
+    }
+
     /// Holds the whole curve.
     public var bounds: CGRect {
         let xs = [start.x, control1.x, control2.x, end.x], ys = [start.y, end.y]
@@ -100,7 +107,7 @@ extension AgentTreeLayout {
         }
     }
 
-    /// Where a subagent of an earlier task went as it finished, just when its result set off.
+    /// Where a subagent of an earlier task went as it failed, just when word of that set off.
     private func fold(of id: AgentTreeNode.ID) -> Dot? {
         guard case .subagent(let owner, let call) = id else { return nil }
         return dots.first { $0.id.owner == owner && $0.node.folded.contains(call) }
