@@ -1,5 +1,13 @@
 # Notes
 
+## Token count at launch (2026-12-26)
+
+The Token burn card showed "…" for six seconds or more after launch, because every launch read every Claude and Codex log again (1.78 GB in 874 files here). `TokenUsage` now keeps what each log held in `tokens.json` and reads that file before the first frame, then rescans only the logs that changed.
+
+- **Raise `Snapshot.currentVersion` when the counting changes.** Logs that never change again are never read again, so they would keep their old counts.
+- **The file is saved at most every five minutes.** Working agents change their logs constantly. The next launch catches up on whatever was missed.
+- **The scan searches for the usage marker, not for line breaks.** Splitting the logs into lines was about 78% of the old scan.
+
 ## Agent tree (branch `agent-tree`, 2026-12-26)
 
 The sidebar's Agent Tree button (⇧⌘T) covers the panes with a live tree of who started whom: orchestrator, workers, subagents, to any depth. A dot's fill is its model's family and its ring is its status. A pulse runs along the line for each message and result. Clicking a dot opens its agent, at the subagent's card where the transcript has one.

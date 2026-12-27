@@ -68,9 +68,23 @@ public enum TokenLogs {
         return records
     }
 
+    /// Few lines match in logs that run to gigabytes, so this finds the marker first and looks for
+    /// line breaks only around it.
     private static func lines(of data: Data, containing marker: String) -> [Data] {
-        let needle = Data(marker.utf8)
-        return data.split(separator: UInt8(ascii: "\n")).filter { $0.range(of: needle) != nil }
+        let newline = UInt8(ascii: "\n")
+        return data.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return [] }
+            var lines: [Data] = []
+            var start = 0
+            while let hit = memmem(base + start, bytes.count - start, marker, marker.utf8.count) {
+                let match = UnsafeRawPointer(hit) - base
+                let lower = bytes[start..<match].lastIndex(of: newline).map { $0 + 1 } ?? start
+                let upper = memchr(hit, Int32(newline), bytes.count - match).map { UnsafeRawPointer($0) - base } ?? bytes.count
+                lines.append(data[data.startIndex + lower ..< data.startIndex + upper])
+                start = upper
+            }
+            return lines
+        }
     }
 
     private static func parse(_ timestamp: String?) -> Date? {
@@ -107,18 +121,24 @@ public enum TokenLogs {
     }
 }
 
-/// Totals over every harness log, rescanning only files whose size or date changed.
+/// Totals over every harness log, rescanning only files whose size or date changed. What each file
+/// held is kept in `tokens.json`, so a launch starts from the last count instead of reading every log.
 @MainActor @Observable
 public final class TokenUsage {
-    public static let shared = TokenUsage(claude: TokenLogs.claudeRoot(), codex: TokenLogs.codexRoot())
+    public static let shared = TokenUsage(claude: TokenLogs.claudeRoot(), codex: TokenLogs.codexRoot(),
+                                          file: AgentStore.defaultRoot.appending(path: "tokens.json"))
 
-    public private(set) var records: [TokenRecord] = []
-    public private(set) var hasLoaded = false
+    public private(set) var records: [TokenRecord]
+    public private(set) var hasLoaded: Bool
     @ObservationIgnored private let scanner: Scanner
     @ObservationIgnored private var isRefreshing = false
 
-    public init(claude: URL, codex: URL) {
-        scanner = Scanner(claude: claude, codex: codex)
+    /// Reads `file` right here, so the first frame already has a count to show.
+    public init(claude: URL, codex: URL, file: URL) {
+        let saved = Snapshot(from: file)
+        records = saved?.records ?? []
+        hasLoaded = saved != nil
+        scanner = Scanner(claude: claude, codex: codex, file: file, snapshot: saved ?? Snapshot())
     }
 
     public func refresh() async {
@@ -139,41 +159,108 @@ public final class TokenUsage {
         return totals
     }
 
-    private actor Scanner {
-        let claude: URL
-        let codex: URL
-        private var cache: [URL: (stamp: Stamp, records: [TokenRecord])] = [:]
+    private struct Stamp: Codable, Equatable { var size: Int; var modified: Date }
 
-        struct Stamp: Equatable { var size: Int; var modified: Date }
+    /// One log's calls. Kept as columns, which decode twice as fast at launch as records do.
+    private struct Log: Codable {
+        let stamp: Stamp
+        let harness: HarnessKind
+        private let ids: [String]
+        private let dates: [Date]
+        private let tokens: [Int]
 
-        init(claude: URL, codex: URL) { self.claude = claude; self.codex = codex }
-
-        func scan() -> [TokenRecord] {
-            var seen: Set<URL> = []
-            for (root, isClaude) in [(claude, true), (codex, false)] {
-                for (url, stamp) in Self.logs(under: root) {
-                    seen.insert(url)
-                    if cache[url]?.stamp == stamp { continue }
-                    guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { continue }
-                    let records = isClaude ? TokenLogs.claudeRecords(data)
-                                           : TokenLogs.codexRecords(data, file: url.path)
-                    cache[url] = (stamp, records)
-                }
-            }
-            cache = cache.filter { seen.contains($0.key) }
-            var ids: Set<String> = []
-            return cache.keys.sorted { $0.path < $1.path }
-                .flatMap { cache[$0]!.records }
-                .filter { ids.insert($0.id).inserted }
+        init(stamp: Stamp, harness: HarnessKind, records: [TokenRecord]) {
+            self.stamp = stamp
+            self.harness = harness
+            var seen: Set<String> = []
+            let calls = records.filter { seen.insert($0.id).inserted }
+            ids = calls.map(\.id)
+            dates = calls.map(\.date)
+            tokens = calls.map(\.tokens)
         }
 
-        private static func logs(under root: URL) -> [(URL, Stamp)] {
+        var records: [TokenRecord] {
+            zip(ids, zip(dates, tokens)).map { TokenRecord(id: $0, date: $1.0, tokens: $1.1, harness: harness) }
+        }
+    }
+
+    private struct Snapshot: Codable {
+        /// Raise this when logs are counted differently, so that saved counts are thrown away.
+        static let currentVersion = 1
+        var version = currentVersion
+        var logs: [String: Log] = [:]
+
+        init() {}
+
+        init?(from file: URL) {
+            guard let data = try? Data(contentsOf: file),
+                  let saved = try? JSONDecoder().decode(Snapshot.self, from: data),
+                  saved.version == Self.currentVersion else { return nil }
+            self = saved
+        }
+
+        /// Every call once, though a resumed session's log repeats the calls of the one before it.
+        var records: [TokenRecord] {
+            var ids: Set<String> = []
+            return logs.sorted { $0.key < $1.key }
+                .flatMap(\.value.records)
+                .filter { ids.insert($0.id).inserted }
+        }
+    }
+
+    private actor Scanner {
+        /// Working agents change their logs constantly, and the file only has to spare the next launch most of the reading.
+        static let saveInterval: Duration = .seconds(300)
+        let claude: URL
+        let codex: URL
+        let file: URL
+        private var snapshot: Snapshot
+        private var isUnsaved = false
+        private var lastSave: ContinuousClock.Instant?
+
+        init(claude: URL, codex: URL, file: URL, snapshot: Snapshot) {
+            self.claude = claude
+            self.codex = codex
+            self.file = file
+            self.snapshot = snapshot
+        }
+
+        func scan() async -> [TokenRecord] {
+            let found = Self.logs(under: claude, of: .claude) + Self.logs(under: codex, of: .codex)
+            let changed = found.filter { snapshot.logs[$0.url.path]?.stamp != $0.stamp }
+            let paths = Set(found.map(\.url.path))
+            let kept = snapshot.logs.filter { paths.contains($0.key) }
+            if !changed.isEmpty || kept.count != snapshot.logs.count { isUnsaved = true }
+            snapshot.logs = kept
+            await withTaskGroup(of: (String, Log)?.self) { group in
+                for (url, harness, stamp) in changed {
+                    group.addTask {
+                        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+                        let records = harness == .claude ? TokenLogs.claudeRecords(data)
+                                                         : TokenLogs.codexRecords(data, file: url.path)
+                        return (url.path, Log(stamp: stamp, harness: harness, records: records))
+                    }
+                }
+                for await case let (path, log)? in group { snapshot.logs[path] = log }
+            }
+            save()
+            return snapshot.records
+        }
+
+        private func save() {
+            guard isUnsaved, lastSave.map({ .now - $0 >= Self.saveInterval }) ?? true else { return }
+            guard (try? JSONEncoder().encode(snapshot).write(to: file, options: .atomic)) != nil else { return }
+            isUnsaved = false
+            lastSave = .now
+        }
+
+        private static func logs(under root: URL, of harness: HarnessKind) -> [(url: URL, harness: HarnessKind, stamp: Stamp)] {
             let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
             guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys) else { return [] }
-            var found: [(URL, Stamp)] = []
+            var found: [(url: URL, harness: HarnessKind, stamp: Stamp)] = []
             for case let url as URL in walker where url.pathExtension == "jsonl" {
                 guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
-                found.append((url, Stamp(size: values.fileSize ?? 0, modified: values.contentModificationDate ?? .distantPast)))
+                found.append((url, harness, Stamp(size: values.fileSize ?? 0, modified: values.contentModificationDate ?? .distantPast)))
             }
             return found
         }

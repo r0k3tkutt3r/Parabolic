@@ -37,7 +37,7 @@ import Testing
                    Self.codexLine("2026-11-01T09:00:03.000Z", total: 250)],
                   to: codex.appending(path: "2026/12/13/rollout.jsonl"))
 
-        let usage = TokenUsage(claude: claude, codex: codex)
+        let usage = TokenUsage(claude: claude, codex: codex, file: root.appending(path: "tokens.json"))
         await usage.refresh()
         let now = try Date("2026-12-13T20:00:00Z", strategy: .iso8601)
 
@@ -52,5 +52,57 @@ import Testing
                   to: claude.appending(path: "proj/three.jsonl"))
         await usage.refresh()
         #expect(usage.totals(in: .all, now: now)[.claude] == 240 + 112, "a refresh picks up new logs")
+    }
+
+    @Test func aRelaunchShowsTheLastCountBeforeReadingAnyLog() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "tokens-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let claude = root.appending(path: "claude"), codex = root.appending(path: "codex")
+        let file = root.appending(path: "tokens.json")
+        let first = Self.claudeLine("msg_a", "2026-12-13T10:00:00.000Z", input: 2, output: 8)
+        let grown = claude.appending(path: "grown.jsonl"), deleted = claude.appending(path: "deleted.jsonl")
+        try write([first], to: grown)
+        try write([Self.claudeLine("msg_b", "2026-12-13T10:00:00.000Z", input: 5, output: 5)], to: deleted)
+        try write([Self.codexLine("2026-12-13T09:00:00.000Z", total: 100)], to: codex.appending(path: "rollout.jsonl"))
+
+        let before = TokenUsage(claude: claude, codex: codex, file: file)
+        #expect(!before.hasLoaded, "with nothing saved there is no count to show yet")
+        await before.refresh()
+
+        // While the app is closed, one log grows, one goes away and one appears.
+        try write([first, Self.claudeLine("msg_c", "2026-12-13T11:00:00.000Z", input: 1, output: 1)], to: grown)
+        try FileManager.default.removeItem(at: deleted)
+        try write([Self.codexLine("2026-12-13T12:00:00.000Z", total: 7)], to: codex.appending(path: "new.jsonl"))
+
+        let after = TokenUsage(claude: claude, codex: codex, file: file)
+        #expect(after.hasLoaded)
+        #expect(after.totals(in: .all) == [.claude: 120 + 120, .codex: 100], "the last count, as it was saved")
+        await after.refresh()
+        #expect(after.totals(in: .all) == [.claude: 120 + 112, .codex: 107], "then what changed since")
+    }
+
+    @Test(arguments: ["not json", #"{"version":0,"logs":{}}"#])
+    func aSavedCountThatCannotBeUsedIsCountedAgain(saved: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "tokens-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let claude = root.appending(path: "claude"), file = root.appending(path: "tokens.json")
+        try write([Self.claudeLine("msg_a", "2026-12-13T10:00:00.000Z", input: 2, output: 8)], to: claude.appending(path: "one.jsonl"))
+        try write([saved], to: file)
+
+        let usage = TokenUsage(claude: claude, codex: root.appending(path: "codex"), file: file)
+        #expect(!usage.hasLoaded, "zero would read as a real count")
+        await usage.refresh()
+        #expect(usage.totals(in: .all) == [.claude: 120])
+        #expect(TokenUsage(claude: claude, codex: root, file: file).hasLoaded, "the bad file was replaced")
+    }
+
+    @Test func everyMatchingLineIsReadWhereverItSitsInTheFile() {
+        let a = Self.claudeLine("a", "2026-12-13T10:00:00.000Z", input: 1, output: 1)
+        let b = Self.claudeLine("b", "2026-12-13T10:00:00.000Z", input: 1, output: 1)
+        let ids = { (text: String) in TokenLogs.claudeRecords(Data(text.utf8)).map(\.id) }
+        #expect(ids(a + "\n" + b) == ["a", "b"], "the last line may have no line break yet")
+        #expect(ids("\n\n{}\n" + a + "\n\n{}\n" + b + "\n{}\n") == ["a", "b"])
+        #expect(ids(a + "\n" + String(b.dropLast(9))) == ["a"], "a line still being written waits for its end")
+        #expect(ids("") == [])
     }
 }
