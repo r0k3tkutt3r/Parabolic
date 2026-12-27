@@ -215,6 +215,11 @@ struct TurnSteerParams: Encodable {
     let input: [InputItem]
 }
 
+/// The turn a request belongs to.
+struct TurnScope: Decodable {
+    let turnId: String?
+}
+
 struct TurnParams: Encodable {
     let threadId: String
     let turnId: String

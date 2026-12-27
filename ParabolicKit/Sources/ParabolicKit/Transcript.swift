@@ -43,7 +43,7 @@ public struct ToolCard: Hashable, Sendable {
     }
 
     /// The result a call still running gets when its turn ends without one.
-    fileprivate mutating func settle(keeping running: Set<String> = []) {
+    fileprivate mutating func settle(keeping running: Set<String>) {
         guard !running.contains(call.id) else { return }
         if isRunning { result = ToolResult(output: output, isError: true) }
         for i in children.indices { children[i].settle(keeping: running) }
@@ -120,8 +120,14 @@ public struct Transcript: Sendable {
     private var subagentAliases: [String: String] = [:]
     /// Row position by row id, so deltas and tool updates land on their row in O(1).
     private var positions: [String: Int] = [:]
-    /// The top-level row a subagent's call is nested in, by the call's id.
-    private var nested: [String: String] = [:]
+    private struct Nesting: Sendable {
+        /// The top-level row the call is in.
+        let root: String
+        /// How many rows there were when it came, so a rewind can tell whether to keep it.
+        let rows: Int
+    }
+    /// Where each call of a subagent is, by the call's id.
+    private var nested: [String: Nesting] = [:]
 
     public init() {}
     public init(replaying events: some Sequence<AgentEvent>) {
@@ -151,9 +157,9 @@ public struct Transcript: Sendable {
             upsert(.reasoning(id: id, text: text, isStreaming: false))
         case .toolStarted(let call):
             if updateTool(call.id, { $0.call = call }) { return }
-            if let parent = call.parentID.map(subagentID), case .tool(var card)? = row(nested[parent] ?? parent),
+            if let parent = call.parentID.map(subagentID), case .tool(var card)? = row(nested[parent]?.root ?? parent),
                card.adopt(ToolCard(call: call), under: parent) {
-                nested[call.id] = card.call.id
+                nested[call.id] = Nesting(root: card.call.id, rows: items.count)
                 upsert(.tool(card))
             } else {
                 upsert(.tool(ToolCard(call: call)))
@@ -199,7 +205,7 @@ public struct Transcript: Sendable {
             guard let index = positions[item] else { return }
             items.removeSubrange(index...)
             positions = positions.filter { $0.value < index }
-            nested = nested.filter { positions[$0.value] != nil }
+            rewindNested(to: index)
             childRequests = childRequests.filter { positions[$0] != nil }
             tasks.removeAll { positions[$0] == nil }
             nextTask = nil
@@ -278,16 +284,28 @@ public struct Transcript: Sendable {
         if state.status != .running {
             let aliases = subagentAliases.compactMap { $0.value == state.id ? $0.key : nil }
             let calls = Set([state.id] + aliases)
-            for call in calls { updateTool(call) { $0.settle() } }
+            // One it started can work on without it.
+            let running = runningCalls
+            for call in calls { updateTool(call) { $0.settle(keeping: running) } }
             // A resumed conversation may lack the launch card for its subagent's tools.
             for (i, item) in items.enumerated() {
                 if case .tool(var card) = item, let parent = card.call.parentID, calls.contains(parent) {
-                    card.settle()
+                    card.settle(keeping: running)
                     items[i] = .tool(card)
                 }
             }
             expireRequests { $0.map(calls.contains) == true }
         }
+    }
+
+    private mutating func rewindNested(to rows: Int) {
+        let later = nested.filter { $0.value.rows > rows }
+        for root in Set(later.values.map(\.root)) {
+            guard case .tool(var card)? = row(root) else { continue }
+            card.remove(Set(later.keys))
+            upsert(.tool(card))
+        }
+        nested = nested.filter { $0.value.rows <= rows && positions[$0.value.root] != nil }
     }
 
     private mutating func rewindSubagents(to rows: Int) {
@@ -327,7 +345,7 @@ public struct Transcript: Sendable {
     /// Applies a change to a tool card, top-level or nested; false when no card has the id.
     @discardableResult
     private mutating func updateTool(_ id: String, _ change: (inout ToolCard) -> Void) -> Bool {
-        guard let root = nested[id] else {
+        guard let root = nested[id]?.root else {
             guard case .tool(var card)? = row(id) else { return false }
             change(&card)
             upsert(.tool(card))
@@ -382,11 +400,15 @@ public struct Transcript: Sendable {
         }
     }
 
+    /// Every call that stands for a subagent still at work.
+    private var runningCalls: Set<String> {
+        let running = Set(subagents.lazy.filter { $0.status == .running }.map(\.id))
+        return running.union(subagentAliases.compactMap { running.contains($0.value) ? $0.key : nil })
+    }
+
     /// A parent turn can finish while one of its subagents is still working.
     private mutating func settleOpenRows() {
-        let running = Set(subagents.lazy.filter { $0.status == .running }.map(\.id))
-        let aliases = subagentAliases
-        let protectedCalls = running.union(aliases.compactMap { running.contains($0.value) ? $0.key : nil })
+        let protectedCalls = runningCalls
         for (i, item) in items.enumerated() {
             switch item {
             case .assistant(let id, let text, true): items[i] = .assistant(id: id, text: text, isStreaming: false)
@@ -429,6 +451,11 @@ extension ToolCard {
         }
         for i in children.indices where children[i].adopt(child, under: parent) { return true }
         return false
+    }
+
+    fileprivate mutating func remove(_ calls: Set<String>) {
+        children.removeAll { calls.contains($0.call.id) }
+        for i in children.indices { children[i].remove(calls) }
     }
 
     /// Applies a change to this card's descendant with the id; false when it has none.

@@ -166,16 +166,18 @@ import Testing
 
     /// A subagent of an earlier task folds in the moment it finishes, as its result sets off.
     @Test func aResultWhoseDotHasFoldedLeavesFromTheFoldedOne() {
-        func fold(under parent: String?) -> AgentTreeNode {
-            AgentTreeNode(id: .earlier(owner: Self.owner, parent: parent), name: "+1", model: nil, harness: .claude, status: .idle, statusText: "")
+        func fold(_ call: String, under parent: String?) -> AgentTreeNode {
+            AgentTreeNode(id: .earlier(owner: Self.owner, parent: parent), name: "+1", model: nil, harness: .claude, status: .idle,
+                          statusText: "", folded: [call])
         }
-        let layout = AgentTreeLayout([AgentTree(root: node("a", [node("b", [fold(under: "b")]), fold(under: nil)]), project: "one")], metrics: roomy)
-        let toRoot = AgentTreePulse(from: id("gone"), to: id("a")), toChild = AgentTreePulse(from: id("gone"), to: id("b"))
+        let layout = AgentTreeLayout([AgentTree(root: node("a", [node("b", [fold("inner", under: "b")]), fold("outer", under: nil)]), project: "one")], metrics: roomy)
+        let toRoot = AgentTreePulse(from: id("outer"), to: id("a")), toChild = AgentTreePulse(from: id("inner"), to: id("b"))
         let routes = layout.routes(for: [toRoot, toChild])
         #expect(routes.map(\.from.id) == [.earlier(owner: Self.owner, parent: nil), .earlier(owner: Self.owner, parent: "b")])
         #expect(routes.map(\.followsLine) == [true, true])
-        // Another agent's, or one with nothing folded beside it, is really gone.
-        #expect(layout.routes(for: [AgentTreePulse(from: .subagent(owner: AgentID(), call: "gone"), to: id("a")),
+        // One that isn't among the folded, or is another agent's, is really gone.
+        #expect(layout.routes(for: [AgentTreePulse(from: id("gone"), to: id("a")),
+                                    AgentTreePulse(from: .subagent(owner: AgentID(), call: "outer"), to: id("a")),
                                     AgentTreePulse(from: .agent(AgentID()), to: id("a"))]).isEmpty)
     }
 

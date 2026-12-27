@@ -92,7 +92,7 @@ extension AgentTreeLayout {
         let byID = Dictionary(dots.map { ($0.id, $0) }) { first, _ in first }
         var queues: [[AgentTreeNode.ID]: Int] = [:]
         return pulses.compactMap { pulse in
-            guard pulse.from != pulse.to, let to = byID[pulse.to], let from = byID[pulse.from] ?? fold(of: pulse.from, under: to.id)
+            guard pulse.from != pulse.to, let to = byID[pulse.to], let from = byID[pulse.from] ?? fold(of: pulse.from)
             else { return nil }
             let queue = queues[[from.id, to.id], default: 0]
             queues[[from.id, to.id]] = queue + 1
@@ -101,11 +101,9 @@ extension AgentTreeLayout {
     }
 
     /// Where a subagent of an earlier task went as it finished, just when its result set off.
-    private func fold(of id: AgentTreeNode.ID, under parent: AgentTreeNode.ID) -> Dot? {
-        guard case .subagent(let owner, _) = id else { return nil }
-        return dots.first { dot in
-            if case .earlier(owner, _) = dot.id { dot.parent == parent } else { false }
-        }
+    private func fold(of id: AgentTreeNode.ID) -> Dot? {
+        guard case .subagent(let owner, let call) = id else { return nil }
+        return dots.first { $0.id.owner == owner && $0.node.folded.contains(call) }
     }
 
     public enum Direction: Sendable { case left, right, up, down }

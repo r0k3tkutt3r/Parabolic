@@ -380,6 +380,9 @@ public final class AgentSession: Identifiable {
         }
     }
 
+    /// Whether `interrupt` has a turn or a subagent to stop. A subagent can outlast the turn that started it.
+    public var canStop: Bool { status.isMidTurn || transcript.hasRunningSubagent }
+
     public func interrupt() {
         guard !isBetweenHarnesses else { return giveUp("Stopped waiting for a usage limit to reset.") }
         withdrawRequests()

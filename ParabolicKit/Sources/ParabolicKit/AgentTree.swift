@@ -40,11 +40,13 @@ public struct AgentTreeNode: Identifiable, Hashable, Sendable {
     /// The status in words, such as "Needs permission".
     public let statusText: String
     public let children: [AgentTreeNode]
+    /// The calls of the subagents folded into it.
+    let folded: Set<String>
 
     public init(id: ID, name: String, model: String?, harness: HarnessKind, status: Status, statusText: String,
-                children: [AgentTreeNode] = []) {
+                children: [AgentTreeNode] = [], folded: Set<String> = []) {
         self.id = id; self.name = name; self.model = model; self.harness = harness
-        self.status = status; self.statusText = statusText; self.children = children
+        self.status = status; self.statusText = statusText; self.children = children; self.folded = folded
     }
 }
 
@@ -139,26 +141,26 @@ extension AgentTree.Member {
         let positions = Dictionary(subagents.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         let forest = Forest(parents: subagents.map { $0.parentID.flatMap { positions[$0] } })
 
-        /// `count` is every subagent in and under these; `isAnyShown`, whether one has a dot to itself.
-        func dots(_ siblings: [Int], under parent: String?) -> (nodes: [AgentTreeNode], count: Int, isAnyShown: Bool) {
-            var nodes: [AgentTreeNode] = [], count = 0, folded = 0
+        /// `folded` is every subagent of these without a dot to itself, and `isAnyShown`, whether one has it.
+        func dots(_ siblings: [Int], under parent: String?) -> (nodes: [AgentTreeNode], folded: Set<String>, isAnyShown: Bool) {
+            var nodes: [AgentTreeNode] = [], folded: Set<String> = []
             for i in siblings {
                 let subagent = subagents[i]
                 let below = dots(forest.children[i], under: subagent.id)
-                count += 1 + below.count
                 if earlier.contains(subagent.id), subagent.status != .running, !below.isAnyShown {
-                    folded += 1 + below.count
+                    folded.formUnion(below.folded.union([subagent.id]))
                 } else {
                     nodes.append(node(for: subagent, over: below.nodes))
                 }
             }
             let isAnyShown = !nodes.isEmpty
-            if folded > 0 {
-                nodes.append(AgentTreeNode(id: .earlier(owner: record.id, parent: parent), name: "+\(folded)", model: nil,
+            if !folded.isEmpty {
+                nodes.append(AgentTreeNode(id: .earlier(owner: record.id, parent: parent), name: "+\(folded.count)", model: nil,
                                            harness: record.harness, status: .idle,
-                                           statusText: "\(folded) earlier subagent\(folded == 1 ? "" : "s")"))
+                                           statusText: "\(folded.count) earlier subagent\(folded.count == 1 ? "" : "s")",
+                                           folded: folded))
             }
-            return (nodes, count, isAnyShown)
+            return (nodes, folded, isAnyShown)
         }
         return dots(forest.roots, under: nil).nodes
     }

@@ -23,8 +23,10 @@ extension Transcript {
         return requests
     }
 
+    var hasRunningSubagent: Bool { subagents.contains { $0.status == .running } }
+
     var hasWorkingSubagent: Bool {
-        guard subagents.contains(where: { $0.status == .running }) else { return false }
+        guard hasRunningSubagent else { return false }
         let waiting = subagentRequests
         return subagents.contains { $0.status == .running && waiting[$0.id] == nil }
     }

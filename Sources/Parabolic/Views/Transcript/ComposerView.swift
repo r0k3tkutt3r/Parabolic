@@ -8,6 +8,8 @@ struct ComposerView: View {
     let draft: DraftBox
     /// A turn is in flight. Sending still works and steers it.
     let isWorking: Bool
+    /// Stop shows for a subagent still at work too.
+    var canStop = false
     var activity = ComposerActivity(status: .idle, permitsBand: false)
     var harness: HarnessKind?
     var model: ModelChoice?
@@ -392,7 +394,7 @@ struct ComposerView: View {
     private var actionButtons: some View {
         let isEnabled = hasInput && canSend
         return HStack(spacing: Layout.iconSpacing) {
-            if isWorking {
+            if isWorking || canStop {
                 Button(action: onStop) {
                     Image(systemName: "stop.fill")
                         .font(.system(size: 11, weight: .bold))

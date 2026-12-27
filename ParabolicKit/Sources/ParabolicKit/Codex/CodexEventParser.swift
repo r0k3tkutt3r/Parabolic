@@ -56,6 +56,14 @@ struct CodexEventParser: Sendable {
         var parser: CodexEventParser
         /// The call that gave this child its current work and receives its answer.
         var answerCard: String
+        /// The call whose answer has come.
+        var answered: String?
+
+        /// Ends the work under way, with what its call shows for it.
+        mutating func finish(_ status: Subagent.Status, _ output: String) -> [AgentEvent] {
+            answered = answerCard
+            return become(status) + [.toolFinished(id: answerCard, result: ToolResult(output: output, isError: status == .failed))]
+        }
 
         mutating func become(_ status: Subagent.Status) -> [AgentEvent] {
             guard status != subagent.status else { return [] }
@@ -123,7 +131,11 @@ struct CodexEventParser: Sendable {
     mutating func parse(_ line: CodexLine) -> [AgentEvent] {
         if thread == nil { thread = line.threadID }
         let caller = line.threadID.flatMap { children[$0]?.subagent.id }
-        let events = if caller != nil, let thread = line.threadID { subagent(thread, line) } else { read(line) }
+        var events = if caller != nil, let thread = line.threadID { subagent(thread, line) } else { read(line) }
+        // A quick subagent answers before the call that started it returns, whose own result is empty.
+        if let item = line.item, children.values.contains(where: { $0.answered == item.id }) {
+            events.removeAll { if case .toolFinished(item.id, _) = $0 { true } else { false } }
+        }
         return events + started(by: line.item, caller: caller)
     }
 
@@ -150,18 +162,19 @@ struct CodexEventParser: Sendable {
         guard var child = children[thread] else { return [] }
         let card = child.subagent.id
         var events: [AgentEvent] = []
+        // Its turn/started can be lost before the thread is claimed. Without a turn, Stop couldn't reach it.
+        if case .request = line.kind, child.parser.turn == nil, let turn = line.params(TurnScope.self)?.turnId {
+            child.parser.turn = Turn(id: turn, usageBefore: child.parser.usage)
+            events += child.become(.running)
+        }
         for event in child.parser.read(line, subagent: card) {
             switch event {
             case .status(.working):
                 events += child.become(.running)
             case .turnCompleted(let turn):
-                events += child.become(turn.interrupted ? .stopped : .completed)
-                if !turn.interrupted {
-                    events.append(.toolFinished(id: child.answerCard, result: ToolResult(output: turn.finalText, isError: false)))
-                }
+                events += turn.interrupted ? child.become(.stopped) : child.finish(.completed, turn.finalText)
             case .turnFailed(let reason), .limitReached(let reason, _):
-                events += child.become(.failed)
-                events.append(.toolFinished(id: child.answerCard, result: ToolResult(output: reason, isError: true)))
+                events += child.finish(.failed, reason)
             case .toolStarted(let call):
                 events.append(.toolStarted(ToolCall(id: call.id, name: call.name, inputJSON: call.inputJSON,
                                                     summary: call.summary, parentID: card)))

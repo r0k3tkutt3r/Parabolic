@@ -132,6 +132,7 @@ struct AgentView: View {
     private var composer: some View {
         ComposerView(draft: draft,
                      isWorking: session.status.isMidTurn,
+                     canStop: session.canStop,
                      activity: composerActivity,
                      harness: session.record.harness,
                      model: modelChoice,
