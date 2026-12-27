@@ -74,7 +74,8 @@ private final class BundleToken {}
             text == "long" ? [.status(.working)] : FakeBehavior.echo(text, session)
         }))
         store = AgentStore(root: root, makeHarness: fakes.make)
-        store.modelOptions = { _ in [ModelOption(id: "small", displayName: "Small"), ModelOption(id: "big", displayName: "Big", isDefault: true)] }
+        store.modelOptions = { _ in [ModelOption(id: "small", displayName: "Small"),
+                                       ModelOption(id: "big", displayName: "Big", isDefault: true, efforts: ["low", "high"])] }
         try store.openBridge(shim: URL(filePath: "/unused"))
     }
 
@@ -108,6 +109,9 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         #expect(tools.compactMap { $0["name"]?.string } == ["list_agents", "send_message", "read_transcript", "open_pane", "spawn_agent", "rename_session",
                                                            "browser_navigate", "browser_read", "browser_snapshot", "browser_click",
                                                            "browser_type", "browser_eval", "browser_screenshot"])
+        let spawn = tools.first { $0["name"] == "spawn_agent" }?["inputSchema"]
+        #expect(spawn?["required"] == .array(["harness", "prompt", "effort"]))
+        #expect(spawn?["properties"]?["effort"]?["type"] == "string")
         #expect(try await shim.request("resources/list")?["code"] == .number(-32601))
         await shim.hangUp()
     }
@@ -187,13 +191,18 @@ private func userTexts(_ session: AgentSession) async -> [String] {
             (.browserNavigate, ["url": "localhost:3000"], "`url` must be a full http or https address, not \"localhost:3000\"."),
             (.browserClick, ["ref": "Save"], "browser_click needs `ref`, a number from browser_snapshot."),
             (.browserType, ["ref": .number(1)], "browser_type needs `text`."),
-            (.spawnAgent, ["harness": "claude", "prompt": "hi", "folder": "nowhere"],
+            (.spawnAgent, ["harness": "claude", "prompt": "hi"], "spawn_agent needs `effort`."),
+            (.spawnAgent, ["harness": "claude", "prompt": "hi", "effort": "max"],
+             "big has no effort level \"max\". It has low, high."),
+            (.spawnAgent, ["harness": "claude", "prompt": "hi", "effort": "low", "folder": "nowhere"],
              "There is no folder at \(app.folder.path)/nowhere."),
-            (.spawnAgent, ["harness": "claude", "prompt": "hi", "model": "huge"], "Claude has no model \"huge\". It has small, big."),
+            (.spawnAgent, ["harness": "claude", "prompt": "hi", "effort": "low", "model": "huge"],
+             "Claude has no model \"huge\". It has small, big."),
         ]
         for (tool, arguments, reason) in calls {
             #expect(try await shim.call(tool, arguments) == "failed: \(reason)")
         }
+        #expect(app.store.sessions.map(\.id) == [agent.id], "a refused spawn leaves no agent")
         app.store.removeAgent(agent.id)
         #expect(try await shim.call(.listAgents) == "failed: This agent is no longer in Parabolic.")
         await shim.hangUp()
@@ -290,7 +299,8 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         let caller = app.agent(mode: mode)
         app.store.arrange { $0.show(caller.id) }
         let shim = try app.shim(for: caller)
-        #expect(try await shim.call(.spawnAgent, ["harness": "codex", "prompt": "write tests"]).hasPrefix("Started Codex 1 (id "))
+        #expect(try await shim.call(.spawnAgent, ["harness": "codex", "prompt": "write tests", "effort": "high"])
+            .hasPrefix("Started Codex 1 (id "))
         let spawned = try #require(app.store.sessions.last)
         #expect(spawned.record.harness == .codex)
         #expect(spawned.record.model == "big", "the harness's default")
@@ -301,8 +311,27 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         #expect(app.store.layout.panes.map(\.agent) == [caller.id, spawned.id])
 
         app.store.preferredModel = { _ in "small" }
-        _ = try await shim.call(.spawnAgent, ["harness": "claude", "prompt": "hi"])
+        _ = try await shim.call(.spawnAgent, ["harness": "claude", "prompt": "hi", "effort": "low"])
         #expect(app.store.sessions.last?.record.model == "small", "the user's default wins")
+        await shim.hangUp()
+    }
+
+    @Test func aSpawnedAgentRunsAtTheEffortItsCallerChose() async throws {
+        let app = try Bridged()
+        defer { app.close() }
+        let shim = try app.shim(for: app.agent())
+        let started = try await shim.call(.spawnAgent, ["harness": "claude", "prompt": "hi", "effort": "high"])
+        #expect(started.contains(" on big at high effort in "))
+        #expect(app.store.sessions.last?.record.effort == "high")
+        await eventually({ app.fakes.all.first?.calls.withLock { $0.starts.first?.effort } == "high" }, "its first turn runs at that effort")
+
+        let plain = try await shim.call(.spawnAgent, ["harness": "claude", "prompt": "hi", "effort": "high", "model": "small"])
+        #expect(plain.contains(" on small, which has no effort levels, in "))
+        #expect(app.store.sessions.last?.record.effort == nil)
+
+        app.store.modelOptions = { _ in [] }
+        _ = try await shim.call(.spawnAgent, ["harness": "claude", "prompt": "hi", "effort": "high", "model": "unlisted"])
+        #expect(app.store.sessions.last?.record.effort == "high", "without a model list to check against, the choice stands")
         await shim.hangUp()
     }
 

@@ -202,6 +202,7 @@ Verified on the real app with Haiku and Codex agents. Claude, asked to "ask the 
 ### Decisions
 
 - **`spawn_agent` asks for approval in "Ask first".** So do messages to an agent in a looser mode and sites not on this Mac, on cards Parabolic raises itself. It starts a new process on the user's usage. The new agent gets its creator's permission mode.
+- **`spawn_agent` requires `effort`** (the user's call, 2026-12-26), so the caller picks a level for the task. Levels differ by model, so the bridge checks it against the model's own list and names the levels it has. A model without any, such as Haiku 4.5, starts anyway and the answer says so.
 - **An agent's browser is hidden until the user shows it** (the user's call), so `open_pane` with kind `browser` loads a page without opening a pane. The page loads at once and stays alive while hidden.
 - **Messages waiting for a busy agent are saved with it**, and start a turn on the next launch if Parabolic quits first.
 - **The diff and browser panes are minimal.** M11 and M10 build them out. The diff reloads when an agent in that folder starts or stops working, not on every file change.

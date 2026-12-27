@@ -56,7 +56,7 @@ private struct Hop: Equatable {
     }
 
     func spawn(from caller: AgentSession) async throws -> AgentSession {
-        _ = try await store.perform(.spawnAgent(harness: .claude, model: nil, folder: nil, prompt: "work"), for: caller.id)
+        _ = try await store.perform(.spawnAgent(harness: .claude, model: nil, effort: "low", folder: nil, prompt: "work"), for: caller.id)
         return try #require(store.sessions.last)
     }
 
@@ -95,8 +95,8 @@ private struct Hop: Equatable {
     @Test func aSpawnThatIsRefusedLeavesNothing() async throws {
         let team = try Team()
         let lead = team.agent()
-        for call in [BridgeCall.spawnAgent(harness: .claude, model: "huge", folder: nil, prompt: "work"),
-                     .spawnAgent(harness: .claude, model: nil, folder: "nowhere", prompt: "work")] {
+        for call in [BridgeCall.spawnAgent(harness: .claude, model: "huge", effort: "low", folder: nil, prompt: "work"),
+                     .spawnAgent(harness: .claude, model: nil, effort: "low", folder: "nowhere", prompt: "work")] {
             await #expect(throws: BridgeError.self) { try await team.store.perform(call, for: lead.id) }
         }
         #expect(team.store.sessions.map(\.id) == [lead.id])

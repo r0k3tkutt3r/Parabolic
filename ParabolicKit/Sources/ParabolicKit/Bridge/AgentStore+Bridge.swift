@@ -57,8 +57,8 @@ extension AgentStore {
         case .browse(let action):
             guard let browse else { throw BridgeError("Browsers aren't available.") }
             return try await browse(caller.id, action)
-        case .spawnAgent(let harness, let model, let folder, let prompt):
-            return try await spawn(harness, model: model, folder: folder, prompt: prompt, for: caller)
+        case .spawnAgent(let harness, let model, let effort, let folder, let prompt):
+            return try await spawn(harness, model: model, effort: effort, folder: folder, prompt: prompt, for: caller)
         case .renameSession(let name):
             return try rename(caller, to: name)
         }
@@ -87,7 +87,7 @@ extension AgentStore {
         return "This conversation is now named \"\(name)\"."
     }
 
-    private func spawn(_ harness: HarnessKind, model: String?, folder: String?, prompt: String,
+    private func spawn(_ harness: HarnessKind, model: String?, effort: String, folder: String?, prompt: String,
                        for caller: AgentSession) async throws(BridgeError) -> String {
         let place = folder.map {
             URL(filePath: ($0 as NSString).expandingTildeInPath, directoryHint: .isDirectory, relativeTo: caller.folder).standardizedFileURL
@@ -103,10 +103,18 @@ extension AgentStore {
         guard let chosen = model ?? preferredModel?(harness) ?? (options.first(where: \.isDefault) ?? options.first)?.id else {
             throw BridgeError("Couldn't load \(harness.displayName)'s models, so there is none to start on.")
         }
+        // nil when the model isn't listed, so its levels aren't known.
+        let levels = options.first { $0.id == chosen }?.efforts
+        let takesEffort = levels?.isEmpty != true
+        if let levels, takesEffort, !levels.contains(effort) {
+            throw BridgeError("\(chosen) has no effort level \"\(effort)\". It has \(levels.joined(separator: ", ")).")
+        }
         // The caller's own mode, so an agent can't get around "Ask first" by starting one that doesn't.
         let agent = createAgent(harness: harness, model: chosen, folder: place, permissionMode: caller.permissionMode)
+        if takesEffort { agent.setEffort(effort) }
         deliver(prompt, to: agent, from: caller)
-        let started = "Started \(agent.record.name) (id \(agent.id)) on \(chosen) in \(place.path)."
+        let started = "Started \(agent.record.name) (id \(agent.id)) on \(chosen)"
+            + (takesEffort ? " at \(effort) effort" : ", which has no effort levels,") + " in \(place.path)."
         do throws(BridgeError) { try open(.agent(agent.id), for: caller) } catch {
             return "\(started) It's in the sidebar: \(error.description)"
         }

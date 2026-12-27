@@ -90,6 +90,9 @@ enum BridgeTool: String, CaseIterable, Sendable {
         case .spawnAgent:
             [("harness", choice(harnesses, "Which CLI runs the agent."), true),
              ("prompt", text("The task, with everything the agent needs to know: it can't see your conversation."), true),
+             ("effort", text("How hard it thinks. Most models have low, medium, high, xhigh and max, and a call with a level the "
+                 + "model lacks is refused with those it has. Choose for this task: low for simple, mechanical work, higher "
+                 + "the more judgment it takes. More effort is slower and spends more of the user's usage."), true),
              ("model", text("A model id. The user's default if left out."), false),
              ("folder", text("The folder it works in. Yours if left out."), false)]
         case .renameSession: [("name", text("Two to four plain words for the work, such as \"Fix login redirect\"."), true)]
@@ -151,7 +154,7 @@ enum BridgeCall: Equatable, Sendable {
     case openAgent(String?)
     case openDiff(String?)
     case browse(BrowserAction)
-    case spawnAgent(harness: HarnessKind, model: String?, folder: String?, prompt: String)
+    case spawnAgent(harness: HarnessKind, model: String?, effort: String, folder: String?, prompt: String)
     case renameSession(String)
 
     init(tool name: String, arguments: JSONValue) throws(BridgeError) {
@@ -198,7 +201,7 @@ enum BridgeCall: Equatable, Sendable {
             }
         case .spawnAgent:
             self = .spawnAgent(harness: try choice("harness", HarnessKind.self), model: optional("model"),
-                               folder: optional("folder"), prompt: try required("prompt"))
+                               effort: try required("effort"), folder: optional("folder"), prompt: try required("prompt"))
         case .renameSession: self = .renameSession(try required("name"))
         case .browserNavigate: self = .browse(.navigate(try address()))
         case .browserRead: self = .browse(.read)
