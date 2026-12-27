@@ -152,9 +152,7 @@ public enum OutputFilter {
     public static func output(of card: ToolCard, raw: Bool = false) -> ToolOutput {
         let text = card.result?.output ?? card.output
         if raw { return .text(text) }
-        if card.activity == .reading, let result = card.result, !result.isError, let read = fileRead(result.output, by: card) {
-            return read
-        }
+        if let read = fileRead(of: card) { return read }
         let clean = cleaned(text)
         return card.isShell ? tail(clean) : .text(clean)
     }
@@ -168,10 +166,13 @@ public enum OutputFilter {
         return ("Read", paths.isEmpty ? card.call.summary : paths.joined(separator: ", "))
     }
 
-    /// Rule: a file read is only its length. nil when the text isn't the file, as when Claude says
-    /// the file is empty. Claude numbers each line, and shows the file's final newline as an empty
-    /// numbered line, which no editor counts.
-    private static func fileRead(_ text: String, by card: ToolCard) -> ToolOutput? {
+    /// Rule: a file read is only its length. nil when the card isn't a finished read, or when the text
+    /// isn't the file, as when Claude says the file is empty. Claude numbers each line, and shows the
+    /// file's final newline as an empty numbered line, which no editor counts.
+    /// Apart from `output(of:)` so a closed card can ask without its output being cleaned.
+    public static func fileRead(of card: ToolCard) -> ToolOutput? {
+        guard card.activity == .reading, let result = card.result, !result.isError else { return nil }
+        let text = result.output
         guard !text.isEmpty else { return .file(lines: card.isShell ? 0 : nil) }
         let lines = text.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
         let numbered = lines.compactMap(afterNumber)
@@ -194,32 +195,96 @@ public enum OutputFilter {
 
     /// Rule: shell output shows its last lines.
     static func tail(_ text: String) -> ToolOutput {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let hidden = lines.count - shellTail
+        var lineStarts = [text.startIndex]
+        var previous: UInt8?
+        for index in text.utf8.indices {
+            let byte = text.utf8[index]
+            // `\r\n` is one Character, and not a newline.
+            if byte == UInt8(ascii: "\n"), previous != UInt8(ascii: "\r") { lineStarts.append(text.utf8.index(after: index)) }
+            previous = byte
+        }
+        let hidden = lineStarts.count - shellTail
         guard hidden > 0 else { return .text(text) }
-        return .tail(lines.suffix(shellTail).joined(separator: "\n"), hiddenLines: hidden, all: text)
+        return .tail(String(text[lineStarts[hidden]...]), hiddenLines: hidden, all: text)
     }
 
     /// Rule: no terminal escapes, no overwritten progress frames, no runs of blank lines.
+    /// One pass over the bytes: an open card's whole output comes through here on every chunk it streams.
     static func cleaned(_ text: String) -> String {
-        var kept: [Substring] = []
-        let plain = text.replacing(terminalEscape, with: "").replacing("\r\n", with: "\n")
-        for line in plain.split(separator: "\n", omittingEmptySubsequences: false) {
-            // A carriage return starts the line over, so a terminal ends up showing the last frame.
-            let shown = line.split(separator: "\r").last ?? ""
-            let isBlank = shown.allSatisfy(\.isWhitespace)
-            if isBlank, kept.last.map({ $0.isEmpty }) ?? true { continue }
-            kept.append(isBlank ? "" : shown)
+        let bytes = Array(text.utf8)
+        var kept: [UInt8] = []
+        kept.reserveCapacity(bytes.count + 1)
+        var lineStart = 0
+        var returns = 0
+        var isAfterBlank = true
+        func endLine() {
+            let isBlank = isBlank(kept[lineStart...])
+            if isBlank { kept.removeSubrange(lineStart...) }
+            if !isBlank || !isAfterBlank { kept.append(UInt8(ascii: "\n")) }
+            isAfterBlank = isBlank
+            lineStart = kept.count
+            returns = 0
         }
-        while kept.last?.isEmpty == true { kept.removeLast() }
-        return kept.joined(separator: "\n")
+        var next = 0
+        while next < bytes.count {
+            let byte = bytes[next]
+            if byte == 0x1B, let end = endOfEscape(in: bytes, at: next) {
+                next = end
+                continue
+            }
+            next += 1
+            switch byte {
+            case UInt8(ascii: "\r"):
+                returns += 1
+            case UInt8(ascii: "\n") where returns < 2:
+                endLine()
+            case UInt8(ascii: "\n"):
+                // `\r\r\n` ends no line. Once its `\r\n` is a `\n`, that and the first `\r` are one Character.
+                if returns > 2 { kept.removeSubrange(lineStart...) }
+                kept += [UInt8(ascii: "\r"), byte]
+                returns = 0
+            default:
+                // What follows a carriage return starts the line over, so a terminal ends up showing the last frame.
+                if returns > 0 { kept.removeSubrange(lineStart...) }
+                kept.append(byte)
+                returns = 0
+            }
+        }
+        endLine()
+        // The last line's newline, and the blank line after it.
+        kept.removeLast(min(kept.count, isAfterBlank ? 2 : 1))
+        return String(decoding: kept, as: UTF8.self)
     }
 
-    /// CSI sequences (colours, cursor moves), OSC sequences (titles, links), and the two- and
-    /// three-character ones.
-    private nonisolated(unsafe) static let terminalEscape =
-        /\u{1B}(?:\[[0-?]*[ -\/]*[@-~]|\][^\u{07}\u{1B}]*(?:\u{07}|\u{1B}\\)|[ -\/]+[0-~]|[0-Z\\^-~])/
-            .matchingSemantics(.unicodeScalar)
+    private static func isBlank(_ line: ArraySlice<UInt8>) -> Bool {
+        guard let mark = line.first(where: { $0 != 0x20 && !(0x09...0x0D).contains($0) }) else { return true }
+        // Past ASCII only whole characters can tell, as with a no-break space.
+        return mark >= 0x80 && String(decoding: line, as: UTF8.self).allSatisfy(\.isWhitespace)
+    }
+
+    /// Where the terminal escape at `start` ends: a CSI sequence (colours, cursor moves), an OSC sequence
+    /// (titles, links), or a two- or three-character one. nil when it's malformed or cut short, and stays.
+    private static func endOfEscape(in bytes: [UInt8], at start: Int) -> Int? {
+        func skip(_ range: ClosedRange<UInt8>, from index: Int) -> Int {
+            bytes[index...].firstIndex { !range.contains($0) } ?? bytes.count
+        }
+        let kind = start + 1
+        guard kind < bytes.count else { return nil }
+        let intermediates: ClosedRange<UInt8> = 0x20...0x2F
+        let last: Int
+        let finals: ClosedRange<UInt8>
+        switch bytes[kind] {
+        case UInt8(ascii: "]"):
+            guard let end = bytes[kind...].firstIndex(where: { $0 == 0x07 || $0 == 0x1B }) else { return nil }
+            if bytes[end] == 0x07 { return end + 1 }
+            (last, finals) = (end + 1, UInt8(ascii: "\\")...UInt8(ascii: "\\"))
+        case UInt8(ascii: "["):
+            (last, finals) = (skip(intermediates, from: skip(0x30...0x3F, from: kind + 1)), 0x40...0x7E)
+        default:
+            (last, finals) = (skip(intermediates, from: kind), 0x30...0x7E)
+        }
+        return last < bytes.count && finals.contains(bytes[last]) ? last + 1 : nil
+    }
 }
 
 extension TranscriptEntry {

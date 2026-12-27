@@ -53,6 +53,11 @@ import Testing
         #expect(OutputFilter.output(of: card("Read", "File does not exist.", isError: true)) == .text("File does not exist."))
     }
 
+    @Test func aReadStillRunningShowsWhatHasArrived() {
+        let call = ToolCall(id: "t", name: "Shell", inputJSON: #"{"actions":["read"]}"#, summary: "")
+        #expect(OutputFilter.output(of: ToolCard(call: call, output: "a\nb")) == .text("a\nb"))
+    }
+
     @Test func partOfAFileCountsItsLastBlankLine() {
         let text = "7\tlet a = 1\n8\t"
         #expect(OutputFilter.output(of: card("Read", input: #"{"limit":2}"#, text)) == .file(lines: 2))
@@ -124,8 +129,25 @@ import Testing
         ("  indented\n\n \n\t\nnext", "  indented\n\nnext"),
         ("[1] array[0m]", "[1] array[0m]"),
         ("", ""),
+        ("50%\r100%\r", "100%"),
+        ("a\r\u{1B}[0m\nb", "a\nb"),
+        ("a\n\u{A0}\n\u{3000}\u{85}\n \u{301}\nb", "a\n\nb"),
+        ("a\n \u{3000}é\n  │", "a\n \u{3000}é\n  │"),
     ])
     func noiseInEveryShape(raw: String, shown: String) {
+        #expect(OutputFilter.cleaned(raw) == shown)
+    }
+
+    /// As when a stream has stopped halfway through one.
+    @Test(arguments: [
+        ("done\u{1B}", "done\u{1B}"),
+        ("\u{1B}[31", "\u{1B}[31"),
+        ("\u{1B}[31\nx", "\u{1B}[31\nx"),
+        ("\u{1B}]0;title\nnext", "\u{1B}]0;title\nnext"),
+        ("\u{1B}]0;title\u{1B}[0mx", "\u{1B}]0;titlex"),
+        ("\u{1B}\u{1B}[0m[0mx", "\u{1B}[0mx"),
+    ])
+    func anEscapeThatIsNotWholeStays(raw: String, shown: String) {
         #expect(OutputFilter.cleaned(raw) == shown)
     }
 

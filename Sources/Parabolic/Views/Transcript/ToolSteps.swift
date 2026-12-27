@@ -62,7 +62,7 @@ struct ToolStep: View {
                 .buttonStyle(.plain)
                 .help("Show this change")
                 .accessibilityHint("Shows the file's changes in a pane")
-            } else if case .file(let lines) = shownOutput {
+            } else if !raw, mark == nil, case .file(let lines)? = OutputFilter.fileRead(of: card) {
                 StepHeader(symbol: card.symbol, name: title.name,
                            detail: title.detail, count: lines.map { $0 == 1 ? "1 line" : "\($0) lines" }, state: StepState(card))
             } else {
@@ -239,7 +239,8 @@ private struct DisclosureStep<Header: View, Content: View>: View {
     /// The request to show something inside, which opens it.
     var opens: Int?
     @ViewBuilder var header: (_ isExpanded: Bool) -> Header
-    @ViewBuilder var content: Content
+    /// Built only while the step is open, so a closed one never cleans its output.
+    @ViewBuilder var content: () -> Content
     @State private var isExpanded = false
     @Environment(\.motion) private var motion
 
@@ -252,7 +253,7 @@ private struct DisclosureStep<Header: View, Content: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details")
-            if isExpanded { content.transition(.opacity) }
+            if isExpanded { content().transition(.opacity) }
         }
         .opensWhenRevealed(opens, $isExpanded)
     }
