@@ -109,6 +109,14 @@ import simd
     func theListKeepsAUsefulWidth(width: CGFloat, height: CGFloat) {
         #expect(OpeningLayout(size: CGSize(width: width, height: height)).listWidth >= 180)
     }
+
+    /// Code too small to read is noise, and code too big loses the ball.
+    @Test(arguments: [410, 560, 600, 820, 899, 900, 1190, 2000] as [CGFloat], [220, 520, 700, 887, 1300] as [CGFloat])
+    func lettersStayReadableAndSmallBesideTheBall(width: CGFloat, height: CGFloat) {
+        guard let glass = OpeningLayout(size: CGSize(width: width, height: height)).glass else { return }
+        #expect(glass.letterWidth >= 5)
+        #expect(2 * CGFloat(FocusBall.radius) * glass.scale >= 4 * glass.letterWidth)
+    }
 }
 
 @Suite struct GlassTintTests {

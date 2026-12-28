@@ -34,10 +34,16 @@ struct GlassFrame {
     }
 }
 
+/// Matches CodeUniforms in Glass.metal.
+private struct CodeUniforms {
+    var cell: SIMD2<Float>, grid: SIMD2<Float>
+    var entrance: Float
+}
+
 /// What every page's glass is drawn with, made once.
 private struct GlassPipelines {
     let device: any MTLDevice, queue: any MTLCommandQueue
-    let trace, resolve, shadow, photon, fade: any MTLRenderPipelineState
+    let trace, resolve, shadow, photon, fade, pick, print: any MTLRenderPipelineState
 
     /// nil on a Mac without Metal, where the page goes without its glass.
     static let shared = GlassPipelines()
@@ -65,6 +71,8 @@ private struct GlassPipelines {
             shadow = try pipeline("glassFull", "glassShadow", .r16Float)
             photon = try pipeline("glassPhoton", "glassPhotonFrag", .rgba16Float, blend: (.one, .one))
             fade = try pipeline("glassFull", "glassFade", .rgba16Float, blend: (.zero, .blendAlpha))
+            pick = try pipeline("glassFull", "glassPick", .rgba16Float)
+            print = try pipeline("glassFull", "glassPrint", GlassRenderer.format)
         } catch {
             NSLog("Parabolic: the opening page has no glass, because its shaders didn't load: %@", String(describing: error))
             return nil
@@ -88,9 +96,18 @@ final class GlassRenderer {
     static let samples = 32
     private static let causticSide = 768
 
+    /// Draws the scene in ASCII, with characters this many pixels wide, rained in as far as `entrance`, 0...1.
+    struct Code {
+        let letterWidth: Int
+        let entrance: Float
+    }
+
     private let pipelines: GlassPipelines
     private let caustic: any MTLTexture, shadow: any MTLTexture
     private var gathered: (any MTLTexture)?
+    private var sheet: CodeSheet?
+    /// Each cell's color and character.
+    private var cells: (any MTLTexture)?
     /// The sets of photons the caustic averages, and what they were cast for.
     private var photonSets = 0
     private var nextSet = 0
@@ -108,13 +125,33 @@ final class GlassRenderer {
     }
 
     /// Encodes one sample into `target`. The caller presents and commits.
-    func draw(_ uniforms: GlassUniforms, _ frame: GlassFrame, sample: Int, into target: any MTLTexture) -> (any MTLCommandBuffer)? {
-        if gathered?.width != target.width || gathered?.height != target.height {
-            gathered = pipelines.texture(.rgba16Float, width: target.width, height: target.height)
+    func draw(_ uniforms: GlassUniforms, _ frame: GlassFrame, sample: Int, code: Code?, into target: any MTLTexture) -> (any MTLCommandBuffer)? {
+        var uniforms = uniforms, frame = frame
+        var traced = (width: target.width, height: target.height)
+        var printing: (sheet: CodeSheet, cells: any MTLTexture, uniforms: CodeUniforms)?
+        if let code {
+            if sheet?.cellWidth != code.letterWidth { sheet = CodeSheet(device: device, cellWidth: code.letterWidth) }
+            if let sheet {
+                // Rounded up, so the page is covered to its edges.
+                let columns = (target.width + sheet.cellWidth - 1) / sheet.cellWidth
+                let rows = (target.height + sheet.cellHeight - 1) / sheet.cellHeight
+                if cells?.width != columns || cells?.height != rows {
+                    cells = pipelines.texture(.rgba16Float, width: columns, height: rows)
+                }
+                guard let cells else { return nil }
+                traced = (columns * CodeSheet.texels.x, rows * CodeSheet.texels.y)
+                let shrink = Float(CodeSheet.texels.x) / Float(sheet.cellWidth)
+                uniforms.focus *= shrink
+                uniforms.scale *= shrink
+                printing = (sheet, cells, CodeUniforms(cell: SIMD2(Float(sheet.cellWidth), Float(sheet.cellHeight)),
+                                                       grid: SIMD2(Float(columns), Float(rows)), entrance: code.entrance))
+            }
+        }
+        if gathered?.width != traced.width || gathered?.height != traced.height {
+            gathered = pipelines.texture(.rgba16Float, width: traced.width, height: traced.height)
         }
         guard let gathered, let buffer = pipelines.queue.makeCommandBuffer() else { return nil }
-        var uniforms = uniforms, frame = frame
-        uniforms.size = SIMD2(Float(target.width), Float(target.height))
+        uniforms.size = SIMD2(Float(traced.width), Float(traced.height))
         if sample > 0 { uniforms.jitter = SIMD2(Self.halton(sample, 2), Self.halton(sample, 3)) - 0.5 }
 
         func pass(_ texture: any MTLTexture, _ load: MTLLoadAction, _ body: (any MTLRenderCommandEncoder) -> Void) {
@@ -145,9 +182,25 @@ final class GlassRenderer {
             encoder.setFragmentTexture(shadow, index: 1)
             Self.fill(encoder, with: pipelines.trace)
         }
-        pass(target, .dontCare) { encoder in
-            encoder.setFragmentTexture(gathered, index: 0)
-            Self.fill(encoder, with: pipelines.resolve)
+        if var printing {
+            let length = MemoryLayout<CodeUniforms>.stride
+            pass(printing.cells, .dontCare) { encoder in
+                encoder.setFragmentBytes(&printing.uniforms, length: length, index: 2)
+                encoder.setFragmentBuffer(printing.sheet.shapes, offset: 0, index: 3)
+                encoder.setFragmentTexture(gathered, index: 0)
+                Self.fill(encoder, with: pipelines.pick)
+            }
+            pass(target, .dontCare) { encoder in
+                encoder.setFragmentBytes(&printing.uniforms, length: length, index: 2)
+                encoder.setFragmentTexture(printing.cells, index: 0)
+                encoder.setFragmentTexture(printing.sheet.atlas, index: 1)
+                Self.fill(encoder, with: pipelines.print)
+            }
+        } else {
+            pass(target, .dontCare) { encoder in
+                encoder.setFragmentTexture(gathered, index: 0)
+                Self.fill(encoder, with: pipelines.resolve)
+            }
         }
         return buffer
     }

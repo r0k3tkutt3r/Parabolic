@@ -233,7 +233,8 @@ fragment float4 glassTrace(Varying in [[stage_in]], constant GlassUniforms &u [[
         float c = length(cross(d, float3(u.ball, 0) - o));
         col += ballColor(1) * u.light * u.ballOn * 0.030 * exp(-c * 1.9) / (0.06 + c * c) * (reach > 20 ? 1.0 : 0.35);
     }
-    return float4(max(col, 0.0), 1);
+    // The code passes read alpha as how much of the sample hit the glass or ball.
+    return float4(max(col, 0.0), glass || tb > 0 ? 1 : 0);
 }
 
 // Shadow of the glass and ball on the wall, then photons through the glass added over it.
@@ -293,17 +294,107 @@ fragment float4 glassPhotonFrag(Photon in [[stage_in]], float2 c [[point_coord]]
 
 static float hash(float2 p) { float3 q = fract(float3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 
-fragment float4 glassResolve(Varying in [[stage_in]], constant GlassUniforms &u [[buffer(0)]], constant GlassFrame &f [[buffer(1)]],
-                         texture2d<float> acc [[texture(0)]]) {
-    float3 c = max(f.turn * acc.read(uint2(in.pos.xy)).rgb, 0.0);
+// Linear light to the colors on screen.
+static float3 developed(float3 c, constant GlassUniforms &u, constant GlassFrame &f) {
+    c = max(f.turn * c, 0.0);
     if (u.isDark) { c = c * (1 + c / 5.0) / (1 + c * 0.42); }
     else { float3 k = max(c - 0.80, 0.0); c = min(c, 0.80) + 0.2 * (1 - exp(-k * 5.0)); }
     float lum = dot(c, float3(0.23, 0.69, 0.08));
     c = saturate(mix(c, float3(lum), (u.isDark ? 0.02 : 0.05) + 0.25 * smoothstep(0.5, 0.95, lum)));
-    c = select(1.055 * pow(c, 1 / 2.4) - 0.055, c * 12.92, c < 0.0031308);
+    return select(1.055 * pow(c, 1 / 2.4) - 0.055, c * 12.92, c < 0.0031308);
+}
+
+fragment float4 glassResolve(Varying in [[stage_in]], constant GlassUniforms &u [[buffer(0)]], constant GlassFrame &f [[buffer(1)]],
+                         texture2d<float> acc [[texture(0)]]) {
+    float3 c = developed(acc.read(uint2(in.pos.xy)).rgb, u, f);
     // Dithered, or the wall's slow falloff would band.
     c += (hash(in.pos.xy) - 0.5) / 400.0;
     return float4(c, 1);
+}
+
+// The same scene typed out in ASCII, for the Matrix theme. The scene is traced into a few texels per
+// character, `glassPick` chooses each cell's character and color, and `glassPrint` types them.
+
+// Matches CodeUniforms in GlassRenderer.swift.
+struct CodeUniforms { float2 cell, grid; float entrance; };
+// These match CodeSheet.swift. Characters are printable ASCII from the space up.
+constant int CHARACTERS = 95;
+constant int TEXELS_X = 4, TEXELS_Y = 8, TEXELS = TEXELS_X * TEXELS_Y;
+
+// A digit or capital, as an index from the space.
+static uint codeLetter(float r) { uint n = min(uint(r * 36), 35u); return n < 10 ? 16 + n : 23 + n; }
+
+// One texel per cell: its color, and in alpha the index of its character.
+fragment float4 glassPick(Varying in [[stage_in]], constant GlassUniforms &u [[buffer(0)]], constant GlassFrame &f [[buffer(1)]],
+                      constant CodeUniforms &k [[buffer(2)]], constant float *shapes [[buffer(3)]], texture2d<float> acc [[texture(0)]]) {
+    uint2 cell = uint2(in.pos.xy);
+    float s[TEXELS]; float3 sum = 0; float top = 0, low = 1e9, solid = 0;
+    for (int y = 0; y < TEXELS_Y; y++) for (int x = 0; x < TEXELS_X; x++) {
+        float4 t = acc.read(cell * uint2(TEXELS_X, TEXELS_Y) + uint2(x, y));
+        float3 c = developed(t.rgb, u, f);
+        // On a cell the outline crosses, only what is inside counts.
+        float l = max(c.g, max(c.r, c.b));
+        s[y * TEXELS_X + x] = l * mix(0.25, 1.0, t.a); sum += c * (0.02 + t.a); solid += t.a;
+        top = max(top, s[y * TEXELS_X + x]); low = min(low, s[y * TEXELS_X + x]);
+    }
+    float3 mean = sum / (0.02 * TEXELS + solid); solid /= TEXELS;
+    float level = max(mean.g, max(mean.r, mean.b)), m = max(level, 1e-3);
+    float2 at = float2(cell);
+    float r = hash(at + 0.37), r2 = hash(at + 91.7);
+    // Toward the theme's own green, which the film curve pales.
+    float grey = dot(mean, float3(1.0 / 3));
+    float3 hue = max(grey + (mean - grey) * mix(1.75, 1.0, smoothstep(0.70, 0.98, level)), 0.0);
+    hue /= max(max(hue.g, max(hue.r, hue.b)), 1e-3);
+
+    // Each column's drop: a bright head that leaves the picture settling behind it.
+    float start = 0.38 * hash(float2(at.x, 3.1)), travel = 0.62 - 0.17 * hash(float2(at.x, 8.7)), trail = 16;
+    float behind = (k.entrance - start) / travel * (k.grid.y + trail) - at.y;
+    if (behind < 0) return float4(0);
+    float wet = saturate(1 - behind / trail);
+    uint loose = codeLetter(hash(at + floor(k.entrance * 34) * 1.93));
+    float3 dye = max(f.turn * float3(0.02, 1.0, 0.76), 0.0); dye /= max(dye.g, max(dye.r, dye.b));
+    float3 drop = behind < 1 && wet > 0 ? mix(dye, float3(1), 0.75) : dye * wet * wet;
+    // Light on the wall stops short of the project names.
+    float reach = smoothstep(2.4, 1.1, length((at * float2(TEXELS_X, TEXELS_Y) + float2(TEXELS_X, TEXELS_Y) / 2 - u.focus) / u.scale));
+
+    if (solid < 0.04) {
+        // The wall: code that only shows where light falls on it.
+        bool lit = solid == 0 && r2 < 0.62 * smoothstep(0.03, 0.22, level) + 0.05;
+        float3 c = max(lit ? hue * saturate(level - 0.02) * 1.15 : 0, drop * 0.55) * reach;
+        return float4(c, max(c.g, max(c.r, c.b)) < 0.01 ? 0.0 : float(wet > 0 ? loose : codeLetter(r)));
+    }
+    float edge = saturate((top - low) / max(top, 0.05));
+    float shaped = max(smoothstep(0.45, 0.70, edge), step(solid, 0.97));
+    float best = 1e9; uint pick = 0;
+    for (int g = 1; g < CHARACTERS; g++) {
+        bool letter = (g >= 16 && g < 26) || (g >= 33 && g < 59);
+        float e = 0;
+        for (int i = 0; i < TEXELS; i++) {
+            float want = pow(s[i] / max(top, 1e-3), 1 + 3 * edge) * mix(0.25, 1.0, top);
+            float d = want - shapes[g * TEXELS + i]; e += d * d;
+        }
+        e += (1 - shaped) * (letter ? 5.5 * hash(at + float2(g * 7.3, g * 1.7)) : 40);
+        if (e < best) { best = e; pick = g; }
+    }
+    float bright = saturate(pow(max(m, top * 0.8 * shaped), 0.72) * 1.12);
+    if (wet > 0.35) pick = loose;
+    return float4(max(hue * bright, drop), float(pick));
+}
+
+fragment float4 glassPrint(Varying in [[stage_in]], constant GlassUniforms &u [[buffer(0)]], constant GlassFrame &f [[buffer(1)]],
+                       constant CodeUniforms &k [[buffer(2)]], texture2d<float> cells [[texture(0)]], texture2d<float> atlas [[texture(1)]]) {
+    constexpr sampler blend(filter::linear, address::clamp_to_edge);
+    uint2 p = uint2(in.pos.xy), size = uint2(k.cell), cell = p / size, at = p % size;
+    // The surface's own color: no lamp lights this wall, which GlassTint darkens to allow for one.
+    float3 back = developed(f.wall / 0.83, u, f);
+    // Phosphor: each lit cell bleeds a little into the ones around it.
+    float2 uv = in.pos.xy / (k.cell * k.grid); float3 halo = 0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) halo += cells.sample(blend, uv + float2(x, y) * float2(1.0, 0.5) / k.grid).rgb;
+    back += halo / 9 * 0.13;
+    float4 c = cells.read(cell);
+    float cover = c.a < 0.5 ? 0 : atlas.read(uint2(uint(c.a) * size.x + at.x, at.y)).r;
+    // Never darker than the page, or faint characters would show as holes in a surface that isn't black.
+    return float4(mix(back, max(back, c.rgb), cover), 1);
 }
 
 fragment float4 glassFade(Varying in [[stage_in]]) { return 0; }

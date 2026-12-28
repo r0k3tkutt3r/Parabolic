@@ -16,8 +16,10 @@ struct GlassStage: NSViewRepresentable {
 
     func updateNSView(_ view: GlassStageView, context: Context) {
         launcher.view = view
-        view.show(GlassStageView.Scene(glass: glass, tint: GlassTint(theme: theme.file, dark: colorScheme == .dark),
-                                       chosen: chosen, isStill: motion.reduced))
+        let tint = GlassTint(theme: theme.file, dark: colorScheme == .dark)
+        // The characters are drawn as light on dark, so a Matrix file edited to a light surface keeps the glass.
+        view.show(GlassStageView.Scene(glass: glass, tint: tint, chosen: chosen, isStill: motion.reduced,
+                                       isCode: theme.isMatrix && tint.isDark))
     }
 }
 
@@ -33,6 +35,7 @@ final class GlassStageView: NSView {
         let tint: GlassTint
         let chosen: URL?
         let isStill: Bool
+        let isCode: Bool
     }
 
     private let renderer = GlassRenderer()
@@ -46,6 +49,8 @@ final class GlassStageView: NSView {
     private var lean = SIMD2<Float>(), leanVelocity = SIMD2<Float>(), leanTarget = SIMD2<Float>()
     /// The next sample to draw; 0 starts the picture over.
     private var sample = 0
+    /// How far the code has rained in, 0...1.
+    private var entrance: Float = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -70,6 +75,11 @@ final class GlassStageView: NSView {
         guard new != scene else { return }
         if new.isStill, scene?.isStill != true { stillBall = StillBall(isChosen: new.chosen != nil) }
         if let old = scene?.chosen, let chosen = new.chosen, old != chosen { ball.nudge() }
+        if new.isStill {
+            entrance = 1
+        } else if new.isCode, scene?.isCode != true {
+            entrance = 0
+        }
         scene = new
         wake()
     }
@@ -154,10 +164,12 @@ final class GlassStageView: NSView {
         // Just above the page, over the long arm.
         let top = Float(scene.glass.focus.y / scene.glass.scale) + 1
         ball.entry = -ball.down * top + SIMD2(-ball.down.y, ball.down.x) * 1.5
+        let rains = scene.isCode && entrance < 1
+        if rains { entrance = min(entrance + elapsed / 1.6, 1) }
         var ballMoves = false
         // In steps short enough for the bowl's curve.
         for _ in 0..<4 where ball.step(elapsed / 4, isChosen: scene.chosen != nil) { ballMoves = true }
-        return leans || ballMoves
+        return leans || ballMoves || rains
     }
 
     private func draw(withLayout: Bool = false) {
@@ -178,8 +190,9 @@ final class GlassStageView: NSView {
             uniforms.light = ball.light
             uniforms.stretch = ball.velocity * min(0.011, 0.5 / max(simd_length(ball.velocity), 0.1))
         }
+        let code = scene.isCode ? GlassRenderer.Code(letterWidth: Int((Float(scene.glass.letterWidth) * pixels).rounded()), entrance: entrance) : nil
         guard let drawable = metal.nextDrawable(),
-              let buffer = renderer.draw(uniforms, frame, sample: sample, into: drawable.texture) else { return }
+              let buffer = renderer.draw(uniforms, frame, sample: sample, code: code, into: drawable.texture) else { return }
         if withLayout {
             buffer.commit()
             buffer.waitUntilScheduled()

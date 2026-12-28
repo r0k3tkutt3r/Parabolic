@@ -6,6 +6,8 @@ public struct OpeningLayout: Equatable, Sendable {
     public struct Glass: Equatable, Sendable {
         public let focus: CGPoint
         public let scale: CGFloat
+        /// Points across one character when the glass is drawn in code, small enough to keep the ball's shape.
+        public var letterWidth: CGFloat { min(max(scale / 23, 5), 8) }
     }
 
     /// The projects stand beside the glass; in a narrow pane they sit under it.
