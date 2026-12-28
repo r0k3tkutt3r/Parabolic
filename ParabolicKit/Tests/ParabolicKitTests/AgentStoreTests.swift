@@ -13,6 +13,8 @@ struct FakeBehavior: Sendable {
     var lastWords: [AgentEvent] = []
     /// Exits before reporting a session when asked to resume, as a CLI does for a session it lost.
     var rejectsResume = false
+    /// Whether a turn is still there to add text to.
+    var readsAdditions = true
     /// The events one action plays.
     var performed: @Sendable (HarnessAction) -> [AgentEvent] = { _ in [] }
 
@@ -41,6 +43,7 @@ final class FakeHarness: Harness {
         var limitReads = 0
         var responses: [ApprovalID: ApprovalDecision] = [:]
         var stopped = false
+        var additions: [String] = []
         var actions: [HarnessAction] = []
     }
 
@@ -77,6 +80,11 @@ final class FakeHarness: Harness {
         for e in behavior.turn(input.text, behavior.sessionID) { continuation.yield(e) }
     }
 
+    func addToTurn(_ text: String) async throws -> Bool {
+        calls.withLock { $0.additions.append(text) }
+        return behavior.readsAdditions
+    }
+    func isOwnCall(_ origin: BridgeCallOrigin) async -> Bool { origin.toolUseID == "own" }
     func interrupt() async throws { calls.withLock { $0.interrupts += 1 } }
     func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {
         calls.withLock { $0.responses[approval] = decision }

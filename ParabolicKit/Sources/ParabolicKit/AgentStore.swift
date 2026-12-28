@@ -35,6 +35,8 @@ public final class AgentSession: Identifiable {
         let token = UUID()
         let harness: any Harness
         let resuming: Bool
+        /// Whether the agent got the tool that marks a stopping point.
+        let offersMark: Bool
     }
 
     @ObservationIgnored public let folder: URL
@@ -50,6 +52,13 @@ public final class AgentSession: Identifiable {
     @ObservationIgnored let limits: @MainActor (HarnessKind) -> UsageReading?
     @ObservationIgnored let limitDisplay: @MainActor () -> LimitDisplay
     @ObservationIgnored let context: FailoverContext
+    /// The size from which a conversation counts as long; nil when the user has turned smart compaction off.
+    @ObservationIgnored let compactionLimit: @MainActor () -> Int?
+    @ObservationIgnored var compactionRun: CompactionRun?
+    /// This turn has had its reminder to compact.
+    @ObservationIgnored var hasReminded = false
+    /// The user stopped the turn, which hasn't ended yet.
+    @ObservationIgnored var isStopping = false
     /// What takes a task past a usage limit, while no harness runs it.
     @ObservationIgnored var failover: Task<Void, Never>?
     @ObservationIgnored private var connection: Connection? {
@@ -85,7 +94,8 @@ public final class AgentSession: Identifiable {
          limitsReported: @escaping @MainActor (HarnessKind, [RateLimitWindow]) -> Void,
          limits: @escaping @MainActor (HarnessKind) -> UsageReading?,
          limitDisplay: @escaping @MainActor () -> LimitDisplay,
-         failover context: FailoverContext) {
+         failover context: FailoverContext,
+         compactionLimit: @escaping @MainActor () -> Int?) {
         self.id = record.id
         self.record = record
         self.folder = folder
@@ -101,7 +111,9 @@ public final class AgentSession: Identifiable {
         self.limits = limits
         self.limitDisplay = limitDisplay
         self.context = context
+        self.compactionLimit = compactionLimit
         transcript = Transcript(replaying: log.read(folder: folder.path))
+        if record.wait == nil { restoreCompaction() }
         // Replaying a turn that quitting cut short is not news.
         abandonTurn("Interrupted: Parabolic quit during this turn.", notify: false)
         stopSubagents()
@@ -122,6 +134,7 @@ public final class AgentSession: Identifiable {
         let input = UserInput(text: text, attachments: attachments)
         if held != nil, status.isMidTurn {
             held?.append(input)
+            keepUnsent(input)
             if record.wait != nil {
                 record.wait?.unsent.append(input)
                 if canContinue { continueTurn() } else { joinWait() }
@@ -166,20 +179,24 @@ public final class AgentSession: Identifiable {
 
     /// Between turns, sends what had to wait for the last one to end.
     func releaseWaiting() {
-        guard !status.isMidTurn else { return }
-        let inbox = record.inbox ?? [], typed = held ?? []
+        guard !status.isMidTurn, !advanceCompaction() else { return }
+        let typed = held ?? [], inbox = takeInbox()
         let messages = typed + inbox.map { UserInput(text: $0.text) }
         held = nil
-        if !inbox.isEmpty {
-            inbox.forEach { ingest(.userMessage(id: UUID().uuidString, text: $0.text)) }
-            record.inbox = nil
-            recordChanged()
-        }
         guard !messages.isEmpty else { return }
         // A turn the user had a part in starts the count again.
         let input = UserInput(joining: messages)
         let passed = typed.isEmpty ? inbox : []
         runTurn(hops: passed.map(\.hops).max() ?? 0, senders: Set(passed.compactMap(\.sender))) { try await $0.send(input) }
+    }
+
+    /// Other agents' waiting messages, which show from now on.
+    func takeInbox() -> [AgentMessage] {
+        guard let inbox = record.inbox else { return [] }
+        inbox.forEach { ingest(.userMessage(id: UUID().uuidString, text: $0.text)) }
+        record.inbox = nil
+        recordChanged()
+        return inbox
     }
 
     /// Ends the turn these agents started, and drops what they still have waiting here.
@@ -216,6 +233,8 @@ public final class AgentSession: Identifiable {
         dropConnection()
         endWait()
         awaitingTurnEnd = false
+        abandonCompaction()
+        compactionRun = nil
         abandonTurn("Stopped: the conversation was cleared during this turn.", notify: false)
         if !transcript.items.isEmpty { ingest(.left(record.harness, model: record.model)) }
         record.sessionID = nil
@@ -360,6 +379,7 @@ public final class AgentSession: Identifiable {
         }
         recordChanged()
         dropConnection()
+        compactionRun = nil
         held = nil
         ingest(.rewound(toItem: userItemID))
         // One that finished after the cut is back as it was before, but its harness has gone.
@@ -385,10 +405,24 @@ public final class AgentSession: Identifiable {
 
     public func interrupt() {
         guard !isBetweenHarnesses else { return giveUp("Stopped waiting for a usage limit to reset.") }
+        isStopping = [.working, .awaitingApproval].contains(transcript.turnStatus)
+        dropNextStep()
         withdrawRequests()
         guard let connection else { return }
         enqueue(on: connection) { try await connection.harness.interrupt() }
     }
+
+    var isOfferedMark: Bool { connection?.offersMark == true }
+
+    /// Tells the agent something of Parabolic's own, in the turn under way or not at all.
+    func tellAgent(_ text: String, whenDropped: @escaping @MainActor () -> Void) {
+        guard let connection else { return }
+        enqueue(on: connection) { [weak self] in
+            if try await connection.harness.addToTurn(text) { await self?.ingest(.toldAgent(text)) } else { await whenDropped() }
+        }
+    }
+
+    func isOwnCall(_ origin: BridgeCallOrigin) async -> Bool { await connection?.harness.isOwnCall(origin) ?? false }
 
     func refreshLimits() async { await connection?.harness.refreshLimits() }
 
@@ -405,12 +439,14 @@ public final class AgentSession: Identifiable {
         if let connection { return connection }
         let branch = record.branch
         let resume = branch == nil ? record.sessionID.map(SessionRef.init(id:)) : nil
-        let connection = Connection(harness: makeHarness(record.harness), resuming: resume != nil || branch != nil)
+        let bridge = bridge(record)
+        let connection = Connection(harness: makeHarness(record.harness), resuming: resume != nil || branch != nil,
+                                    offersMark: bridge?.tools.contains(.readyToCompact) == true)
         self.connection = connection
         sessionConfirmed = false
         let config = AgentConfig(agentID: id, folder: folder, model: record.model, resume: resume, branch: branch,
                                  effort: record.effort, fastMode: record.fastMode == true,
-                                 permissionMode: permissionMode, bridge: bridge(record))
+                                 permissionMode: permissionMode, bridge: bridge)
         fastModeStatus = nil
         unconfirmedModes = []
         Task { [weak self] in
@@ -428,6 +464,8 @@ public final class AgentSession: Identifiable {
         if case .fastMode(let status) = event { fastModeStatus = status }
         if case .permissionMode(let mode, let reason) = event { harnessReports(mode, reason) }
         if case .rateLimits(let windows) = event { limitsReported(record.harness, windows) }
+        if followCompaction(event) { return }
+        let (event, isQuiet) = settleMark(event)
         // Between turns there is no task to carry on.
         if case .limitReached(let message, let reset) = event, status.isMidTurn {
             stoppedOnLimit(message, resetsAt: reset)
@@ -438,12 +476,22 @@ public final class AgentSession: Identifiable {
             ingest(event)
             showPulse(of: subagent, after: previous)
         } else {
-            ingest(event)
+            ingest(event, quietly: isQuiet)
         }
-        if case .turnCompleted(let turn) = event { turnFinished(self, turn) }
+        if case .turnCompleted(let turn) = event { report(turn) }
+        switch event {
+        case .contextUsage, .toolStarted: remindToCompact()
+        default: break
+        }
         // A harness that reports an error is on its way out; `ended` releases to its successor.
         if status != .error { releaseWaiting() }
     }
+
+    /// Passes on what a turn that ended leads to beyond this agent.
+    func report(_ turn: TurnSummary) { turnFinished(self, turn) }
+
+    func awaitTurnEnd() { awaitingTurnEnd = true }
+    func endAwaitedTurn() { awaitingTurnEnd = false }
 
     private func showPulse(of report: Subagent, after previous: Subagent.Status?) {
         guard let index = transcript.subagentIndex(matching: report), previous != report.status else { return }
@@ -487,6 +535,7 @@ public final class AgentSession: Identifiable {
     private func ended(_ token: UUID) {
         guard let ending = connection, ending.token == token else { return }
         connection = nil
+        compactionDied()
         if ending.resuming && !sessionConfirmed { forgetSession() }
         abandonTurn("\(record.harness.displayName) stopped during this turn.")
         releaseWaiting()
@@ -521,23 +570,33 @@ public final class AgentSession: Identifiable {
 
     private func failed(_ error: any Error, on token: UUID) async {
         guard connection?.token == token else { return }
-        ingest(.turnFailed(String(describing: error)))
-        ingest(.status(.error))
+        if isCompacting {
+            compactionDied(String(describing: error))
+        } else {
+            dropMark()
+            ingest(.turnFailed(String(describing: error)))
+            ingest(.status(.error))
+        }
         await disconnect()
         releaseWaiting()
     }
 
-    func ingest(_ event: AgentEvent, notify: Bool = true) {
-        switch event {
-        case .turnCompleted, .turnFailed:
+    /// `quietly` is for a turn's end that ends no work: it neither alerts nor marks the agent unread.
+    func ingest(_ event: AgentEvent, notify: Bool = true, quietly: Bool = false) {
+        if event.endsTurn {
+            hasReminded = false
+            isStopping = false
             transcript.unfinishedMessages.forEach { ingest($0) }
+        }
+        switch event {
+        case _ where quietly: break
+        case .turnCompleted, .turnFailed:
             // Without `notify` the store is still loading, and saves once it has.
             if !isFocused(id), !hasUnseenResult {
                 hasUnseenResult = true
                 if notify { recordChanged() }
             }
         case .limitReached:
-            transcript.unfinishedMessages.forEach { ingest($0) }
             if notify, !isFocused(id), !hasUnseenResult {
                 hasUnseenResult = true
                 recordChanged()
@@ -553,7 +612,7 @@ public final class AgentSession: Identifiable {
             record.branch = nil
             recordChanged()
         }
-        guard notify, let news = AgentAlert(event: event, agentID: id, agentName: record.name,
+        guard notify, !quietly, let news = AgentAlert(event: event, agentID: id, agentName: record.name,
                                             folder: folder.lastPathComponent, pending: transcript.pendingRequests) else { return }
         // One end-of-turn alert per sent turn: a harness can report the same stop twice, and a
         // process dying under an idle agent is no turn ending.
@@ -641,6 +700,10 @@ public final class AgentStore {
     @ObservationIgnored public var passLimit: (@MainActor () -> Int?)?
     /// Whether agents may name their own conversations; they may when this is nil.
     @ObservationIgnored public var letsAgentsRename: (@MainActor () -> Bool)?
+    /// The size, in tokens, from which agents are asked to have their conversations compacted; nil turns
+    /// that off. `SmartCompact.defaultLimit` when this isn't set.
+    @ObservationIgnored public var compactAfter: (@MainActor () -> Int?)?
+    var compactionLimit: Int? { if let compactAfter { compactAfter() } else { SmartCompact.defaultLimit } }
     @ObservationIgnored var modelOptions: @MainActor (HarnessKind) async -> [ModelOption] = {
         await ModelCatalog.shared.loadedOptions(for: $0)
     }
@@ -858,14 +921,16 @@ public final class AgentStore {
         save()
     }
 
-    /// Starts the turns of agents whose messages, or limits, were still waiting when Parabolic last quit.
+    /// Starts the turns of agents whose messages, limits or next steps were still waiting when Parabolic last quit.
     public func releaseInboxes() {
         sessions.forEach { $0.continueWaiting() }
-        for session in sessions where session.record.inbox != nil { session.releaseWaiting() }
+        for session in sessions where session.record.inbox != nil || session.record.compaction != nil { session.releaseWaiting() }
     }
 
     private func sendOn(_ turn: TurnSummary, of source: AgentSession) {
         if !turn.interrupted { usage.unblock(source.record.harness) }
+        // The agent isn't done yet, or was before this.
+        guard turn.role == nil else { return }
         for route in router.routes(for: turn, of: source.id, named: source.record.name, hops: source.hops) {
             guard let target = session(route.chain.target), mayPass(from: source, to: target) else { continue }
             send(route.message, to: target, along: route.chain)
@@ -979,7 +1044,8 @@ public final class AgentStore {
                         exhausted: { [usage] in usage.limitReached($0, resetsAt: $1) },
                         unavailable: { [usage] in usage.block($0, until: .now + Failover.retryInterval) },
                         step: { [weak self] in self?.failoverStep(for: $0) ?? .stop },
-                        defaultModel: { [weak self] in await self?.modelToTakeOver(on: $0) }))
+                        defaultModel: { [weak self] in await self?.modelToTakeOver(on: $0) }),
+                     compactionLimit: { [weak self] in self?.compactionLimit })
     }
 
     private func failoverStep(for agent: AgentRecord) -> Failover.Step {

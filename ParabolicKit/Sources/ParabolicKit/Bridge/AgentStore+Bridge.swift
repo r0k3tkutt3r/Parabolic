@@ -5,10 +5,10 @@ extension AgentStore {
     /// `parabolic-mcp` executable they launch.
     public func openBridge(shim: URL) throws {
         let server = try BridgeServer(path: root.appending(path: "bridge.sock").path,
-                                      tools: { [weak self] in await self?.offeredTools ?? [] }) { [weak self] caller, tool, arguments async throws(BridgeError) in
+                                      tools: { [weak self] in await self?.offeredTools ?? [] }) { [weak self] caller, tool, arguments, origin async throws(BridgeError) in
             let call = try BridgeCall(tool: tool, arguments: arguments)
             guard let self else { throw BridgeError("Parabolic is quitting.") }
-            return try await self.perform(call, for: caller)
+            return try await self.perform(call, for: caller, from: origin)
         }
         bridge = (server, shim)
         // Only now, so the agents these start can reach the bridge.
@@ -20,10 +20,16 @@ extension AgentStore {
     }
 
     private var mayAgentsRename: Bool { letsAgentsRename?() ?? true }
-    private var offeredTools: [BridgeTool] { BridgeTool.allCases.filter { $0 != .renameSession || mayAgentsRename } }
+    private var offeredTools: [BridgeTool] { BridgeTool.allCases.filter { tool in
+        switch tool {
+        case .renameSession: mayAgentsRename
+        case .readyToCompact: compactionLimit != nil
+        default: true
+        }
+    } }
 
     /// Does what an agent asked and returns what to tell it.
-    func perform(_ call: BridgeCall, for callerID: AgentID) async throws(BridgeError) -> String {
+    func perform(_ call: BridgeCall, for callerID: AgentID, from origin: BridgeCallOrigin = BridgeCallOrigin()) async throws(BridgeError) -> String {
         guard let caller = session(callerID) else { throw BridgeError("This agent is no longer in Parabolic.") }
         switch call {
         case .listAgents:
@@ -61,6 +67,9 @@ extension AgentStore {
             return try await spawn(harness, model: model, effort: effort, folder: folder, prompt: prompt, for: caller)
         case .renameSession(let name):
             return try rename(caller, to: name)
+        case .readyToCompact(let notes):
+            guard await caller.isOwnCall(origin) else { throw BridgeError(SmartCompact.subagentRefusal) }
+            return caller.mark(notes)
         }
     }
 

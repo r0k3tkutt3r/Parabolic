@@ -116,6 +116,28 @@ public actor ClaudeHarness: Harness {
         try write(["type": "user", "message": ["role": "user", "content": Self.content(input)]])
     }
 
+    public func addToTurn(_ text: String) async throws -> Bool {
+        // After the turn's last response the CLI would start another turn on it.
+        guard control.withLock({ $0.willCallModelAgain }) else { return false }
+        try await send(UserInput(text: text))
+        return true
+    }
+
+    /// The CLI's line for the call comes over another pipe than the call itself, by a few milliseconds
+    /// first or last. For a subagent's own subagent it never comes.
+    public func isOwnCall(_ origin: BridgeCallOrigin) async -> Bool {
+        guard let id = origin.toolUseID else { return false }
+        let deadline = ContinuousClock.now + Self.lineWait
+        while !Task.isCancelled {
+            if let isOwn = control.withLock({ $0.marks[id] }) { return isOwn }
+            guard ContinuousClock.now < deadline else { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    static let lineWait = Duration.seconds(2)
+
     /// Images the model can see come first, as the CLI's own app sends them; any other file, or an
     /// image too big to send, is named for the CLI to read.
     static func content(_ input: UserInput) -> JSONValue {
@@ -164,7 +186,8 @@ public actor ClaudeHarness: Harness {
 
     public func perform(_ action: HarnessAction) async throws {
         switch action {
-        case .compact: try await send(UserInput(text: "/compact"))
+        case .compact(let notes):
+            try await send(UserInput(text: notes.map { "/compact \(SmartCompact.summaryInstructions($0))" } ?? "/compact"))
         case .review(let instructions):
             try await send(UserInput(text: instructions.map { "/review \($0)" } ?? "/review"))
         default:

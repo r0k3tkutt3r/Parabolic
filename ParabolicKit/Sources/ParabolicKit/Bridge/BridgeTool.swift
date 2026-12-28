@@ -8,6 +8,7 @@ enum BridgeTool: String, CaseIterable, Sendable {
     case openPane = "open_pane"
     case spawnAgent = "spawn_agent"
     case renameSession = "rename_session"
+    case readyToCompact = "ready_to_compact"
     case browserNavigate = "browser_navigate"
     case browserRead = "browser_read"
     case browserSnapshot = "browser_snapshot"
@@ -48,6 +49,10 @@ enum BridgeTool: String, CaseIterable, Sendable {
             "Creates a new agent in a pane of its own and gives it a task. It can message you back when it's done."
         case .renameSession:
             "Names this conversation, which is also your name in Parabolic. Other agents can still write to your earlier names."
+        case .readyToCompact:
+            "Marks a good point to compact this conversation: you've finished a task, or a phase of a long one, and no edit is "
+                + "half done. Call it when Parabolic says the conversation is getting long, then end your turn. Parabolic "
+                + "compacts the conversation and sends you on with your next step."
         case .browserNavigate:
             "Opens a page in your own browser and waits for it to load. The browser has its own cookies and logins, and stays "
                 + "hidden until the user shows it."
@@ -96,6 +101,10 @@ enum BridgeTool: String, CaseIterable, Sendable {
              ("model", text("A model id. The user's default if left out."), false),
              ("folder", text("The folder it works in. Yours if left out."), false)]
         case .renameSession: [("name", text("Two to four plain words for the work, such as \"Fix login redirect\"."), true)]
+        case .readyToCompact:
+            [("keep", text("What the summary must preserve: decisions, file paths, findings, what is left to do."), true),
+             ("next", text("The work you go on with after the compaction. Leave it out when all of it is done, "
+                 + "even if you still have to say so: give your answer at the end of this turn."), false)]
         case .browserNavigate: [("url", text("The http or https address."), true)]
         case .browserRead, .browserSnapshot, .browserScreenshot: []
         case .browserClick: [("ref", ref, true)]
@@ -122,6 +131,20 @@ enum PaneKind: String, CaseIterable, Sendable {
 public struct BridgeError: Error, Equatable, CustomStringConvertible {
     public let description: String
     public init(_ description: String) { self.description = description }
+}
+
+/// What a call's `_meta` says about who made it. Each harness fills in its own field.
+public struct BridgeCallOrigin: Hashable, Sendable {
+    /// Claude's id for the call.
+    let toolUseID: String?
+    /// The Codex thread the call was made in.
+    let threadID: String?
+
+    init(toolUseID: String? = nil, threadID: String? = nil) { self.toolUseID = toolUseID; self.threadID = threadID }
+
+    init(meta: JSONValue?) {
+        self.init(toolUseID: meta?["claudecode/toolUseId"]?.string, threadID: meta?["threadId"]?.string)
+    }
 }
 
 /// Something an agent does in its own browser.
@@ -156,6 +179,7 @@ enum BridgeCall: Equatable, Sendable {
     case browse(BrowserAction)
     case spawnAgent(harness: HarnessKind, model: String?, effort: String, folder: String?, prompt: String)
     case renameSession(String)
+    case readyToCompact(CompactionNotes)
 
     init(tool name: String, arguments: JSONValue) throws(BridgeError) {
         func optional(_ key: String) -> String? {
@@ -203,6 +227,7 @@ enum BridgeCall: Equatable, Sendable {
             self = .spawnAgent(harness: try choice("harness", HarnessKind.self), model: optional("model"),
                                effort: try required("effort"), folder: optional("folder"), prompt: try required("prompt"))
         case .renameSession: self = .renameSession(try required("name"))
+        case .readyToCompact: self = .readyToCompact(CompactionNotes(keep: try required("keep"), next: optional("next")))
         case .browserNavigate: self = .browse(.navigate(try address()))
         case .browserRead: self = .browse(.read)
         case .browserSnapshot: self = .browse(.snapshot)
@@ -249,8 +274,16 @@ public struct BridgeAccess: Hashable, Sendable {
         a rule is for work where the user doesn't say which browser, and there you should still follow it.
         A call that uses a website not on this Mac, or messages an agent that asks its user about less than you do, may wait \
         for the user's permission. If they say no, don't look for another way to do it.
-        """
+        """ + (tools.contains(.readyToCompact) ? "\n" + Self.compacting : "")
     }
+
+    private static let compacting = """
+        A message that starts with "[Parabolic]:" comes from the app, not from the user. When one says this conversation is \
+        getting long, carry on to a good stopping point: a finished task, or a finished phase of a long one, never with edits \
+        half done. There, before you start on the next one, call \(BridgeTool.readyToCompact.rawValue) and end your turn. \
+        `keep` is what the summary must preserve, and `next` your next step, left out when all the work is done. Parabolic \
+        compacts the conversation and sends you on with that step.
+        """
 
     private static let naming = """
         Name this conversation as part of handling the first request that shows what the work is. Call \

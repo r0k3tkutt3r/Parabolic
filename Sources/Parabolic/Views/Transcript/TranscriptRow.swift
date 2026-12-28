@@ -63,7 +63,7 @@ struct RowContext: Equatable {
         case .tool: .step
         case .approval, .question, .plan: .other
         case .turnEnd: .end
-        case .notice: .notice
+        case .notice, .told, .compaction: .notice
         case .handoff: .handoff
         case .failure, .unknown: .other
         }
@@ -181,7 +181,9 @@ struct TranscriptRow: View, Equatable {
             FailureRow(message: message, prompt: context.prompt)
         case .handoff(_, let handoff):
             HandoffRow(handoff: handoff)
-        case .notice(_, let text):
+        case .compaction(let compaction):
+            CompactionRow(compaction: compaction)
+        case .notice(_, let text), .told(_, let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "info.circle")
                     .accessibilityHidden(true)

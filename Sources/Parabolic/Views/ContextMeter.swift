@@ -5,7 +5,7 @@ extension [TranscriptItem] {
     /// What the newest finished turn cost, when the harness said.
     var lastTurnCost: Double? {
         for item in reversed() {
-            if case .turnEnd(_, let summary) = item { return summary.costUSD }
+            if case .turnEnd(_, let summary) = item, summary.role != .compaction { return summary.costUSD }
         }
         return nil
     }
@@ -16,6 +16,8 @@ extension [TranscriptItem] {
 struct ContextMeter: View {
     let usage: ContextUsage?
     var lastTurnCost: Double?
+    /// When the conversation gets compacted.
+    var compactionPlan: String?
     var showsLabel = true
     static let ringSize: CGFloat = 13
     @Environment(\.theme) private var theme
@@ -60,6 +62,7 @@ struct ContextMeter: View {
         if let cost = lastTurnCost {
             lines.append("Last turn: " + OutputFilter.cost(cost))
         }
+        if let compactionPlan { lines.append(compactionPlan) }
         return lines.joined(separator: "\n")
     }
 

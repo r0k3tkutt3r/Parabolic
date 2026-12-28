@@ -18,7 +18,7 @@ public enum TranscriptSearch {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
         // A match in a step the transcript leaves out would lead nowhere.
-        return OutputFilter.droppingDeniedSteps(items).compactMap { item in
+        return OutputFilter.visible(items).compactMap { item in
             switch item {
             case .tool(let card):
                 firstCard(holding: query, in: card).map { SearchMatch(row: item.id, target: $0.call.id) }
@@ -42,7 +42,7 @@ public enum TranscriptSearch {
     /// What each kind of row shows a reader, in pieces so a match can't span two of them.
     private static func text(of item: TranscriptItem) -> [String] {
         switch item {
-        case .user(_, let text, _), .assistant(_, let text, _), .reasoning(_, let text, _), .notice(_, let text):
+        case .user(_, let text, _), .assistant(_, let text, _), .reasoning(_, let text, _), .notice(_, let text), .told(_, let text):
             [text]
         case .failure(_, let message): [message]
         case .approval(let card):
@@ -51,6 +51,7 @@ public enum TranscriptSearch {
             questionText(card)
         case .plan(let card): [card.plan.text]
         case .handoff(_, let handoff): [handoff.message]
+        case .compaction(let compaction): [compaction.title, compaction.failure, compaction.notes.keep, compaction.notes.next].compactMap { $0 }
         case .tool, .turnEnd, .unknown: []
         }
     }

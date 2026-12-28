@@ -148,6 +148,10 @@ extension Transcript {
         for item in items.reversed() {
             switch item {
             case .failure(_, let message): return writtenSince ? nil : .failed(message)
+            // It has nothing to say of the work, which was over before.
+            case .turnEnd(_, let summary) where summary.role == .compaction && !summary.interrupted: continue
+            // Only something cut short comes to rest on a pause.
+            case .turnEnd(_, let summary) where summary.role == .pause: return .interrupted
             case .turnEnd(_, let summary): return summary.interrupted ? .interrupted : .finished
             case .user: writtenSince = true
             default: continue

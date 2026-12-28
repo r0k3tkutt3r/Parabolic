@@ -58,7 +58,31 @@ public enum OutputFilter {
 
     /// Runs on every streamed delta, so it looks only at what each card is, never at its output.
     public static func entries(_ items: [TranscriptItem], raw: Bool = false) -> [TranscriptEntry] {
-        raw ? items.map(TranscriptEntry.item) : foldingSteps(gatheringPlanUpdates(droppingDeniedSteps(items)))
+        raw ? items.map(TranscriptEntry.item) : foldingSteps(gatheringPlanUpdates(visible(items)))
+    }
+
+    static func visible(_ items: [TranscriptItem]) -> [TranscriptItem] { droppingCompactionParts(droppingDeniedSteps(items)) }
+
+    /// Rule: a compaction the agent marked is its one row, not also the mark, the harness's own card, the
+    /// turn ends around it and what the agent was told. A mark that led to none leaves nothing. The end
+    /// of a compaction the user stopped stays: the work ended there too.
+    static func droppingCompactionParts(_ items: [TranscriptItem]) -> [TranscriptItem] {
+        var isInside = false
+        return items.compactMap { item in
+            switch item {
+            case .compaction(let compaction):
+                isInside = compaction.outcome != .skipped
+                return isInside ? item : nil
+            case .turnEnd(_, let summary):
+                if summary.role == .compaction { isInside = false }
+                return summary.role == nil || summary.interrupted ? item : nil
+            case .told: return nil
+            case .tool(let card):
+                if isInside, card.activity == .compacting { return nil }
+                return card.dropping { $0.call.name == BridgeTool.readyToCompact.qualifiedName }.map(TranscriptItem.tool)
+            default: return item
+            }
+        }
     }
 
     /// Rule: a denied call is its record alone, not also the step that failed for it, even among a subagent's.
@@ -67,7 +91,7 @@ public enum OutputFilter {
             if case .approval(let card) = item, card.state == .decided(.deny) { card.approval.call } else { nil }
         })
         guard !denied.isEmpty else { return items }
-        return items.compactMap { if case .tool(let card) = $0 { card.dropping(calls: denied).map(TranscriptItem.tool) } else { $0 } }
+        return items.compactMap { if case .tool(let card) = $0 { card.dropping { denied.contains($0.call.id) }.map(TranscriptItem.tool) } else { $0 } }
     }
 
     /// Rule: a turn's bookkeeping calls become one entry. One that failed stays a row of its own.
@@ -312,12 +336,12 @@ extension ToolCard {
         call.id == id || children.contains { $0.holds(call: id) }
     }
 
-    /// The card without these calls at any depth; nil when it is one of them.
-    fileprivate func dropping(calls ids: Set<String>) -> ToolCard? {
-        guard !ids.contains(call.id) else { return nil }
+    /// The card without the calls that match, at any depth; nil when it is one of them.
+    fileprivate func dropping(_ matches: (ToolCard) -> Bool) -> ToolCard? {
+        guard !matches(self) else { return nil }
         guard !children.isEmpty else { return self }
         var kept = self
-        kept.children = children.compactMap { $0.dropping(calls: ids) }
+        kept.children = children.compactMap { $0.dropping(matches) }
         return kept
     }
 

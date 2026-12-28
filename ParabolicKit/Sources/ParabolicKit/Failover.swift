@@ -78,11 +78,17 @@ extension Handoff {
         var messages: [(isUser: Bool, text: String, attachments: [Attachment])] = []
         // Where the unfinished turn's messages start: everything before was already answered.
         var start = 0
+        // What the agent was to go on with, when it only stopped to have its conversation compacted.
+        var paused: CompactionNotes?
         for item in transcript.items {
             switch item {
             case .user(_, let text, let attachments): messages.append((true, text, attachments))
             case .assistant(_, let text, _): messages.append((false, text, []))
-            case .turnEnd: start = messages.endIndex
+            case .compaction(let compaction) where compaction.notes.next != nil: paused = compaction.notes
+            case .turnEnd(_, let summary) where summary.role != nil && !summary.interrupted: break
+            case .turnEnd:
+                start = messages.endIndex
+                paused = nil
             default: break
             }
         }
@@ -103,6 +109,11 @@ extension Handoff {
         """]
         if !requests.isEmpty {
             parts.append("## Current request\n\n" + requests.map { clamp(messages[$0].text, to: requestLimit) }.joined(separator: "\n\n"))
+        }
+        if let paused, let next = paused.next {
+            parts.append("## Next step\n\nPart of the request is done. The agent was about to go on with this:\n\n"
+                + clamp(next, to: requestLimit))
+            parts.append("## Its notes on the work so far\n\n" + clamp(paused.keep, to: requestLimit))
         }
         let progress = recent.filter { $0 >= start }
         if !progress.isEmpty { parts.append("## Done on it so far, oldest first\n\n" + lines(progress)) }

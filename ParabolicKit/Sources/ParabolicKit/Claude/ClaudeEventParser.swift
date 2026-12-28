@@ -36,6 +36,11 @@ public struct ClaudeEventParser: Sendable {
 
     /// The card for a compaction under way.
     private var compaction: String?
+    private var compactError: String?
+    /// What slash commands said this turn, held back until the `result` line names the command.
+    private var commandOutput: [AgentEvent] = []
+    /// The lines that said it. A later compaction repeats them.
+    private var commandLines: Set<String> = []
     /// The file each edit still running writes, by tool call.
     private var edits: [String: String] = [:]
     private static let editTools: [String: String] = ["Write": "file_path", "Edit": "file_path",
@@ -96,6 +101,7 @@ public struct ClaudeEventParser: Sendable {
         case "system": system(line, raw: raw)
         case "stream_event": line.event.map { stream($0, message: line.apiMessageID, raw: raw) } ?? []
         case "assistant" where line.apiError == Self.usageLimitError: refused(line)
+        case "assistant" where line.localCommandSource != nil: commandSaid(line, raw: raw)
         case "assistant": line.message.map { opening() + assistant($0, raw: raw) } ?? [.unknown(type: line.type, raw: raw)]
         case "user": line.message.map { (line.isReplay == true ? [] : opening()) + user($0) } ?? [.unknown(type: line.type, raw: raw)]
         case "result": result(line)
@@ -107,6 +113,12 @@ public struct ClaudeEventParser: Sendable {
         case "command_lifecycle": []
         default: [.unknown(type: line.type, raw: raw)]
         }
+    }
+
+    private mutating func commandSaid(_ line: ClaudeLine, raw: String) -> [AgentEvent] {
+        guard let message = line.message, commandLines.insert(line.uuid ?? UUID().uuidString).inserted else { return [] }
+        commandOutput += assistant(message, raw: raw)
+        return opening()
     }
 
     private mutating func opening() -> [AgentEvent] {
@@ -304,6 +316,7 @@ public struct ClaudeEventParser: Sendable {
         }
         if let result = line.compactResult, let id = compaction {
             compaction = nil
+            compactError = result == "success" ? nil : line.compactError ?? "Claude couldn't compact the conversation."
             return [.toolFinished(id: id, result: ToolResult(output: "", isError: result != "success"))]
         }
         return []
@@ -461,6 +474,21 @@ public struct ClaudeEventParser: Sendable {
         let interrupted = if case .open(interrupted: true) = turn { true } else { line.terminalReason == "aborted_streaming" }
         turn = .idle
         openBlocks = [:]
+        let said = (line.localCommand == "compact" ? [.compactionEnded(compactionResult(line))] : []) + commandOutput
+        commandOutput = []
+        compactError = nil
+        return said + ending(line, interrupted: interrupted)
+    }
+
+    /// The CLI refuses a compaction without calling the turn failed. With nothing to compact, its only
+    /// sign is what it says.
+    private func compactionResult(_ line: ClaudeLine) -> CompactionResult {
+        let said = line.result.flatMap { $0.isEmpty ? nil : $0 }
+        guard let reason = compactError ?? said else { return .done }
+        return limitResetsAt.map { .limitReached(reason, resetsAt: $0) } ?? .failed(reason)
+    }
+
+    private mutating func ending(_ line: ClaudeLine, interrupted: Bool) -> [AgentEvent] {
         guard line.isError != true || interrupted else {
             let message = line.errors?.joined(separator: "\n") ?? line.result ?? line.subtype ?? "error"
             return [hitUsageLimit(line) ? .limitReached(message, resetsAt: limitResetsAt) : .turnFailed(message), .status(.idle)]
@@ -528,6 +556,7 @@ enum ToolSummary {
         case .sendMessage: joined("to", "text")
         case .readTranscript: joined("agent")
         case .openPane: joined("kind", "agent", "url")
+        case .readyToCompact: joined("next")
         case .spawnAgent: joined("harness", "prompt")
         case .renameSession: joined("name")
         case .browserNavigate: joined("url")

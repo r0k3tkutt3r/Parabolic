@@ -9,7 +9,7 @@ extension AgentSession {
         guard enabled, !verbs.isEmpty else { return nil }
         var seed = ""
         for item in transcript.items.reversed() {
-            if case .turnEnd = item { break }
+            if case .turnEnd(_, let summary) = item, summary.role == nil { break }
             if case .user(let id, _, _) = item { seed = id }
         }
         return verbs[Int(Self.fnv1a(seed) % UInt64(verbs.count))]

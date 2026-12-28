@@ -229,6 +229,18 @@ struct ThreadParams: Encodable {
     let threadId: String
 }
 
+/// Adds items to a thread's history without starting a turn.
+struct InjectItemsParams: Encodable {
+    struct Item: Encodable {
+        struct Content: Encodable { let type = "input_text"; let text: String }
+        let type = "message"
+        let role: String
+        let content: [Content]
+    }
+    let threadId: String
+    let items: [Item]
+}
+
 struct ModelListParams: Encodable {
     let cursor: String?
 }

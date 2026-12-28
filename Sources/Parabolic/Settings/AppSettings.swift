@@ -180,6 +180,10 @@ final class AppSettings {
     var agentsRename: Bool { didSet { save(agentsRename, "agentsRename") } }
     /// Claude agents' spinners say the verbs Claude's own does ("Marinating") instead of what the agent is doing.
     var showsClaudeVerbs: Bool { didSet { save(showsClaudeVerbs, "showsClaudeVerbs") } }
+    /// Agents have a long conversation compacted once they've finished what they're on.
+    var compactsSmartly: Bool { didSet { save(compactsSmartly, "compactsSmartly") } }
+    /// How long that is, in tokens.
+    var compactAfter: Int { didSet { save(compactAfter, "compactAfter") } }
     /// Holds off idle sleep while an agent works.
     var keepsAwake: Bool { didSet { save(keepsAwake, "keepsAwake") } }
     /// Holds off display sleep too, as `caffeinate -d` does. Only counts while `keepsAwake` is on.
@@ -219,6 +223,8 @@ final class AppSettings {
         commandSet = load("commandSet", HarnessKind.allCases[0])
         agentsRename = load("agentsRename", true)
         showsClaudeVerbs = load("showsClaudeVerbs", false)
+        compactsSmartly = load("compactsSmartly", true)
+        compactAfter = load("compactAfter", SmartCompact.defaultLimit)
         keepsAwake = load("keepsAwake", true)
         keepsDisplayOn = load("keepsDisplayOn", false)
         failover = load("failover", .off)

@@ -14,17 +14,21 @@ public enum TranscriptItem: Identifiable, Hashable, Sendable {
     case failure(id: String, message: String)
     case handoff(id: String, Handoff)
     case notice(id: String, text: String)
+    /// What Parabolic told the agent on its own account.
+    case told(id: String, text: String)
+    case compaction(Compaction)
     case unknown(id: String, type: String, raw: String)
 
     public var id: String {
         switch self {
         case .user(let id, _, _), .assistant(let id, _, _), .reasoning(let id, _, _),
              .turnEnd(let id, _), .failure(let id, _), .notice(let id, _),
-             .handoff(let id, _), .unknown(let id, _, _): id
+             .handoff(let id, _), .told(let id, _), .unknown(let id, _, _): id
         case .tool(let card): card.call.id
         case .approval(let card): card.id
         case .question(let card): card.id
         case .plan(let card): card.id
+        case .compaction(let compaction): "compaction-\(compaction.id)"
         }
     }
 }
@@ -214,6 +218,10 @@ public struct Transcript: Sendable {
             // A local answer writes a user row and a notice without starting a turn.
             nextTask = nil
             upsert(.notice(id: nextID("notice"), text: text))
+        case .toldAgent(let text):
+            upsert(.told(id: nextID("told"), text: text))
+        case .compaction(let compaction):
+            upsert(.compaction(compaction))
         case .handedOff(let handoff):
             contextUsage = nil
             upsert(.handoff(id: nextID("handoff"), handoff))
@@ -232,7 +240,7 @@ public struct Transcript: Sendable {
             guard case .approval(var card)? = self.row(row), card.state == .pending else { return }
             card.state = decision.map(ApprovalCard.State.decided) ?? .expired
             closeRequest(.approval(card), subagent: card.approval.subagent)
-        case .sessionStarted, .fileChange, .fastMode, .permissionMode, .rateLimits, .left:
+        case .sessionStarted, .fileChange, .fastMode, .permissionMode, .rateLimits, .compactionEnded, .left:
             break
         }
     }

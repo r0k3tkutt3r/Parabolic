@@ -223,7 +223,7 @@ func isTurnEnd(_ event: AgentEvent) -> Bool {
     @Test func compactRunsAsATurnOfItsOwn() async throws {
         let fake = try FakeCodex()
         let (harness, _) = try await fake.harness()
-        try await harness.perform(.compact)
+        try await harness.perform(.compact())
         let heard = await collect(harness.events, until: isTurnEnd).map(label)
         #expect(heard.contains("toolFinished compact-turn-1 error=false"))
         await harness.stop()

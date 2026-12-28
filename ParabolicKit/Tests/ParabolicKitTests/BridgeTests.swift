@@ -107,7 +107,7 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         #expect(hello?["capabilities"]?["tools"] != nil)
         guard case .array(let tools)? = try await shim.request("tools/list")?["tools"] else { Issue.record("no tools"); return }
         #expect(tools.compactMap { $0["name"]?.string } == ["list_agents", "send_message", "read_transcript", "open_pane", "spawn_agent", "rename_session",
-                                                           "browser_navigate", "browser_read", "browser_snapshot", "browser_click",
+                                                           "ready_to_compact", "browser_navigate", "browser_read", "browser_snapshot", "browser_click",
                                                            "browser_type", "browser_eval", "browser_screenshot"])
         let spawn = tools.first { $0["name"] == "spawn_agent" }?["inputSchema"]
         #expect(spawn?["required"] == .array(["harness", "prompt", "effort"]))
@@ -352,7 +352,7 @@ private func userTexts(_ session: AgentSession) async -> [String] {
         #expect(server?["env"]?["PARABOLIC_AGENT_ID"] == .string(agent.id.description))
         #expect(value("--allowedTools") == "mcp__parabolic__list_agents,mcp__parabolic__send_message,"
                 + "mcp__parabolic__read_transcript,mcp__parabolic__open_pane,mcp__parabolic__rename_session,"
-                + "mcp__parabolic__browser_navigate,mcp__parabolic__browser_read,mcp__parabolic__browser_snapshot,"
+                + "mcp__parabolic__ready_to_compact,mcp__parabolic__browser_navigate,mcp__parabolic__browser_read,mcp__parabolic__browser_snapshot,"
                 + "mcp__parabolic__browser_click,mcp__parabolic__browser_type,mcp__parabolic__browser_eval,"
                 + "mcp__parabolic__browser_screenshot,Read(/\(BrowserAction.screenshots(of: agent.id).path)/**)",
                 "spawn_agent has to ask, and its own screenshots are outside its folder")

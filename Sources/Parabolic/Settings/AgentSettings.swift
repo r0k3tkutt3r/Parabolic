@@ -51,6 +51,18 @@ struct AgentSettings: View {
                 SettingRow(.claudeVerbs, "Claude agents say words like \"Marinating\" while they work, as Claude Code does, instead of Thinking or Reading.") {
                     Toggle($0, isOn: $settings.showsClaudeVerbs)
                 }
+                SettingRow(.compactsSmartly, "When a conversation gets long, agents finish what they're doing, compact it, and go on. It also counts as long at 70% of the model's window.") {
+                    Toggle($0, isOn: $settings.compactsSmartly)
+                }
+                SettingRow(.compactAfter) { title in
+                    HStack(spacing: 6) {
+                        Text("\(SmartCompact.tokens(settings.compactAfter)) tokens")
+                            .monospacedDigit()
+                            .foregroundStyle(theme[settings.compactsSmartly ? .textPrimary : .textTertiary])
+                        Stepper(title, value: $settings.compactAfter, in: 100_000...1_000_000, step: 50_000)
+                    }
+                    .disabled(!settings.compactsSmartly)
+                }
                 SettingRow(.keepsAwake, settings.keepsAwake && settings.keepsDisplayOn
                     ? "Closing the lid still puts the Mac to sleep."
                     : "The display can still sleep, and closing the lid still puts the Mac to sleep.") {

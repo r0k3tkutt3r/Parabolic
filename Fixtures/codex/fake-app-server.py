@@ -1,6 +1,6 @@
 """A scripted stand-in for `codex app-server`, for CodexHarnessTests. The first word of a turn's
 text picks what the turn does: hello, approve, policy, config, mcp, ask, params, init, opened, name, limits, plan, overtake, ghost, die,
-subagent, early-subagent, busy-subagent, running, stray, stray-count, stray-bytes."""
+injected, refuse-injection, slow-compaction, subagent, early-subagent, busy-subagent, running, stray, stray-count, stray-bytes."""
 import json, sys, time
 
 threads = 0
@@ -13,6 +13,9 @@ names = {}    # thread -> the name it was given
 initialized = {}  # the initialize params
 plan = "plus"
 overtaken = False
+injected = {}    # thread -> the items put in its history
+injects = True
+slow = False      # a compaction runs until it's interrupted
 
 
 def out(obj):
@@ -104,7 +107,7 @@ for raw in sys.stdin:
             out({"id": rid, "result": {"thread": {"id": params["threadId"]}, "model": "fake-default"}})
     elif method == "turn/start":
         thread = params["threadId"]
-        text = next(item["text"] for item in params["input"] if item["type"] == "text")
+        text = [item["text"] for item in params["input"] if item["type"] == "text"][-1]
         turns += 1
         turn = f"turn-{turns}"
         out({"id": rid, "result": {"turn": {"id": turn}}})
@@ -153,6 +156,14 @@ for raw in sys.stdin:
             # The next read's answer comes with an update right behind it.
             overtaken = True
             finish(thread, turn, "ok")
+        elif word == "refuse-injection":
+            injects = False
+            finish(thread, turn, "ok")
+        elif word == "slow-compaction":
+            slow = True
+            finish(thread, turn, "ok")
+        elif word == "injected":
+            finish(thread, turn, json.dumps(injected.get(thread, []), sort_keys=True))
         elif word == "hello":
             finish(thread, turn, f"hi from {thread}")
         elif word == "approve":
@@ -239,8 +250,18 @@ for raw in sys.stdin:
         note("turn/started", threadId=thread, turn={"id": turn, "status": "inProgress"})
         item = {"type": "contextCompaction", "id": f"compact-{turn}"}
         note("item/started", threadId=thread, turnId=turn, item=item)
+        if slow:
+            active[thread] = turn
+            continue
         note("item/completed", threadId=thread, turnId=turn, item=item)
         note("turn/completed", threadId=thread, turn={"id": turn, "status": "completed", "error": None, "durationMs": 5})
+    elif method == "thread/inject_items":
+        if injects:
+            time.sleep(0.1)  # long enough for a turn's end reported too soon to show
+            injected.setdefault(params["threadId"], []).extend(params["items"])
+            out({"id": rid, "result": {}})
+        else:
+            out({"id": rid, "error": {"code": -32600, "message": "no injecting"}})
     elif method == "thread/unsubscribe":
         out({"id": rid, "result": {"status": "unsubscribed"}})
     else:

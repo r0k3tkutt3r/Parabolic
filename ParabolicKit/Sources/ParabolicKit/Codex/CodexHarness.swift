@@ -19,6 +19,9 @@ actor CodexHarness: Harness {
     /// A review or compaction was asked for and its turn hasn't started. Only turn/started names the
     /// turn to interrupt, so a stop that comes sooner waits for it.
     private var isTurnPending = false
+    private var compaction: Compacting?
+    /// Notes that couldn't be put in the history, for the next turn to start with.
+    private var unsavedNotes: String?
     private var interruptsPendingTurn = false
     private var stopped = false
     /// MCP tools the user allowed for the session. Codex has no such answer for them, so it asks every time.
@@ -45,6 +48,12 @@ actor CodexHarness: Harness {
         ["mode": mode == .plan ? "plan" : "default",
          "settings": ["model": .string(model), "reasoning_effort": effort.map(JSONValue.string) ?? .null,
                       "developer_instructions": .null]]
+    }
+
+    /// A compaction asked for. `turn` is nil until it starts.
+    private struct Compacting {
+        let notes: String?
+        var turn: String?
     }
 
     static let sandbox = "workspace-write"
@@ -150,12 +159,28 @@ actor CodexHarness: Harness {
                 // The turn ended before the steer landed; the message starts the next one.
             }
         }
-        let params = TurnStartParams(threadId: thread, input: items, model: model.isEmpty ? nil : model, effort: effort,
+        let notes = unsavedNotes.map { [InputItem.text($0)] } ?? []
+        let params = TurnStartParams(threadId: thread, input: notes + items, model: model.isEmpty ? nil : model, effort: effort,
                                      approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer,
                                      collaborationMode: model.isEmpty ? nil : collaborationMode)
         let started = try await server.request("turn/start", params, as: TurnStartResult.self)
         turn = started.turn.id
+        unsavedNotes = nil
     }
+
+    func addToTurn(_ text: String) async throws -> Bool {
+        guard let thread, let turn else { return false }
+        do {
+            _ = try await server.request("turn/steer", TurnSteerParams(threadId: thread, expectedTurnId: turn, input: [.text(text)]),
+                                         as: TurnSteerResult.self)
+            return true
+        } catch CodexAppServer.Failure.rejected {
+            return false
+        }
+    }
+
+    /// A subagent calls from a thread of its own.
+    func isOwnCall(_ origin: BridgeCallOrigin) async -> Bool { thread != nil && origin.threadID == thread }
 
     /// Images go before the text, as Codex's own app sends them; other files are named after it.
     static func items(_ input: UserInput) -> [InputItem] {
@@ -220,8 +245,14 @@ actor CodexHarness: Harness {
     func perform(_ action: HarnessAction) async throws {
         guard let thread else { throw Failure.notStarted }
         switch action {
-        case .compact:
-            try await startPendingTurn { try await $0.request("thread/compact/start", ThreadParams(threadId: thread), as: Empty.self) }
+        case .compact(let notes):
+            compaction = Compacting(notes: notes)
+            do {
+                try await startPendingTurn { try await $0.request("thread/compact/start", ThreadParams(threadId: thread), as: Empty.self) }
+            } catch {
+                compaction = nil
+                throw error
+            }
         case .review(let instructions):
             let target = instructions.map { ReviewStartParams.Target(type: "custom", instructions: $0) }
                 ?? ReviewStartParams.Target(type: "uncommittedChanges")
@@ -257,6 +288,7 @@ actor CodexHarness: Harness {
 
     private func turnStarted(_ id: String) async {
         turn = id
+        if isTurnPending { compaction?.turn = id }
         isTurnPending = false
         guard interruptsPendingTurn, let thread else { return }
         interruptsPendingTurn = false
@@ -309,9 +341,36 @@ actor CodexHarness: Harness {
         }
         switch (before, parser.activeTurnID) {
         case (_, let started?): if turn != started { await turnStarted(started) }
-        case (let ended?, nil) where turn == ended: turn = nil
+        case (let ended?, nil):
+            if turn == ended { turn = nil }
+            if let compaction, compaction.turn == ended {
+                self.compaction = nil
+                return [.compactionEnded(await finish(compaction, events))] + events
+            }
         default: break
         }
         return events
+    }
+
+    /// Codex takes no instructions for a compaction, so the notes join the compacted history, before
+    /// anyone hears that the turn is over and starts the next. As a user message they would stay through
+    /// every later compaction.
+    private func finish(_ compaction: Compacting, _ events: [AgentEvent]) async -> CompactionResult {
+        for event in events {
+            switch event {
+            case .turnFailed(let reason): return .failed(reason)
+            case .limitReached(let reason, let reset): return .limitReached(reason, resetsAt: reset)
+            case .turnCompleted(let turn) where turn.interrupted: return .failed("The compaction was stopped.")
+            default: break
+            }
+        }
+        guard let notes = compaction.notes.map(SmartCompact.historyNotes), let thread else { return .done }
+        let item = InjectItemsParams.Item(role: "developer", content: [.init(text: notes)])
+        do {
+            _ = try await server.request("thread/inject_items", InjectItemsParams(threadId: thread, items: [item]), as: Empty.self)
+        } catch {
+            unsavedNotes = notes
+        }
+        return .done
     }
 }

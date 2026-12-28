@@ -90,6 +90,8 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     /// Other agents' messages that came mid-turn, kept here so quitting doesn't lose them. They start
     /// the next turn, and show once they do.
     var inbox: [AgentMessage]?
+    /// The stopping point the agent marked, until its conversation has been compacted there.
+    var compaction: PendingCompaction?
     /// Set while the task waits for a usage limit to reset.
     public internal(set) var wait: LimitWait?
     /// The current task has already moved to another harness.
@@ -237,10 +239,27 @@ public struct TurnSummary: Hashable, Codable, Sendable {
     public let interrupted: Bool
     /// Where the conversation stood when the turn ended, for a branch that keeps only up to here.
     public let checkpoint: String?
+    /// nil for a turn whose end finished the agent's work.
+    public let role: Role?
+
+    public enum Role: String, Codable, Sendable {
+        /// The agent stopped to have its conversation compacted, and goes on afterwards.
+        case pause
+        /// The turn was that compaction.
+        case compaction
+    }
+
     public init(finalText: String, inputTokens: Int? = nil, outputTokens: Int? = nil,
-                costUSD: Double? = nil, durationMs: Int? = nil, interrupted: Bool = false, checkpoint: String? = nil) {
+                costUSD: Double? = nil, durationMs: Int? = nil, interrupted: Bool = false, checkpoint: String? = nil,
+                role: Role? = nil) {
         self.finalText = finalText; self.inputTokens = inputTokens; self.outputTokens = outputTokens
         self.costUSD = costUSD; self.durationMs = durationMs; self.interrupted = interrupted; self.checkpoint = checkpoint
+        self.role = role
+    }
+
+    func with(role: Role) -> TurnSummary {
+        TurnSummary(finalText: finalText, inputTokens: inputTokens, outputTokens: outputTokens, costUSD: costUSD,
+                    durationMs: durationMs, interrupted: interrupted, checkpoint: checkpoint, role: role)
     }
 }
 
@@ -402,6 +421,12 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     case permissionMode(PermissionMode, reason: String?)
     /// Something to tell the user that no agent said.
     case notice(String)
+    /// Something Parabolic told the agent on its own account.
+    case toldAgent(String)
+    /// A compaction the agent marked a stopping point for, as it now stands, each time that changes.
+    case compaction(Compaction)
+    /// How a compaction the harness was asked for went. The next turn end is the compaction's own.
+    case compactionEnded(CompactionResult)
     /// The user left this conversation for another, with the agent on this harness and model.
     case left(HarnessKind, model: String)
     /// The conversation starts over: the rows before this are history, kept only in the log.
@@ -412,7 +437,7 @@ public enum AgentEvent: Hashable, Codable, Sendable {
     /// Streaming deltas are rebuilt from the final message; they are not persisted.
     public var isPersisted: Bool {
         switch self {
-        case .assistantDelta, .reasoningDelta, .toolOutput, .fastMode, .permissionMode, .rateLimits: false
+        case .assistantDelta, .reasoningDelta, .toolOutput, .fastMode, .permissionMode, .rateLimits, .compactionEnded: false
         default: true
         }
     }
@@ -495,7 +520,8 @@ public struct UserInput: Hashable, Codable, Sendable {
 }
 
 public enum HarnessAction: Hashable, Sendable {
-    case compact
+    /// `notes` is what the agent has to remember of the conversation.
+    case compact(notes: String? = nil)
     /// Reviews the uncommitted changes, or whatever the instructions name.
     case review(instructions: String?)
     case setPermissionMode(PermissionMode)
@@ -510,6 +536,8 @@ public protocol Harness: Sendable {
     var kind: HarnessKind { get }
     func start(_ config: AgentConfig) async throws -> SessionRef?
     func send(_ input: UserInput) async throws
+    /// Adds text to the turn under way. False, with nothing sent, when there is none that will still read it.
+    func addToTurn(_ text: String) async throws -> Bool
     func interrupt() async throws
     func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws
     /// nil declines to answer.
@@ -517,6 +545,8 @@ public protocol Harness: Sendable {
     /// For a plan the harness is waiting on; a no-op for one it isn't.
     func respond(toPlan id: String, _ decision: PlanDecision) async throws
     func perform(_ action: HarnessAction) async throws
+    /// Whether the agent itself made a call to Parabolic, and not a subagent of its. False when that can't be told.
+    func isOwnCall(_ origin: BridgeCallOrigin) async -> Bool
     /// Asks how much of the account's limits is used, also mid-turn. No answer is no failure.
     func refreshLimits() async
     /// Terminates the underlying process. Idempotent.

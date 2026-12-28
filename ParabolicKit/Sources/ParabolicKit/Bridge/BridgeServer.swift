@@ -6,7 +6,7 @@ struct MCPSession: Sendable {
     /// The tools to offer.
     let tools: @Sendable () async -> [BridgeTool]
     /// Runs a tool and returns the text to show the agent; what it throws goes to the agent as a failed call.
-    let call: @Sendable (_ tool: String, _ arguments: JSONValue) async throws(BridgeError) -> String
+    let call: @Sendable (_ tool: String, _ arguments: JSONValue, _ origin: BridgeCallOrigin) async throws(BridgeError) -> String
 
     /// The response to one line, or nil for a notification, which gets none.
     func answer(_ line: String) async -> JSONValue? {
@@ -28,7 +28,7 @@ struct MCPSession: Sendable {
         case "tools/call":
             guard let tool = params["name"]?.string else { return Self.error(-32602, "tools/call needs a name", id: id) }
             do throws(BridgeError) {
-                return Self.toolResult(try await call(tool, params["arguments"] ?? .object([:])), isError: false, id: id)
+                return Self.toolResult(try await call(tool, params["arguments"] ?? .object([:]), BridgeCallOrigin(meta: params["_meta"])), isError: false, id: id)
             } catch {
                 return Self.toolResult(error.description, isError: true, id: id)
             }
@@ -53,7 +53,7 @@ struct MCPSession: Sendable {
 /// Listens on a Unix socket for agents' `parabolic-mcp` processes. Each names its agent on the first
 /// line and speaks MCP after that.
 final class BridgeServer: Sendable {
-    typealias Handler = @Sendable (_ caller: AgentID, _ tool: String, _ arguments: JSONValue) async throws(BridgeError) -> String
+    typealias Handler = @Sendable (_ caller: AgentID, _ tool: String, _ arguments: JSONValue, _ origin: BridgeCallOrigin) async throws(BridgeError) -> String
 
     let path: String
     private let source: any DispatchSourceRead
@@ -121,8 +121,8 @@ final class BridgeServer: Sendable {
             for line in lines.split(chunk) {
                 guard let agent else {
                     guard let caller = UUID(uuidString: line).map(AgentID.init) else { return }
-                    agent = AgentConnection(connection, MCPSession(tools: tools) { tool, arguments async throws(BridgeError) in
-                        try await handler(caller, tool, arguments)
+                    agent = AgentConnection(connection, MCPSession(tools: tools) { tool, arguments, origin async throws(BridgeError) in
+                        try await handler(caller, tool, arguments, origin)
                     })
                     continue
                 }

@@ -19,10 +19,15 @@ struct ClaudeControl {
 
     private var pending: [String: PermissionRequest] = [:]
     private var meterRequests = 0
+    /// Whether the agent itself made each `ready_to_compact` call seen, by the call's id.
+    private(set) var marks: [String: Bool] = [:]
+    /// The agent's own calls still running. While there is one, the model will be called again this turn.
+    private var openCalls: Set<String> = []
+    var willCallModelAgain: Bool { !openCalls.isEmpty }
 
     /// Notes a line from the CLI. Returns the requests and replies to write at once: a control request
-    /// we don't handle gets an error, so the CLI never waits on us for it, and each turn's end asks
-    /// how full the context is and how much of the account's limits is used.
+    /// we don't handle gets an error, so the CLI never waits on us for it, each response and compaction
+    /// asks how full the context is, and each turn's end also how much of the account's limits is used.
     mutating func receive(_ line: ClaudeLine) -> [JSONValue] {
         switch line.type {
         case "control_request":
@@ -34,8 +39,21 @@ struct ClaudeControl {
                                             suggestions: request.permissionSuggestions ?? [])
         case "control_cancel_request":
             if let id = line.requestID { pending[id] = nil }
+        case "assistant":
+            let isOwn = line.parentToolUseID == nil
+            for block in line.message?.content.blocks ?? [] where block.type == "tool_use" {
+                guard let id = block.id else { continue }
+                if block.name == BridgeTool.readyToCompact.qualifiedName { marks[id] = isOwn }
+                if isOwn { openCalls.insert(id) }
+            }
+            return isOwn ? [contextRequest()] : []
+        case "user":
+            openCalls.subtract(line.message?.content.blocks.compactMap(\.toolUseID) ?? [])
+        case "system" where line.compactResult != nil:
+            return [contextRequest()]
         case "result":
-            return [meterRequest(Self.contextRequestPrefix, ["subtype": "get_context_usage", "detail": "summary"]), usageRequest()]
+            openCalls = []
+            return [contextRequest(), usageRequest()]
         case "rate_limit_event":
             // Only a cue: it doesn't come with every turn, and can be a point off what `/usage` shows.
             return [usageRequest()]
@@ -43,6 +61,10 @@ struct ClaudeControl {
             break
         }
         return []
+    }
+
+    private mutating func contextRequest() -> JSONValue {
+        meterRequest(Self.contextRequestPrefix, ["subtype": "get_context_usage", "detail": "summary"])
     }
 
     /// What the CLI's own `/usage` shows, without its breakdown of what used it.

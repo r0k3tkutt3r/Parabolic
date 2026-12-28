@@ -364,7 +364,7 @@ struct ComposerView: View {
     private var actions: some View {
         let usage = session?.transcript.contextUsage
         let cost = usage == nil ? nil : session?.transcript.items.lastTurnCost
-        let meter = ContextMeter(usage: usage, lastTurnCost: cost)
+        let meter = ContextMeter(usage: usage, lastTurnCost: cost, compactionPlan: session?.compactionPlan)
         return HStack(spacing: Layout.iconSpacing) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Layout.iconSpacing) {
@@ -377,7 +377,7 @@ struct ComposerView: View {
                 }
                 if usage != nil {
                     meter
-                    ContextMeter(usage: usage, lastTurnCost: cost, showsLabel: false)
+                    ContextMeter(usage: usage, lastTurnCost: cost, compactionPlan: session?.compactionPlan, showsLabel: false)
                 } else {
                     // Reserve the compact meter's width so the first usage report can't wrap the row.
                     Color.clear.frame(width: ContextMeter.ringSize, height: 0)

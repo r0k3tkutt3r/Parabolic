@@ -18,8 +18,12 @@ extension AgentSession {
     /// A usage limit stopped the turn. Returns whether the task goes on by itself.
     @discardableResult
     func stoppedOnLimit(_ message: String, resetsAt reset: Date? = nil) -> Bool {
+        if isCompacting { return endCompaction(.limitReached(message, resetsAt: reset)) }
         context.exhausted(record.harness, reset)
+        // Marked in the turn the limit cut off.
+        if case .marked = record.compaction { dropMark() }
         guard context.step(record) != .stop else {
+            dropMark()
             ingest(.limitReached(message, resetsAt: reset))
             return false
         }
@@ -72,6 +76,9 @@ extension AgentSession {
         }
     }
 
+    /// What the agent was about to go on with when a limit stopped its compaction.
+    private var nextStep: String? { if case .due(let notes, _, _, _) = record.compaction { notes.next } else { nil } }
+
     private func holdForUser() {
         guard !canContinue else { return }
         record.wait?.isReady = true
@@ -101,10 +108,11 @@ extension AgentSession {
     /// The harness still has the conversation, so it only needs telling to go on.
     private func resume() {
         let hasSession = record.sessionID != nil || record.branch != nil
-        let typed = held ?? []
+        let typed = held ?? [], nextStep = nextStep
         endWait()
         ingest(.notice("The usage limit has reset, so \(record.harness.displayName) is going on."))
-        let start = hasSession ? UserInput(text: "The usage limit that stopped you has reset. Go on with the task from where you were.")
+        let start = hasSession ? UserInput(text: nextStep.map { SmartCompact.goOn($0, because: .limitReset) }
+                                           ?? "The usage limit that stopped you has reset. Go on with the task from where you were.")
             : Handoff.brief(of: log.read(), from: record.harness)
         // The brief already has what the user typed.
         let inputs = hasSession ? [start] + typed : [start]
@@ -153,6 +161,7 @@ extension AgentSession {
     /// Stops trying, at the user's word.
     func giveUp(_ reason: String) {
         let unsent = held?.isEmpty == false ? " What you typed since wasn't sent." : ""
+        dropNextStep()
         endWait()
         ingest(.notice(reason + unsent))
         ingest(.status(.idle))
@@ -163,6 +172,7 @@ extension AgentSession {
         failover = nil
         held = nil
         record.wait = nil
+        record.compaction = nil
         recordChanged()
     }
 

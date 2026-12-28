@@ -86,6 +86,7 @@ extension Transcript {
             case .assistant(_, _, true): return .writing
             case .reasoning(_, _, true): return .reasoning
             case .tool(let card) where card.isRunning: return .tool(card.activity)
+            case .compaction(let compaction) where compaction.outcome == .running: return .tool(.compacting)
             default: continue
             }
         }

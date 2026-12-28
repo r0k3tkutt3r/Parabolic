@@ -164,7 +164,7 @@ import Testing
         a.send("steer")
         await eventually({ finishedTurns(b) == 1 && a.status == .idle }, "a steered turn is passed on")
 
-        a.startTurn(showing: "/compact", canSteer: false) { try await $0.perform(.compact) }
+        a.startTurn(showing: "/compact", canSteer: false) { try await $0.perform(.compact()) }
         a.send("typed while it ran")
         a.deliver(AgentMessage(text: "chained", hops: 5))
         fakes.all[0].finishTurn()

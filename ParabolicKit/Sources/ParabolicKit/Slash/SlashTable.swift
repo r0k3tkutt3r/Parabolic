@@ -24,7 +24,7 @@ public enum HarnessMethod: String, Codable, Sendable {
 
     func action(_ instructions: String) -> HarnessAction {
         switch self {
-        case .compact: .compact
+        case .compact: .compact()
         case .review: .review(instructions: instructions.isEmpty ? nil : instructions)
         }
     }

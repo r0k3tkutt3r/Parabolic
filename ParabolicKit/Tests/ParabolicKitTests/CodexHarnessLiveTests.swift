@@ -92,6 +92,8 @@ struct CodexHarnessLiveTests {
         case .failure(_, let message): "failure \(message)"
         case .handoff(_, let handoff): "handoff \(handoff.to.rawValue)"
         case .notice(_, let text): "notice \(text)"
+        case .told(_, let text): "told \(text)"
+        case .compaction(let compaction): "compaction \(compaction.title)"
         case .unknown(_, let type, _): "unknown \(type)"
         }
     }

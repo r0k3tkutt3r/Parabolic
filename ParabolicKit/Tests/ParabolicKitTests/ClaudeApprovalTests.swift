@@ -161,8 +161,10 @@ import Testing
     private static func control(after fixture: String) throws -> ClaudeControl {
         var control = ClaudeControl()
         for line in try Fixture.lines(fixture) {
-            // Only the meters are asked for unprompted: at a turn's end, and when a limit moves.
-            if let decoded = ClaudeLine(json: line) { #expect(control.receive(decoded).isEmpty == !["result", "rate_limit_event"].contains(decoded.type)) }
+            // Only the meters are asked for unprompted: with each response, at a turn's end, and when a limit moves.
+            if let decoded = ClaudeLine(json: line) {
+                #expect(control.receive(decoded).isEmpty == !["assistant", "result", "rate_limit_event"].contains(decoded.type))
+            }
         }
         return control
     }

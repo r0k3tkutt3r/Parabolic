@@ -104,6 +104,11 @@ struct ClaudeLine: Decodable {
     /// On `system/status`: "compacting" while the conversation is summarized, then the result.
     let status: String?
     let compactResult: String?
+    let compactError: String?
+    /// On `result`: the slash command the turn was, as in "compact". It is there however the command went.
+    let localCommand: String?
+    /// Set on an `assistant` line that is a slash command's own output rather than the model's words.
+    let localCommandSource: String?
     let uuid: String?
     /// The CLI's echo of something it did itself, such as a local command's output; not a turn.
     let isReplay: Bool?
@@ -122,6 +127,9 @@ struct ClaudeLine: Decodable {
     enum CodingKeys: String, CodingKey {
         case type, subtype, model, cwd, event, message, result, errors, usage, request, response, permissionMode, status, uuid, isReplay
         case compactResult = "compact_result"
+        case compactError = "compact_error"
+        case localCommand = "local_command"
+        case localCommandSource = "local_command_source"
         case requestID = "request_id"
         case sessionID = "session_id"
         case parentToolUseID = "parent_tool_use_id"
@@ -172,6 +180,9 @@ struct ClaudeLine: Decodable {
         permissionMode = c.lenient(.permissionMode)
         status = c.lenient(.status)
         compactResult = c.lenient(.compactResult)
+        compactError = c.lenient(.compactError)
+        localCommand = c.lenient(.localCommand)
+        localCommandSource = c.lenient(.localCommandSource)
         uuid = c.lenient(.uuid)
         isReplay = c.lenient(.isReplay)
         task = type == "system" && subtype?.hasPrefix("task_") == true ? try? TaskInfo(from: decoder) : nil

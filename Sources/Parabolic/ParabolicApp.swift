@@ -98,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.failoverPolicy = { [settings] in settings.failover }
         store.limitDisplay = { [settings] in settings.limitDisplay }
         store.letsAgentsRename = { [settings] in settings.agentsRename }
+        store.compactAfter = { [settings] in settings.compactsSmartly ? settings.compactAfter : nil }
         store.passLimit = { [settings] in settings.limitsPasses ? settings.maxPasses : nil }
         store.browse = { [weak store, browsers] agent, action async throws(BridgeError) in
             guard let session = store?.session(agent) else { throw BridgeError("This agent is no longer in Parabolic.") }

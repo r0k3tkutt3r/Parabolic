@@ -38,7 +38,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
     case transcriptFont, transcriptSize, codeFont, codeSize, interfaceSize
     case newAgentHarness, defaultFolder
     case claudeModel, codexModel, claudePermissions, codexPermissions
-    case agentsRename, claudeVerbs, keepsAwake, keepsDisplayOn
+    case agentsRename, claudeVerbs, compactsSmartly, compactAfter, keepsAwake, keepsDisplayOn
     case limitDisplay, failover
     case limitsPasses, maxPasses
     case sendKey, commandSet, ownCommands
@@ -52,7 +52,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .appearance, .theme, .glass, .motion, .highlights, .editColors: .appearance
         case .transcriptFont, .transcriptSize, .codeFont, .codeSize, .interfaceSize: .fonts
         case .newAgentHarness, .defaultFolder, .claudeModel, .codexModel, .claudePermissions, .codexPermissions,
-             .agentsRename, .claudeVerbs, .keepsAwake, .keepsDisplayOn, .limitDisplay, .failover, .limitsPasses, .maxPasses: .agents
+             .agentsRename, .claudeVerbs, .compactsSmartly, .compactAfter, .keepsAwake, .keepsDisplayOn, .limitDisplay, .failover, .limitsPasses, .maxPasses: .agents
         case .sendKey, .commandSet, .ownCommands: .composer
         case .notificationAccess, .notifyFinished, .notifyFailed, .notifyApproval, .notificationSound: .notifications
         case .mcpServers, .plugins: .connections
@@ -80,6 +80,8 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .codexPermissions: "Codex permissions"
         case .agentsRename: "Let agents name their conversations"
         case .claudeVerbs: "Show Claude's spinner verbs"
+        case .compactsSmartly: "Compact at good stopping points"
+        case .compactAfter: "Compact after"
         case .keepsAwake: "Keep the Mac awake while agents work"
         case .keepsDisplayOn: "Keep the display on too"
         case .limitDisplay: "Show usage limits as"
@@ -120,6 +122,8 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .claudePermissions, .codexPermissions: "default modes ask first accept edits plan auto approve approval"
         case .agentsRename: "rename titles sessions automatic"
         case .claudeVerbs: "words marinating thinking working status"
+        case .compactsSmartly: "context window tokens summary summarize long conversation automatic"
+        case .compactAfter: "context window tokens limit threshold summary"
         case .keepsAwake: "sleep caffeinate idle lid energy battery"
         case .keepsDisplayOn: "sleep awake screen monitor caffeinate"
         case .limitDisplay: "quota percent used left remaining rate"

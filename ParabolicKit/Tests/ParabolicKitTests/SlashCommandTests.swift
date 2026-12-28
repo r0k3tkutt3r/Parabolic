@@ -30,7 +30,7 @@ import Testing
     @Test func compactCallsCodexsMethodAndSendsClaudeItsOwnCommand() async throws {
         let codex = agent(.codex)
         type("/compact", to: codex)
-        await eventually({ fakes.all.first?.calls.withLock { $0.actions } == [.compact] }, "Codex compacts")
+        await eventually({ fakes.all.first?.calls.withLock { $0.actions } == [.compact()] }, "Codex compacts")
         guard case .user(_, "/compact", _)? = codex.transcript.items.first else { Issue.record("the command isn't shown"); return }
 
         let claude = agent(.claude)
@@ -120,13 +120,13 @@ import Testing
         store.onAlert = { alerts.append($0.body) }
         let agent = store.createAgent(harness: .codex, model: "m", folder: root)
         type("/compact", to: agent)
-        await eventually({ harness.calls.withLock { $0 } == ["compact"] }, "compacting")
+        await eventually({ harness.calls.withLock { $0 } == ["compact(notes: nil)"] }, "compacting")
         agent.send("then this")
         try await Task.sleep(for: .milliseconds(30))
-        #expect(harness.calls.withLock { $0 } == ["compact"], "held")
+        #expect(harness.calls.withLock { $0 } == ["compact(notes: nil)"], "held")
         gate.continuation.yield(.turnCompleted(TurnSummary(finalText: "")))
         gate.continuation.yield(.status(.idle))
-        await eventually({ harness.calls.withLock { $0 } == ["compact", "then this"] }, "sent once it ends")
+        await eventually({ harness.calls.withLock { $0 } == ["compact(notes: nil)", "then this"] }, "sent once it ends")
         #expect(agent.status == .working)
         gate.continuation.yield(.turnCompleted(TurnSummary(finalText: "ok")))
         await eventually({ alerts == ["Finished", "Finished: ok"] }, "both turns alert")
@@ -297,6 +297,8 @@ private final class GatedHarness: Harness {
     func refreshLimits() async {}
     func perform(_ action: HarnessAction) async throws { calls.withLock { $0.append("\(action)") } }
     func interrupt() async throws {}
+    func addToTurn(_ text: String) async throws -> Bool { false }
+    func isOwnCall(_ origin: BridgeCallOrigin) async -> Bool { false }
     func respond(to approval: ApprovalID, _ decision: ApprovalDecision) async throws {}
     func answer(_ question: ApprovalID, _ answers: QuestionAnswers?) async throws {}
     func respond(toPlan id: String, _ decision: PlanDecision) async throws {}

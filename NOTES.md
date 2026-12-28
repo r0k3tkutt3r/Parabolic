@@ -1,5 +1,31 @@
 # Notes
 
+## Smart compact (branch `smart-compact`, 2026-12-27)
+
+Once a conversation passes 300k tokens, or 70% of the model's window, Parabolic asks the agent to mark its next stopping point with `ready_to_compact`. When that turn ends, Parabolic compacts the conversation and sends the agent on with the next step it wrote down.
+
+`SmartCompact` decides and holds every text. `AgentSession+Compaction` carries it out. `AgentRecord.compaction` survives quitting, and `CompactionRun` is the compaction under way. `TurnSummary.role` tells a pause and a compaction from a turn that finished work, so chains, alerts, the brief and the transcript can each skip them.
+
+### Decisions
+
+- **The reminder says to end the turn "even if more tasks are left", and that the rest comes right after.** Without those words, no agent marked between two tasks in 8 runs: they went on to the end. With them, Haiku did in 7 of 8 and Luna in 2 of 8. The others finished everything in one turn, and some marked at the end. It never says to stop at once.
+- **What the user types during a compaction is saved with it**, so quitting doesn't lose it. A typed `/compact` still loses such a message, as before.
+- **Only a plan from the turn that ends holds a compaction back.** The spec says any waiting plan. A plan the user had passed over then blocked every later one, and the agent stopped with work left.
+- **The compaction's own end is told apart by the harness**, as `AgentEvent.compactionEnded`. Claude can run a turn of its own between the request and the compaction.
+- **A compaction whose turn has no checkpoint borrows the one before.** Without it, rewinding to the next message would start the conversation over.
+
+### What the CLIs do
+
+- **Claude never calls a refused `/compact` an error**, not even at a usage limit. The `result` line has `local_command: "compact"`, and the reason is in `compact_error` or, with nothing to compact, only in the result's text.
+- **Claude repeats an old "Compaction canceled." line** after a later compaction that works. Its `uuid` is the same.
+- **Codex takes no instructions for a compaction**, so the notes join the history with `thread/inject_items` before the turn's end is reported.
+- **Claude still runs a `/compact` that was waiting when Stop was pressed.** It ends as usual, so nothing hangs.
+- **A Codex subagent works on through its agent's compaction**, and its result still arrives.
+
+### Checking it
+
+Quit the app and set a lower limit with `defaults write dev.parabolic.Parabolic compactAfter -data "$(printf 90000 | xxd -p)"`. Claude can start at 56k with many tools, so a limit under that compacts over and over. `PARABOLIC_LIVE=1 swift test --filter SmartCompactLiveTests` covers Stop and a message during a real compaction.
+
 ## Token count at launch (2026-12-26)
 
 The Token burn card showed "…" for six seconds or more after launch, because every launch read every Claude and Codex log again (1.78 GB in 874 files here). `TokenUsage` now keeps what each log held in `tokens.json` and reads that file before the first frame, then rescans only the logs that changed.
