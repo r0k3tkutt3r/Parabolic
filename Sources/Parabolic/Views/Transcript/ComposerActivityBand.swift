@@ -1,10 +1,6 @@
 import SwiftUI
 import ParabolicKit
 
-extension EnvironmentValues {
-    @Entry var pausesActivityOrbs = false
-}
-
 struct ComposerActivityBand: View {
     let activity: ComposerActivity
     let shape: RoundedRectangle

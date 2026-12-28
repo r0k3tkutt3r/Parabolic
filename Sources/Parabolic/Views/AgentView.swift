@@ -53,7 +53,6 @@ struct AgentView: View {
                                    keyTargetID: selection.target(in: pending), reveal: session.rowReveal,
                                    takeReveal: { session.takeReveal() },
                                    find: session.find)
-                        .environment(\.pausesActivityOrbs, composerActivity.showsBand)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
