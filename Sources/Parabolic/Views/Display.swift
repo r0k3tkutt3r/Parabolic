@@ -301,6 +301,9 @@ enum Layout {
     static let columnWidth: CGFloat = 760
     static let columnPadding: CGFloat = 28
 
+    /// Over the first row of a transcript.
+    static let transcriptStart: CGFloat = 24
+
     /// Under the last row of a transcript.
     static let transcriptEnd: CGFloat = 12
 

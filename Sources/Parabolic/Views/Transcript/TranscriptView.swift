@@ -19,10 +19,13 @@ struct TranscriptView: View {
     var find: TranscriptFind?
 
     @State private var position = ScrollPosition(edge: .bottom)
-    @State private var isNearBottom = true
+    /// `place.following` is on.
+    @State private var follows = true
     @State private var isScrolling = false
+    /// An animated scroll the app started is under way.
+    @State private var isAnimatingScroll = false
     /// The transcript goes on below what's on screen. Only for the jump button: following goes by
-    /// `isNearBottom`.
+    /// `follows`.
     @State private var hasMoreBelow = false
     @State private var hasNewOutput = false
     @State private var sidePadding = Layout.columnPadding
@@ -30,8 +33,11 @@ struct TranscriptView: View {
     @State private var requested: RevealTarget?
     /// A view inside a row, still to be scrolled to once what's around it has opened.
     @State private var inner: RevealTarget?
-    /// Where the eagerly laid out rows begin; see `TranscriptTail`.
-    @State private var tailStart: Int?
+    @State private var ledger = RowLedger()
+    /// What floats over the top: a scroll position is counted from under it.
+    @State private var topInset: CGFloat = 0
+    /// The row asked for, drawn so there is something inside it to scroll to.
+    @State private var wanted: String?
     @State private var place = ReadingPlace()
     #if DEBUG
     @State private var sweepUp = false
@@ -46,19 +52,12 @@ struct TranscriptView: View {
     var body: some View {
         let entries = entries
         let match = find?.isOpen == true ? find?.current : nil
-        let lines = RowContext.lines(for: entries)
-        let tail = TranscriptTail.start(count: lines.count, after: tailStart)
+        let lines = TranscriptLines(RowContext.lines(for: entries))
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines[..<tail]) { row($0, match: match) }
-                }
-                .scrollTargetLayout()
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines[tail...]) { row($0, match: match) }
-                }
-                .scrollTargetLayout()
+                TranscriptRows(lines: lines, keyTargetID: keyTargetID, wanted: wanted,
+                               revealed: { revealed(in: $0, match: match) }, ledger: ledger)
                 // A streaming reasoning row already carries its own orb, so the banner steps aside.
                 if status == .working, activity != .reasoning {
                     let current = activity ?? .thinking
@@ -73,41 +72,51 @@ struct TranscriptView: View {
                     .padding(.vertical, 4)
                     .transition(.opacity)
                 }
-                Color.clear.frame(height: 0).id(ReadingPlace.endID)
+                Color.clear.frame(height: Layout.transcriptEnd).id(ReadingPlace.endID)
                     .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .scrollView).maxY }) { [place] in place.end = $0 }
             }
             .animation(motion.spring, value: items.count)
             .animation(motion.spring, value: status == .working && activity != .reasoning)
+            .background(alignment: .top) {
+                RowMeasurer(lines: lines, raw: showsRawOutput, ledger: ledger,
+                            isScrolling: isScrolling, closedGap: closedGap)
+            }
             .padding(.horizontal, sidePadding)
-            .padding(.top, 24)
-            .padding(.bottom, Layout.transcriptEnd)
+            .padding(.top, Layout.transcriptStart)
             .frame(maxWidth: Layout.columnWidth)
             .frame(maxWidth: .infinity)
         }
-        .onChange(of: lines.count, initial: true) { tailStart = tail }
         .environment(\.showsRawOutput, showsRawOutput)
         .background(theme[.surface])
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { sidePadding = Layout.columnPadding(for: $0) }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        // Recomputed only when the reader's own scroll ends, never a programmatic one, so content
-        // growth between two layout passes cannot flip it and stop following a streaming reply.
         .onScrollPhaseChange { old, phase, context in
             isScrolling = phase != .idle
+            isAnimatingScroll = phase == .animating
             if phase == .idle, old != .animating {
-                isNearBottom = Self.isNearBottom(context.geometry)
-                place.settle(on: lines.map(\.id))
+                track { $0.settled(at: Self.reach(context.geometry)) }
+                place.centered = nil
             }
         }
-        .modifier(KeepsPlace(place: place, followsEnd: isNearBottom, isScrolling: isScrolling, proxy: proxy))
-        // The bottom anchor lands on estimated row heights; once rows are measured it can sit past
-        // them. Scrolling to the last row by id measures it. While a reply streams, `follow` keeps
-        // the edge in view instead.
+        .modifier(KeepsPlace(place: place, isScrolling: isScrolling, proxy: proxy))
         .onScrollGeometryChange(for: [CGFloat].self, of: { [$0.containerSize.height, $0.contentSize.height] }) { old, new in
             // A growing message box takes room from the rows even while a reply streams.
             if !isScrolling, status != .working || old[0] != new[0] { follow() }
         }
-        .onScrollGeometryChange(for: Bool.self, of: { !Self.isNearBottom($0) }) { _, below in hasMoreBelow = below }
+        .onScrollGeometryChange(for: EndFollowing.Reach.self, of: Self.reach) { old, new in
+            ledger.place.state.withLock {
+                $0.screenTop = new.offset - Layout.transcriptStart
+                $0.screenHeight = new.container
+            }
+            ledger.look()
+            // By where it moved, not by whose scroll SwiftUI says it is: following the end just as the reader
+            // begins makes it take their scroll for the app's.
+            guard !place.isNew, !isAnimatingScroll else { return }
+            track { $0.scrolled(from: old, to: new) }
+        }
+        .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.top) { topInset = $1 }
+        .onScrollGeometryChange(for: Bool.self, of: { !Self.reach($0).isNearEnd }) { _, below in hasMoreBelow = below }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: SyntheticTranscript.scrollSweep)) { _ in
             sweepUp.toggle()
@@ -116,17 +125,17 @@ struct TranscriptView: View {
         #endif
         .onChange(of: items.last) { old, new in
             // The same last row, changed: a reply or a command's output still arriving.
-            if !isNearBottom, old?.id == new?.id { hasNewOutput = true }
+            if !follows, old?.id == new?.id { hasNewOutput = true }
             follow()
             search()
         }
         .onChange(of: items.count) { old, new in
-            if !isNearBottom, new > old { hasNewOutput = true }
+            if !follows, new > old { hasNewOutput = true }
             follow()
             search()
         }
         .onChange(of: status) { follow() }
-        .onChange(of: isNearBottom) { if isNearBottom { hasNewOutput = false } }
+        .onChange(of: follows) { if follows { hasNewOutput = false } }
         .onChange(of: reveal) {
             if let reveal = takeReveal() { show(reveal) }
         }
@@ -151,7 +160,7 @@ struct TranscriptView: View {
         }
         .onChange(of: items.last?.id) {
             if case .user = items.last {
-                isNearBottom = true
+                track { $0.set(true) }
                 follow()
             }
         }
@@ -161,22 +170,15 @@ struct TranscriptView: View {
         // Animated inside the overlay, so the button coming and going never animates the transcript.
         .overlay(alignment: .bottom) {
             ZStack {
-                if !isNearBottom, hasMoreBelow {
+                if !follows, hasMoreBelow {
                     JumpToLatestButton(hasNewOutput: hasNewOutput, action: jumpToLatest)
                         .padding(.bottom, 10)
                         .transition(.opacity)
                 }
             }
-            .animation(motion.spring, value: !isNearBottom && hasMoreBelow)
+            .animation(motion.spring, value: !follows && hasMoreBelow)
         }
         }
-    }
-
-    private func row(_ line: RowContext.Line, match: SearchMatch?) -> some View {
-        TranscriptRow(entry: line.entry, context: line.context, isKeyTarget: line.id == keyTargetID,
-                      revealed: revealed(in: line.entry, match: match))
-            .equatable()
-            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
     }
 
     private func revealed(in entry: TranscriptEntry, match: SearchMatch?) -> RevealTarget? {
@@ -190,15 +192,19 @@ struct TranscriptView: View {
     /// Centers a row, wherever it's folded, and stops following unless it's the last.
     private func show(row: String, _ target: RevealTarget) {
         guard let entry = entries.first(where: { $0.contains(item: row) }) else { return }
-        isNearBottom = row == items.last?.id
-        place.row = entry.id
+        track { $0.set(row == items.last?.id) }
         place.centered = entry.id
-        withAnimation(motion.spring) { position.scrollTo(id: entry.id, anchor: .center) }
+        wanted = entry.id
         inner = entry.id == target.target ? nil : target
+        Task {
+            // It may have to be drawn first.
+            try? await Task.sleep(for: .milliseconds(20))
+            withAnimation(motion.spring) { position.scrollTo(id: entry.id, anchor: .center) }
+        }
     }
 
     private func jumpToLatest() {
-        isNearBottom = true
+        track { $0.set(true) }
         withAnimation(motion.spring) { follow() }
     }
 
@@ -221,19 +227,24 @@ struct TranscriptView: View {
         show(row: reveal.row, target)
     }
 
-    private func follow() {
-        guard isNearBottom else { return }
-        // The status can turn idle after the last row's size change, so this is the only chance to
-        // land on the row itself rather than on an estimate of where it ends.
-        if status != .working, let last = entries.last {
-            position.scrollTo(id: last.id, anchor: .bottom)
-        } else {
-            position.scrollTo(edge: .bottom)
-        }
+    /// Drawn again only when following starts or stops, not on every frame of a scroll.
+    private func track(_ change: (inout EndFollowing) -> Void) {
+        change(&place.following)
+        if follows != place.following.isOn { follows = place.following.isOn }
     }
 
-    private static func isNearBottom(_ geometry: ScrollGeometry) -> Bool {
-        geometry.visibleRect.maxY >= geometry.contentSize.height - 80
+    private func follow() {
+        guard place.following.isOn else { return }
+        position.scrollTo(edge: .bottom)
+    }
+
+    private func closedGap() {
+        if place.following.isOn { follow() } else { position.scrollTo(y: ledger.place.state.withLock(\.screenTop) + Layout.transcriptStart + topInset) }
+    }
+
+    private static func reach(_ geometry: ScrollGeometry) -> EndFollowing.Reach {
+        EndFollowing.Reach(offset: geometry.visibleRect.minY, content: geometry.contentSize.height,
+                           container: geometry.visibleRect.height)
     }
 }
 

@@ -47,7 +47,7 @@ struct RowContext: Equatable {
         let attachments: [Attachment]
     }
 
-    struct Line: Identifiable {
+    struct Line: Identifiable, Equatable {
         let entry: TranscriptEntry
         let context: RowContext
         var id: String { entry.id }

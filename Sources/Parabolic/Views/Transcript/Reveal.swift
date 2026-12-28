@@ -23,8 +23,10 @@ extension EnvironmentValues {
 
 extension View {
     /// Opens a disclosure that holds what's being shown, once per request, so it can be closed again.
+    /// While it's open, its row stays drawn.
     func opensWhenRevealed(_ request: Int?, _ isExpanded: Binding<Bool>) -> some View {
         onChange(of: request, initial: true) { if request != nil { isExpanded.wrappedValue = true } }
+            .modifier(KeepsRowDrawn(isExpanded: isExpanded.wrappedValue))
     }
 
     /// The plate under Find's current match. It's filled and outlined, so it shows without color.

@@ -1,5 +1,15 @@
 # Notes
 
+## Steady scrolling and a live status line (branch `fix-status-scroll`, 2026-12-28)
+
+The transcript no longer uses `LazyVStack`. `TranscriptRows` draws the rows near the screen and `RowStack` leaves exactly their height for the rest. `RowMeasurer` learns heights out of sight, a few rows at a time.
+
+- **Never correct the scroll after a height changes.** SwiftUI's `scrollTo` lags and clamps when the content grows in the same step. `RowColumn` holds the first row on screen in place and moves what's above it instead. The gap that leaves at the top is closed once nothing scrolls.
+- **Following the end is judged by where the scroll moved** (`EndFollowing`), not by scroll phase or `isPositionedByUser`. A programmatic scroll just as the reader begins ends the phase under their fingers.
+- **Pass a transcript's lines by reference** (`TranscriptLines`). As an array, SwiftUI compares every row on each word of a reply.
+- **The status line moves while the message box glows.** The glow's sweep lasts 5 seconds, but it used to pause the status line for the whole turn.
+- Testing scrolls needs the display on: with the screen locked, wheel events and animated scrolls do nothing.
+
 ## Smart compact (branch `smart-compact`, 2026-12-27)
 
 Once a conversation passes 300k tokens, or 70% of the model's window, Parabolic asks the agent to mark its next stopping point with `ready_to_compact`. When that turn ends, Parabolic compacts the conversation and sends the agent on with the next step it wrote down.
