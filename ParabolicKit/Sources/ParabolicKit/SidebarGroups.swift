@@ -73,6 +73,12 @@ extension AgentStore {
         })
     }
 
+    /// Every agent listed under the folder, hidden ones included, wherever it works.
+    func agents(under workspace: Workspace) -> [AgentSession] {
+        let homes = homes
+        return sessions.filter { homes[$0.id] == workspace.id }
+    }
+
     /// The folders the sidebar lists, oldest first whatever the sort order.
     public var listedFolders: [URL] { listedWorkspaces(homes).map(\.folder) }
 

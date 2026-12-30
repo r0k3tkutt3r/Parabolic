@@ -111,6 +111,16 @@ extension AgentStore {
         return warnings
     }
 
+    /// What deleting the folder takes with it.
+    public func deletionWarning(for workspace: Workspace) -> String {
+        var sentences = ["This will also delete all chats in this workspace."]
+        let workers = hiddenWorkers(under: agents(under: workspace)).count
+        if workers == 1 { sentences.append("The chat of its finished worker in another folder is deleted too.") }
+        if workers > 1 { sentences.append("The chats of its \(workers) finished workers in other folders are deleted too.") }
+        sentences.append("The folder and its files will stay on disk.")
+        return sentences.joined(separator: " ")
+    }
+
     /// What removing the agent takes with it.
     public func removalWarning(for id: AgentID) -> String {
         var sentences = ["Its conversation history is deleted."]

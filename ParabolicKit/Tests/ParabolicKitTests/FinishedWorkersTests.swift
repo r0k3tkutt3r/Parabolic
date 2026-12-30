@@ -313,4 +313,26 @@ import Testing
         crew.store.removeWorkspace(try #require(crew.store.workspaces.first { $0.id == crew.lead.record.workspaceID }))
         #expect(crew.store.sessions.map(\.id) == [mine.id])
     }
+
+    @Test func deletingAFolderSaysHowManyWorkersGoFromOthers() async throws {
+        let crew = try Crew()
+        for name in ["one", "two", "busy"] {
+            _ = crew.store.createAgent(harness: .claude, model: "small", folder: crew.root.appending(path: "tree-\(name)"), name: "my \(name)")
+        }
+        let project = try #require(crew.store.workspaces.first { $0.id == crew.lead.record.workspaceID })
+        func warning(_ workers: String = "") -> String {
+            "This will also delete all chats in this workspace. \(workers)The folder and its files will stay on disk."
+        }
+        // One in a folder added for it goes with the workspace's own chats, and a working one stays.
+        _ = try await crew.hidden("own")
+        _ = try await crew.spawn("busy", "long")
+        #expect(crew.store.deletionWarning(for: project) == warning())
+        let one = try await crew.hidden("one")
+        #expect(crew.store.deletionWarning(for: project) == warning("The chat of its finished worker in another folder is deleted too. "))
+        _ = try await crew.hidden("two", from: one)
+        #expect(crew.store.deletionWarning(for: project) == warning("The chats of its 2 finished workers in other folders are deleted too. "))
+
+        crew.store.removeWorkspace(project)
+        #expect(crew.store.sessions.map(\.record.name) == ["my one", "my two", "my busy", "busy"])
+    }
 }

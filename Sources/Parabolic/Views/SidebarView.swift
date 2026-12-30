@@ -51,7 +51,7 @@ struct SidebarView: View {
                 Section {
                     ForEach(group.agents) { session in row(session) }
                 } header: {
-                    WorkspaceHeader(name: names[workspace.folder] ?? workspace.name, folder: workspace.folder,
+                    WorkspaceHeader(name: names[workspace.folder] ?? workspace.name, workspace: workspace,
                                     count: group.agents.count) {
                         onNewAgent(workspace.folder)
                     } onDelete: {
@@ -420,11 +420,12 @@ extension FolderOrder {
 
 private struct WorkspaceHeader: View {
     let name: String
-    let folder: URL
+    let workspace: Workspace
     let count: Int
     let onAdd: () -> Void
     let onDelete: () -> Void
     @State private var confirmsDeletion = false
+    @Environment(AgentStore.self) private var store
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
 
@@ -450,10 +451,10 @@ private struct WorkspaceHeader: View {
         }
         .foregroundStyle(theme[.textSecondary])
         .contentShape(.rect)
-        .help(folder.path(percentEncoded: false))
+        .help(workspace.folder.path(percentEncoded: false))
         .contextMenu {
             Button("Show in Finder", systemImage: "folder") {
-                NSWorkspace.shared.activateFileViewerSelecting([folder])
+                NSWorkspace.shared.activateFileViewerSelecting([workspace.folder])
             }
             Button("New Agent Here", systemImage: "plus", action: onAdd)
             Divider()
@@ -461,11 +462,11 @@ private struct WorkspaceHeader: View {
                 confirmsDeletion = true
             }
         }
-        .alert("Delete \(name)?", isPresented: $confirmsDeletion) {
+        .alert("Delete \(name)?", isPresented: $confirmsDeletion, presenting: confirmsDeletion ? workspace : nil) { _ in
             Button("Cancel", role: .cancel) {}
             Button("Delete Workspace", role: .destructive, action: onDelete)
         } message: {
-            Text("This will also delete all chats in this workspace. The folder and its files will stay on disk.")
+            Text(store.deletionWarning(for: $0))
         }
     }
 }

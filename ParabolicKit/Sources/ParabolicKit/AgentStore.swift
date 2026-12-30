@@ -1021,8 +1021,7 @@ public final class AgentStore {
     /// Removes the folder with every agent the sidebar lists under it, wherever those work.
     public func removeWorkspace(_ workspace: Workspace) {
         guard workspaces.contains(where: { $0.id == workspace.id }) else { return }
-        let homes = homes
-        removeAgents(sessions.filter { homes[$0.id] == workspace.id }, and: workspace)
+        removeAgents(agents(under: workspace), and: workspace)
     }
 
     private func removeAgents(_ asked: [AgentSession], and workspace: Workspace? = nil) {
