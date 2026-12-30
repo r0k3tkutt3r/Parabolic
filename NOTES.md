@@ -89,21 +89,23 @@ Workers that orchestrators spawn in other folders used to pile up in the sidebar
 - **"No pane shows the agent" counts its terminal and browser panes too.**
 - **Removing an orchestrator deletes hidden workers under it at any depth**, but stops at a worker that is still listed. That one keeps its own hidden workers.
 - **The setting doesn't affect folders.**
+- **The filter field also shows while a chat is hidden**, since only it finds one, and stays while it's in use or a filter is on. So "Needs input" brings it up too.
+- **The folder deletion alert counts only finished workers listed under other folders.** Those in a folder added for them go with "all chats in this workspace".
+- **A sort order this version doesn't know loads as Oldest First.** As an error, it would make all of `workspaces.json` unreadable.
 
 ### Known limits
 
 - A pane is checked only after a turn ends or a compaction succeeds. If the last reason to stay goes away otherwise (the final compaction fails, a chain is removed, a draft is cleared, focus moves away, the setting is turned on), or a finished worker's pane is restored at launch, the pane stays until the user closes it.
-- Deleting a folder also deletes hidden workers that its agents started in the user's other folders, and the alert doesn't say so.
+- With scroll bars always shown and a list long enough to scroll, the + buttons move 17 pt left of the sort button. Otherwise they line up.
 - Deleting a worker folder from the sidebar can leave its saved record behind while a worker in it is listed under another folder.
 
 ### Not yet checked in the app
 
-- Either sort menu open (icons, checkmarks), the sort button's hover and press look, the tooltips and VoiceOver.
-- The "Folders" row in the running app. Rendered offscreen, it lined up with the headers, was absent with one folder, and sorting kept the selected row.
-- The folder label on a worker's row, and worker folders missing from New Chat and Connections.
-- The Settings row.
-- The sort and row-removal animations.
-- A worker's pane closing by itself and its chat leaving the sidebar, a hidden chat found through the filter, and the removal confirmation's count of finished workers.
+- The removal warning's count of workers, and the folder deletion alert.
+- The filter field coming with the first hidden chat, and staying while it's typed in.
+- The sort button's place. In a copy of the layout measured offscreen, it lined up with the + buttons at two sidebar widths.
+- The look of the Settings row, and the folder list in Connections.
+- The sort button's hover and press look, tooltips on hover, VoiceOver, and the sort and row-removal animations.
 
 ## Closing the open items (2026-12-21)
 
