@@ -15,6 +15,7 @@ struct SidebarView: View {
     @Environment(KeepAwake.self) private var keepAwake
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
+    @FocusState private var isFiltering: Bool
 
     private var filter: AgentFilter { store.sidebarFilter }
 
@@ -148,10 +149,10 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private var filterBar: some View {
-        // A handful of agents can be taken in at a glance.
-        if store.sessions.count > 5 || !filter.text.isEmpty {
+        if store.showsFilterField(isEditing: isFiltering) {
             TextField("Filter agents", text: Bindable(store).sidebarFilter.text)
                 .textFieldStyle(.roundedBorder)
+                .focused($isFiltering)
                 .accessibilityLabel("Filter agents by name or project")
                 .onExitCommand { store.sidebarFilter.text = "" }
                 .padding(.horizontal, 12)

@@ -249,6 +249,27 @@ import Testing
         #expect(crew.store.agent(.next) == worker.id)
     }
 
+    @Test func theFilterFieldShowsWithAHiddenChatAndStaysWhileInUse() async throws {
+        let crew = try Crew()
+        func shows(isEditing: Bool = false) -> Bool { crew.store.showsFilterField(isEditing: isEditing) }
+        #expect(!shows())
+        let worker = try await crew.hidden("worker")
+        #expect(shows())
+
+        try await crew.message("something long", to: worker)
+        #expect(!shows(), "nothing is hidden any more")
+        #expect(shows(isEditing: true))
+        for filter in [AgentFilter(text: " "), AgentFilter(needsInputOnly: true)] {
+            crew.store.sidebarFilter = filter
+            #expect(shows())
+        }
+        crew.store.sidebarFilter = AgentFilter()
+        for _ in 0..<3 { _ = crew.store.createAgent(harness: .claude, model: "small", folder: crew.root) }
+        #expect(!shows(), "five agents")
+        _ = crew.store.createAgent(harness: .claude, model: "small", folder: crew.root)
+        #expect(shows())
+    }
+
     @Test func aHiddenWorkersTurnCountsForRecentActivity() async throws {
         let crew = try Crew()
         let worker = try await crew.hidden("worker")

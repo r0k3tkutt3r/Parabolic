@@ -22,6 +22,12 @@ public struct AgentFilter: Equatable, Sendable {
 }
 
 extension AgentStore {
+    /// Whether the sidebar has its filter field: with more agents than can be taken in at a glance, or a hidden one,
+    /// which only the field finds. It stays while it's in use. Asked on every redraw, so what reads transcripts comes last.
+    public func showsFilterField(isEditing: Bool) -> Bool {
+        sessions.count > 5 || isEditing || sidebarFilter.isActive || !sidebarFilter.text.isEmpty || sessions.contains(where: isHidden)
+    }
+
     public var agentsNeedingInput: Int { sessions.count { $0.status == .awaitingApproval } }
 
     /// Focuses the agent's pane and scrolls to the oldest card it waits on, deciding nothing.
