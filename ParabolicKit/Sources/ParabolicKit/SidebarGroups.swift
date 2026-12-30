@@ -15,6 +15,12 @@ public enum FolderOrder: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// An order from a newer version must not make the rest of workspaces.json unreadable.
+    public init(from decoder: any Decoder) throws {
+        let name = try? decoder.singleValueContainer().decode(String.self)
+        self = name.flatMap(Self.init) ?? .oldestFirst
+    }
+
     /// Folders that tie keep the order they came in, which is the order they were added.
     @MainActor func sorted(_ groups: [SidebarGroup]) -> [SidebarGroup] {
         switch self {

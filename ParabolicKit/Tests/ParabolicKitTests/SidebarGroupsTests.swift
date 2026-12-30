@@ -242,6 +242,20 @@ import Testing
         #expect(listing(store) == ["project: lead", "Tree 10: ten", "empty:", "tree 2: two"])
     }
 
+    @Test(arguments: ["\"byColor\"", "7"])
+    func anOrderThisVersionDoesNotKnowLoadsAsOldestFirst(order: String) throws {
+        let desk = try makeDesk()
+        desk.store.folderOrder = .name
+        let file = desk.root.appending(path: "workspaces.json")
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        let newer = saved.replacing("\"folderOrder\" : \"name\"", with: "\"folderOrder\" : \(order)")
+        #expect(newer != saved)
+        try newer.write(to: file, atomically: true, encoding: .utf8)
+        let store = desk.relaunched()
+        #expect(store.folderOrder == .oldestFirst)
+        #expect(listing(store) == ["project: lead", "Tree 10: ten", "empty:", "tree 2: two"])
+    }
+
     @Test func loadingAnOrderKeepsWhatElseWasSaved() throws {
         let desk = try makeDesk()
         desk.store.chain(desk.lead.id, to: desk.store.sessions[1].id)
