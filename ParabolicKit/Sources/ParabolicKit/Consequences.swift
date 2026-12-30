@@ -115,6 +115,9 @@ extension AgentStore {
     public func removalWarning(for id: AgentID) -> String {
         var sentences = ["Its conversation history is deleted."]
         if session(id)?.status.isMidTurn == true { sentences.append("Its unfinished work is stopped.") }
+        let workers = session(id).map { hiddenWorkers(under: [$0]).count } ?? 0
+        if workers == 1 { sentences.append("The chat of its finished worker is deleted too.") }
+        if workers > 1 { sentences.append("The chats of its \(workers) finished workers are deleted too.") }
         let name = { (id: AgentID) in self.session(id)?.record.name ?? "" }
         let targets = chains.filter { $0.source == id && $0.repeats }.map { name($0.target) }
         let sources = chains.filter { $0.target == id && $0.repeats }.map { name($0.source) }

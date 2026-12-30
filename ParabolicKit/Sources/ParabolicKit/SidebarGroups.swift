@@ -47,20 +47,24 @@ public struct SidebarGroup: Identifiable {
 }
 
 extension AgentStore {
-    /// The sidebar's folders and chats, in its order.
+    /// The sidebar's folders and chats, in its order. Only a filter finds the hidden ones.
     public func sidebarGroups(matching filter: AgentFilter = AgentFilter()) -> [SidebarGroup] {
-        let homes = homes
-        let groups = folderOrder.sorted(listedWorkspaces(homes).map { workspace in
-            SidebarGroup(workspace: workspace, agents: sessions.filter { homes[$0.id] == workspace.id })
-        })
-        guard filter.isActive else { return groups }
-        return groups.compactMap { group in
-            let matches = group.agents.filter {
+        allGroups.compactMap { group in
+            let shown = group.agents.filter {
                 filter.matches(name: $0.record.name, folders: [group.workspace.name, $0.folder.lastPathComponent],
                                needsInput: $0.status == .awaitingApproval)
+                    && (filter.isActive || !isHidden($0))
             }
-            return matches.isEmpty ? nil : SidebarGroup(workspace: group.workspace, agents: matches)
+            return filter.isActive && shown.isEmpty ? nil : SidebarGroup(workspace: group.workspace, agents: shown)
         }
+    }
+
+    /// Hidden chats included, which count for the sort too.
+    var allGroups: [SidebarGroup] {
+        let homes = homes
+        return folderOrder.sorted(listedWorkspaces(homes).map { workspace in
+            SidebarGroup(workspace: workspace, agents: sessions.filter { homes[$0.id] == workspace.id })
+        })
     }
 
     /// The folders the sidebar lists, oldest first whatever the sort order.

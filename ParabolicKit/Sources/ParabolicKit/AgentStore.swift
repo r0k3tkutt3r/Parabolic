@@ -707,6 +707,8 @@ public final class AgentStore {
     @ObservationIgnored public var letsAgentsRename: (@MainActor () -> Bool)?
     /// Whether a worker's chat leaves the sidebar, and its pane closes, once it has finished; they do when this is nil.
     @ObservationIgnored public var hidesFinishedWorkers: (@MainActor () -> Bool)?
+    /// How long after a worker's turn its pane closes.
+    @ObservationIgnored var finishedPaneDelay: Duration = .seconds(2)
     /// The size, in tokens, from which agents are asked to have their conversations compacted; nil turns
     /// that off. `SmartCompact.defaultLimit` when this isn't set.
     @ObservationIgnored public var compactAfter: (@MainActor () -> Int?)?
@@ -829,7 +831,7 @@ public final class AgentStore {
     /// The listed agent next to the focused one in the sidebar's order, wrapping round. nil when there
     /// is no other to go to.
     public func agent(_ step: AgentStep) -> AgentID? {
-        let all = sidebarGroups().flatMap(\.agents)
+        let all = allGroups.flatMap(\.agents)
         let listed = Set(sidebarGroups(matching: sidebarFilter).flatMap(\.agents).map(\.id))
         let ordered = step == .next ? all : all.reversed()
         let focused = panelAgent?.id
@@ -938,6 +940,8 @@ public final class AgentStore {
     }
 
     private func sendOn(_ turn: TurnSummary, of source: AgentSession) {
+        // Also after a compaction, which can be the last thing a worker does.
+        closePaneOnceDone(source.id)
         if !turn.interrupted { usage.unblock(source.record.harness) }
         // The agent isn't done yet, or was before this.
         guard turn.role == nil else { return }
@@ -1021,7 +1025,9 @@ public final class AgentStore {
         removeAgents(sessions.filter { homes[$0.id] == workspace.id }, and: workspace)
     }
 
-    private func removeAgents(_ removed: [AgentSession], and workspace: Workspace? = nil) {
+    private func removeAgents(_ asked: [AgentSession], and workspace: Workspace? = nil) {
+        // First, because what is hidden depends on everything below.
+        let removed = asked + hiddenWorkers(under: asked)
         let ids = Set(removed.map(\.id))
         sessions.removeAll { ids.contains($0.id) }
         layout.keepAgents { !ids.contains($0) }
