@@ -178,6 +178,8 @@ final class AppSettings {
     var commandSet: HarnessKind { didSet { save(commandSet, "commandSet") } }
     /// Agents name their own conversations, unless the user has.
     var agentsRename: Bool { didSet { save(agentsRename, "agentsRename") } }
+    /// A worker's chat leaves the sidebar, and its pane closes, once it has finished.
+    var hidesFinishedWorkers: Bool { didSet { save(hidesFinishedWorkers, "hidesFinishedWorkers") } }
     /// Claude agents' spinners say the verbs Claude's own does ("Marinating") instead of what the agent is doing.
     var showsClaudeVerbs: Bool { didSet { save(showsClaudeVerbs, "showsClaudeVerbs") } }
     /// Agents have a long conversation compacted once they've finished what they're on.
@@ -222,6 +224,7 @@ final class AppSettings {
         sendKey = load("sendKey", .commandReturn)
         commandSet = load("commandSet", HarnessKind.allCases[0])
         agentsRename = load("agentsRename", true)
+        hidesFinishedWorkers = load("hidesFinishedWorkers", true)
         showsClaudeVerbs = load("showsClaudeVerbs", false)
         compactsSmartly = load("compactsSmartly", true)
         compactAfter = load("compactAfter", SmartCompact.defaultLimit)

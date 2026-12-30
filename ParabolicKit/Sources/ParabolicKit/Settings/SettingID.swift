@@ -40,7 +40,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
     case claudeModel, codexModel, claudePermissions, codexPermissions
     case agentsRename, claudeVerbs, compactsSmartly, compactAfter, keepsAwake, keepsDisplayOn
     case limitDisplay, failover
-    case limitsPasses, maxPasses
+    case limitsPasses, maxPasses, hidesFinishedWorkers
     case sendKey, commandSet, ownCommands
     case notificationAccess, notifyFinished, notifyFailed, notifyApproval, notificationSound
     case mcpServers, plugins
@@ -52,7 +52,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .appearance, .theme, .glass, .motion, .highlights, .editColors: .appearance
         case .transcriptFont, .transcriptSize, .codeFont, .codeSize, .interfaceSize: .fonts
         case .newAgentHarness, .defaultFolder, .claudeModel, .codexModel, .claudePermissions, .codexPermissions,
-             .agentsRename, .claudeVerbs, .compactsSmartly, .compactAfter, .keepsAwake, .keepsDisplayOn, .limitDisplay, .failover, .limitsPasses, .maxPasses: .agents
+             .agentsRename, .claudeVerbs, .compactsSmartly, .compactAfter, .keepsAwake, .keepsDisplayOn, .limitDisplay, .failover, .limitsPasses, .maxPasses, .hidesFinishedWorkers: .agents
         case .sendKey, .commandSet, .ownCommands: .composer
         case .notificationAccess, .notifyFinished, .notifyFailed, .notifyApproval, .notificationSound: .notifications
         case .mcpServers, .plugins: .connections
@@ -88,6 +88,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .failover: "When a usage limit is reached"
         case .limitsPasses: "Limit how long agents pass work to each other"
         case .maxPasses: "Stop after"
+        case .hidesFinishedWorkers: "Hide chats of finished workers"
         case .sendKey: "Send with"
         case .commandSet: "Slash commands"
         case .ownCommands: "Your own commands"
@@ -130,6 +131,7 @@ public enum SettingID: String, CaseIterable, Identifiable, Sendable {
         case .failover: "quota rate switch ping-pong failover other harness reset"
         case .limitsPasses: "chains loops messages cap maximum"
         case .maxPasses: "passes chains loops count cap maximum limit"
+        case .hidesFinishedWorkers: "sidebar panes orchestrator spawned close clean"
         case .sendKey: "return enter command keys shortcuts newline messages"
         case .commandSet: "claude codex names"
         case .ownCommands: "custom slash file json"

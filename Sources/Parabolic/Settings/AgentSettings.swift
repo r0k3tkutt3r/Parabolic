@@ -100,6 +100,9 @@ struct AgentSettings: View {
                     }
                     .disabled(!settings.limitsPasses)
                 }
+                SettingRow(.hidesFinishedWorkers, "When an agent started by another agent finishes, its pane closes and its chat leaves the sidebar. It comes back if it gets more work, and typing its name in the sidebar's filter finds it.") {
+                    Toggle($0, isOn: $settings.hidesFinishedWorkers)
+                }
             }
         }
     }

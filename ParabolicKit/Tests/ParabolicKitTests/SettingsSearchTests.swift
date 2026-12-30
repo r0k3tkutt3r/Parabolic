@@ -24,6 +24,8 @@ import Testing
         #expect(settings("dark") == [.appearance])
         #expect(settings("sleep").first == .keepsAwake)
         #expect(Set(settings("quota")) == [.limitDisplay, .failover])
+        #expect(settings("orchestrator") == [.hidesFinishedWorkers])
+        #expect(settings("spawned close") == [.hidesFinishedWorkers])
     }
 
     @Test func aTitleRanksAboveExtraWordsWithinAPageAndBetweenPages() {
