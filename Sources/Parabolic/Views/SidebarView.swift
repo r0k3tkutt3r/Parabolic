@@ -187,7 +187,9 @@ struct SidebarView: View {
                 .accessibilityLabel("Sort Folders")
                 .accessibilityValue(store.folderOrder.title)
             }
-            .padding(.horizontal, 16)
+            .padding(.leading, 16)
+            // As close to the edge as the list lets the headers' + buttons come.
+            .padding(.trailing, 2)
         }
     }
 
