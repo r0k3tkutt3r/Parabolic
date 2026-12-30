@@ -239,7 +239,7 @@ public final class AgentSession: Identifiable {
         if !transcript.items.isEmpty { ingest(.left(record.harness, model: record.model)) }
         record.sessionID = nil
         record.branch = nil
-        record.parent = nil
+        record.leaveParent()
         record.forgetNames()
         // Before the save, which keeps it.
         hasUnseenResult = false
@@ -937,27 +937,39 @@ public final class AgentStore {
         }
     }
 
-    /// Adds the folder as a workspace, or returns the existing one for that folder.
+    /// Adds the folder as a workspace, or returns the existing one for that folder. Unless it's `forWorkers`,
+    /// the folder is the user's from then on.
     @discardableResult
-    public func addWorkspace(folder: URL) -> Workspace {
+    public func addWorkspace(folder: URL, forWorkers: Bool = false) -> Workspace {
         let folder = folder.standardizedFileURL
-        if let existing = workspaces.first(where: { $0.folder.standardizedFileURL.path == folder.path }) {
-            return existing
+        if let index = workspaces.firstIndex(where: { $0.folder.standardizedFileURL.path == folder.path }) {
+            if !forWorkers, workspaces[index].isForWorkers == true {
+                workspaces[index].isForWorkers = nil
+                save()
+            }
+            return workspaces[index]
         }
-        let workspace = Workspace(folder: folder)
+        var workspace = Workspace(folder: folder)
+        if forWorkers { workspace.isForWorkers = true }
         workspaces.append(workspace)
         save()
         return workspace
     }
 
     /// `nameSource` is who chose `name`. `replaying` seeds the agent's history, as if it had already run those events.
+    /// The agent is a worker of `starter`, if that one is still there.
     @discardableResult
     public func createAgent(harness: HarnessKind, model: String, folder: URL, name: String? = nil, nameSource: NameSource = .user,
-                            permissionMode: PermissionMode = .default,
+                            permissionMode: PermissionMode = .default, startedBy starter: AgentID? = nil,
                             replaying events: [AgentEvent] = []) -> AgentSession {
-        let workspace = addWorkspace(folder: folder)
+        let parent = starter.flatMap(session)?.id
+        let workspace = addWorkspace(folder: folder, forWorkers: parent != nil)
         var record = AgentRecord(name: name ?? nextName(for: harness), nameSource: name == nil ? .automatic : nameSource,
                                  harness: harness, model: model, workspaceID: workspace.id)
+        if let parent {
+            record.parent = parent
+            record.isWorker = true
+        }
         // Another agent's mode can be one this harness doesn't have.
         if permissionMode != .default, harness.permissionModes.contains(permissionMode) { record.permissionMode = permissionMode }
         let log = EventLog(url: sessionsDir.appending(path: "\(record.id).jsonl"))

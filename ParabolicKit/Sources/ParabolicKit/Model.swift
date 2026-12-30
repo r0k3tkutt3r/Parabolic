@@ -49,6 +49,8 @@ public struct AgentID: Hashable, Codable, Sendable, CustomStringConvertible {
 public struct Workspace: Identifiable, Hashable, Codable, Sendable {
     public let id: UUID
     public var folder: URL
+    /// An agent had this folder added for its workers, and the user has started nothing in it. nil and false both mean no.
+    public internal(set) var isForWorkers: Bool?
     public var name: String { folder.lastPathComponent }
     public init(id: UUID = UUID(), folder: URL) { self.id = id; self.folder = folder }
 }
@@ -98,6 +100,8 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
     var hasSwitched: Bool?
     /// The agent that started this one, or else the first to message it. Gone once either is removed or this one is cleared.
     public internal(set) var parent: AgentID?
+    /// `parent` started this agent, rather than only messaging it; nil and false both mean no.
+    public internal(set) var isWorker: Bool?
     /// When its last turn started; nil before the first, and in a record saved before this was kept.
     public internal(set) var lastActive: Date?
 
@@ -117,6 +121,12 @@ public struct AgentRecord: Identifiable, Hashable, Codable, Sendable {
         if name != self.name { earlierNames = (earlierNames ?? []).filter { $0 != name } + [self.name] }
         self.name = name
         nameSource = source
+    }
+
+    /// Both at once: one that stayed a worker would become the worker of whoever messages it next.
+    mutating func leaveParent() {
+        parent = nil
+        isWorker = nil
     }
 
     /// For when the conversation is over. A name the agent gave it stays until the next one gets its own.

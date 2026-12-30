@@ -42,7 +42,7 @@ extension AgentStore {
 
     func keepParents(_ exists: (AgentID) -> Bool) {
         for session in sessions {
-            if let parent = session.record.parent, !exists(parent) { session.record.parent = nil }
+            if let parent = session.record.parent, !exists(parent) { session.record.leaveParent() }
         }
     }
 

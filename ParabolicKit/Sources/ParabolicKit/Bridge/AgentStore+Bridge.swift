@@ -119,7 +119,8 @@ extension AgentStore {
             throw BridgeError("\(chosen) has no effort level \"\(effort)\". It has \(levels.joined(separator: ", ")).")
         }
         // The caller's own mode, so an agent can't get around "Ask first" by starting one that doesn't.
-        let agent = createAgent(harness: harness, model: chosen, folder: place, permissionMode: caller.permissionMode)
+        let agent = createAgent(harness: harness, model: chosen, folder: place, permissionMode: caller.permissionMode,
+                                startedBy: caller.id)
         if takesEffort { agent.setEffort(effort) }
         deliver(prompt, to: agent, from: caller)
         let started = "Started \(agent.record.name) (id \(agent.id)) on \(chosen)"
