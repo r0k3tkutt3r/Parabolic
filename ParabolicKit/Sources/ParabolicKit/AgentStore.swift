@@ -748,11 +748,11 @@ public final class AgentStore {
         layout = snapshot?.layout ?? PaneLayout()
         layout.keepAgents { id in sessions.contains { $0.id == id } }
         keepParents { id in sessions.contains { $0.id == id } }
-        panel = snapshot?.panel
-        lastPanel = snapshot?.lastPanel ?? panel ?? .changes
         router = ChainRouter(snapshot?.chains ?? [])
         router.keepAgents { id in sessions.contains { $0.id == id } }
-        // Only now that the rest is loaded, because setting it saves.
+        // Only now that the rest is loaded, because setting these saves.
+        panel = snapshot?.panel
+        lastPanel = snapshot?.lastPanel ?? panel ?? .changes
         folderOrder = snapshot?.folderOrder ?? .oldestFirst
         // The restored focus is on screen. A turn that quitting cut short is marked only in memory until saved.
         if let focused = layout.focusedAgent { session(focused)?.hasUnseenResult = false }

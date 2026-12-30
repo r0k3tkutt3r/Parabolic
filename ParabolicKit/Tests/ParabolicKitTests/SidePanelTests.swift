@@ -41,6 +41,20 @@ import Testing
         #expect(relaunched.shownPanel == .browser)
     }
 
+    @Test func loadingAnOpenPanelKeepsTheSavedChains() throws {
+        let (store, agent, root, fakes) = try makeStore()
+        defer { store.shutdown() }
+        let other = store.createAgent(harness: .claude, model: "haiku", folder: agent.folder)
+        store.chain(agent.id, to: other.id)
+        store.show(.changes)
+        // Twice, because the first launch still has in memory what it dropped from the file.
+        AgentStore(root: root, makeHarness: fakes.make).shutdown()
+        let relaunched = AgentStore(root: root, makeHarness: fakes.make)
+        defer { relaunched.shutdown() }
+        #expect(relaunched.chains == store.chains)
+        #expect(relaunched.shownPanel == .changes)
+    }
+
     @Test func reopeningLeavesABrowserPaneWhereItIs() throws {
         let (store, agent, _, _) = try makeStore()
         defer { store.shutdown() }
