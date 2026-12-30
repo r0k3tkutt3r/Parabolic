@@ -76,6 +76,35 @@ Driven in the background with Haiku and Luna agents: a tree four layers deep, ev
 
 Not checked there: a Codex subagent's own subagent (tests replay a real capture), hovering, Reduce Motion, VoiceOver's order, and whether macOS shows one banner per request.
 
+## Sidebar cleanup (branch `sidebar-cleanup`, 2026-12-29)
+
+Workers that orchestrators spawn in other folders used to pile up in the sidebar. A folder added only for workers (`Workspace.isForWorkers`) isn't listed, and its chats go under the orchestrator's folder (`SidebarGroups`). A finished worker's pane closes and its chat leaves the sidebar (`FinishedWorkers`), unless the setting is off. Folders can be sorted.
+
+### Decisions
+
+- **Only folders that `spawn_agent` added go away.** One the user has started a chat in stays, even if workers run there too. Folders already in the sidebar stay, because saved data doesn't say which ones a worker created.
+- **A worker is an agent that `spawn_agent` created.** One that only got a message isn't, though it has a `parent`. The starter must still exist at creation, or the agent would become the worker of whoever messaged it next.
+- **Hidden isn't deleted, and isn't saved.** The orchestrator can still read and message the worker, and it's worked out from the agent's state, so more work brings it back. Nothing but Parabolic's own chat logs is ever deleted, and only when an agent is removed.
+- **Failed, stopped and waiting workers stay.** So does one whose last turn ended on a plan the user hasn't answered: Codex proposes plans that way, and its state then reads "Finished".
+- **"No pane shows the agent" counts its terminal and browser panes too.**
+- **Removing an orchestrator deletes hidden workers under it at any depth**, but stops at a worker that is still listed. That one keeps its own hidden workers.
+- **The setting doesn't affect folders.**
+
+### Known limits
+
+- A pane is checked only after a turn ends or a compaction succeeds. If the last reason to stay goes away otherwise (the final compaction fails, a chain is removed, a draft is cleared, focus moves away, the setting is turned on), or a finished worker's pane is restored at launch, the pane stays until the user closes it.
+- Deleting a folder also deletes hidden workers that its agents started in the user's other folders, and the alert doesn't say so.
+- Deleting a worker folder from the sidebar can leave its saved record behind while a worker in it is listed under another folder.
+
+### Not yet checked in the app
+
+- Either sort menu open (icons, checkmarks), the sort button's hover and press look, the tooltips and VoiceOver.
+- The "Folders" row in the running app. Rendered offscreen, it lined up with the headers, was absent with one folder, and sorting kept the selected row.
+- The folder label on a worker's row, and worker folders missing from New Chat and Connections.
+- The Settings row.
+- The sort and row-removal animations.
+- A worker's pane closing by itself and its chat leaving the sidebar, a hidden chat found through the filter, and the removal confirmation's count of finished workers.
+
 ## Closing the open items (2026-12-21)
 
 Three parallel lanes went through every open item in this file. What is still open stays under its milestone below.
