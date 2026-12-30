@@ -2,7 +2,7 @@ import Foundation
 
 /// Narrows the sidebar's list. It hides rows and changes nothing else: not the order, not the selection.
 public struct AgentFilter: Equatable, Sendable {
-    /// Words that all have to be in the agent's or its project's name.
+    /// Words that all have to be in the agent's name, its folder's, or that of the folder it's listed under.
     public var text: String
     public var needsInputOnly: Bool
 
@@ -15,21 +15,13 @@ public struct AgentFilter: Equatable, Sendable {
 
     private var words: [Substring] { text.split(whereSeparator: \.isWhitespace) }
 
-    func matches(name: String, project: String, needsInput: Bool) -> Bool {
+    func matches(name: String, folders: [String], needsInput: Bool) -> Bool {
         if needsInputOnly, !needsInput { return false }
-        return words.allSatisfy { name.localizedStandardContains($0) || project.localizedStandardContains($0) }
+        return words.allSatisfy { word in ([name] + folders).contains { $0.localizedStandardContains(word) } }
     }
 }
 
 extension AgentStore {
-    public func agents(in workspace: Workspace, matching filter: AgentFilter) -> [AgentSession] {
-        let agents = agents(in: workspace)
-        guard filter.isActive else { return agents }
-        return agents.filter {
-            filter.matches(name: $0.record.name, project: workspace.name, needsInput: $0.status == .awaitingApproval)
-        }
-    }
-
     public var agentsNeedingInput: Int { sessions.count { $0.status == .awaitingApproval } }
 
     /// Focuses the agent's pane and scrolls to the oldest card it waits on, deciding nothing.
@@ -40,7 +32,7 @@ extension AgentStore {
 
     /// Goes through the waiting cards in the sidebar's order, starting from the focused agent.
     public func showNextRequest() {
-        let agents = workspaces.flatMap(agents(in:))
+        let agents = sidebarGroups().flatMap(\.agents)
         let requests = agents.enumerated().flatMap { index, agent in
             agent.transcript.pendingRequests.map { (index: index, agent: agent, request: $0) }
         }

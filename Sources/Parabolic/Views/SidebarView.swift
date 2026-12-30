@@ -42,19 +42,18 @@ struct SidebarView: View {
     private var agentList: some View {
         // Two folders can share a name.
         let names = ProjectLabel.labels(for: store.workspaces.map(\.folder))
+        let groups = store.sidebarGroups(matching: filter)
         return List(selection: $selection) {
-            ForEach(store.workspaces) { workspace in
-                let agents = store.agents(in: workspace, matching: filter)
-                if !filter.isActive || !agents.isEmpty {
-                    Section {
-                        ForEach(agents) { session in row(session) }
-                    } header: {
-                        WorkspaceHeader(name: names[workspace.folder] ?? workspace.name, folder: workspace.folder,
-                                        count: agents.count) {
-                            onNewAgent(workspace.folder)
-                        } onDelete: {
-                            store.removeWorkspace(workspace)
-                        }
+            ForEach(groups) { group in
+                let workspace = group.workspace
+                Section {
+                    ForEach(group.agents) { session in row(session) }
+                } header: {
+                    WorkspaceHeader(name: names[workspace.folder] ?? workspace.name, folder: workspace.folder,
+                                    count: group.agents.count) {
+                        onNewAgent(workspace.folder)
+                    } onDelete: {
+                        store.removeWorkspace(workspace)
                     }
                 }
             }
@@ -73,7 +72,7 @@ struct SidebarView: View {
                         .multilineTextAlignment(.center)
                 }
                 .padding(24)
-            } else if filter.isActive, store.workspaces.allSatisfy({ store.agents(in: $0, matching: filter).isEmpty }) {
+            } else if filter.isActive, groups.isEmpty {
                 VStack(spacing: 8) {
                     Text("No agents match.")
                         .font(chrome.status)

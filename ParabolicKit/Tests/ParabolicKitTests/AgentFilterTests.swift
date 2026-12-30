@@ -20,7 +20,7 @@ import Testing
     }
 
     private func names(_ store: AgentStore, _ filter: AgentFilter) -> [String] {
-        store.workspaces.flatMap { store.agents(in: $0, matching: filter) }.map(\.record.name)
+        store.sidebarGroups(matching: filter).flatMap(\.agents).map(\.record.name)
     }
 
     @Test func oneOfFiftyIsFoundByNameAndClearingBringsTheRestBack() throws {

@@ -637,6 +637,10 @@ public final class AgentStore {
     public let drafts = DraftStore()
     /// What the sidebar's list is narrowed to. Memory only.
     public var sidebarFilter = AgentFilter()
+    /// How the sidebar sorts its folders. `workspaces` itself keeps the order they were added in.
+    public var folderOrder = FolderOrder.oldestFirst {
+        didSet { if folderOrder != oldValue { save() } }
+    }
     /// The agent tree covers the panes. Memory only.
     public internal(set) var isTreeOpen = false {
         didSet {
@@ -671,6 +675,7 @@ public final class AgentStore {
         var panel: SidePanel?
         var lastPanel: SidePanel?
         var chains: [Chain]?
+        var folderOrder: FolderOrder?
     }
 
     /// Where the latest edit made to workspaces.json from outside was kept, until the user dismisses it.
@@ -700,6 +705,8 @@ public final class AgentStore {
     @ObservationIgnored public var passLimit: (@MainActor () -> Int?)?
     /// Whether agents may name their own conversations; they may when this is nil.
     @ObservationIgnored public var letsAgentsRename: (@MainActor () -> Bool)?
+    /// Whether a worker's chat leaves the sidebar, and its pane closes, once it has finished; they do when this is nil.
+    @ObservationIgnored public var hidesFinishedWorkers: (@MainActor () -> Bool)?
     /// The size, in tokens, from which agents are asked to have their conversations compacted; nil turns
     /// that off. `SmartCompact.defaultLimit` when this isn't set.
     @ObservationIgnored public var compactAfter: (@MainActor () -> Int?)?
@@ -745,6 +752,8 @@ public final class AgentStore {
         lastPanel = snapshot?.lastPanel ?? panel ?? .changes
         router = ChainRouter(snapshot?.chains ?? [])
         router.keepAgents { id in sessions.contains { $0.id == id } }
+        // Only now that the rest is loaded, because setting it saves.
+        folderOrder = snapshot?.folderOrder ?? .oldestFirst
         // The restored focus is on screen. A turn that quitting cut short is marked only in memory until saved.
         if let focused = layout.focusedAgent { session(focused)?.hasUnseenResult = false }
         if sessions.contains(where: \.hasUnseenResult) { save() }
@@ -801,6 +810,7 @@ public final class AgentStore {
         ModelCatalog.shared.options(for: kind).filter { !$0.isOverflow }.map(\.id)
     }
 
+    /// The agents that work in the folder, wherever the sidebar lists them.
     public func agents(in workspace: Workspace) -> [AgentSession] {
         sessions.filter { $0.record.workspaceID == workspace.id }
     }
@@ -819,8 +829,8 @@ public final class AgentStore {
     /// The listed agent next to the focused one in the sidebar's order, wrapping round. nil when there
     /// is no other to go to.
     public func agent(_ step: AgentStep) -> AgentID? {
-        let all = workspaces.flatMap(agents(in:))
-        let listed = Set(workspaces.flatMap { agents(in: $0, matching: sidebarFilter) }.map(\.id))
+        let all = sidebarGroups().flatMap(\.agents)
+        let listed = Set(sidebarGroups(matching: sidebarFilter).flatMap(\.agents).map(\.id))
         let ordered = step == .next ? all : all.reversed()
         let focused = panelAgent?.id
         let start = ordered.firstIndex { $0.id == focused }.map { $0 + 1 } ?? 0
@@ -1004,18 +1014,22 @@ public final class AgentStore {
         removeAgents([session])
     }
 
+    /// Removes the folder with every agent the sidebar lists under it, wherever those work.
     public func removeWorkspace(_ workspace: Workspace) {
         guard workspaces.contains(where: { $0.id == workspace.id }) else { return }
-        workspaces.removeAll { $0.id == workspace.id }
-        removeAgents(agents(in: workspace))
+        let homes = homes
+        removeAgents(sessions.filter { homes[$0.id] == workspace.id }, and: workspace)
     }
 
-    private func removeAgents(_ removed: [AgentSession]) {
+    private func removeAgents(_ removed: [AgentSession], and workspace: Workspace? = nil) {
         let ids = Set(removed.map(\.id))
         sessions.removeAll { ids.contains($0.id) }
         layout.keepAgents { !ids.contains($0) }
         router.keepAgents { !ids.contains($0) }
         keepParents { !ids.contains($0) }
+        // An agent listed under another folder can still work in this one, and is lost on relaunch without it.
+        let used = Set(sessions.map(\.record.workspaceID))
+        workspaces.removeAll { ($0.id == workspace?.id || $0.isForWorkers == true) && !used.contains($0.id) }
         for session in removed { drafts.discard(agent: session.id) }
         save()
         for session in removed {
@@ -1079,7 +1093,7 @@ public final class AgentStore {
 
     private func save() {
         let snapshot = Snapshot(workspaces: workspaces, agents: sessions.map(\.record), layout: layout,
-                                panel: panel, lastPanel: lastPanel, chains: chains)
+                                panel: panel, lastPanel: lastPanel, chains: chains, folderOrder: folderOrder)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(snapshot) else { return }
