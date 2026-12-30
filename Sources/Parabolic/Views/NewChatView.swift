@@ -112,12 +112,12 @@ struct NewChatView: View {
     }
 
     private func settleFolder() {
-        draft.picks.settle(fallbacks: [initialFolder, settings.defaultFolder] + store.workspaces.reversed().map(\.folder),
+        draft.picks.settle(fallbacks: [initialFolder, settings.defaultFolder] + store.listedFolders.reversed(),
                            hasDraft: draft.hasInput)
     }
 
     private func projects(_ readiness: NewChatReadiness, _ layout: OpeningLayout, maxListHeight: CGFloat) -> some View {
-        let isFirstProject = store.workspaces.isEmpty && folder == nil
+        let isFirstProject = store.listedFolders.isEmpty && folder == nil
         return VStack(alignment: .leading, spacing: 14) {
             if isFirstProject {
                 welcome(isCompact: layout.isCompact)
@@ -199,16 +199,16 @@ struct NewChatView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme[.cardStroke]))
     }
 
-    /// Every workspace folder, newest first, with the picked one among them.
+    /// Every folder the sidebar lists, newest first, with the picked one among them.
     private var folders: [URL] {
-        let known = store.workspaces.reversed().map(\.folder).filter(NewChatPicks.isFolder)
+        let known = store.listedFolders.reversed().filter(NewChatPicks.isFolder)
         guard let folder, !known.contains(where: { $0.isSameFile(as: folder) }) else { return known }
         return [folder] + known
     }
 
     /// Told apart from every project, as the sidebar does, not only from the ones listed here.
     private var labels: [URL: String] {
-        var all = store.workspaces.map(\.folder)
+        var all = store.listedFolders
         if let folder, !all.contains(where: { $0.isSameFile(as: folder) }) { all.append(folder) }
         return ProjectLabel.labels(for: all)
     }

@@ -24,6 +24,7 @@ struct SidebarView: View {
             brandBar
             AgentTreeButton()
             filterBar
+            sortBar
             agentList
             footer
         }
@@ -41,7 +42,7 @@ struct SidebarView: View {
 
     private var agentList: some View {
         // Two folders can share a name.
-        let names = ProjectLabel.labels(for: store.workspaces.map(\.folder))
+        let names = ProjectLabel.labels(for: store.listedFolders)
         let groups = store.sidebarGroups(matching: filter)
         return List(selection: $selection) {
             ForEach(groups) { group in
@@ -58,6 +59,8 @@ struct SidebarView: View {
                 }
             }
         }
+        .animation(motion.spring, value: groups.map(\.id))
+        .animation(motion.spring, value: groups.flatMap(\.agents).map(\.id))
         .environment(\.sidebarRowSize, rowSize)
         .scrollContentBackground(.hidden)
         .overlay {
@@ -156,6 +159,37 @@ struct SidebarView: View {
         }
     }
 
+    @ViewBuilder private var sortBar: some View {
+        // One folder has no order to choose.
+        if store.listedFolders.count > 1 {
+            HStack {
+                Text("Folders")
+                    .font(chrome.caption)
+                    .foregroundStyle(theme[.textTertiary])
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Menu {
+                    FolderOrderPicker(store: store)
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme[.textSecondary])
+                        .frame(width: Layout.compactHitTarget, height: Layout.compactHitTarget)
+                }
+                .menuStyle(.button)
+                .buttonStyle(RowButtonStyle())
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Sort Folders: \(store.folderOrder.title)")
+                .accessibilityLabel("Sort Folders")
+                .accessibilityValue(store.folderOrder.title)
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
     /// In the footer: above the list, its arrival would push every row down.
     @ViewBuilder private var needsInputToggle: some View {
         let waiting = store.agentsNeedingInput
@@ -178,7 +212,8 @@ struct SidebarView: View {
         return AgentRow(name: session.record.name, harness: session.record.harness,
                         // No spinner verb: it doesn't say what the agent is doing.
                         state: session.displayState(), request: session.lastRequest,
-                        isUnread: session.hasUnreadDot, agent: session.id, tooltip: session.statusTooltip)
+                        isUnread: session.hasUnreadDot, agent: session.id, tooltip: session.statusTooltip,
+                        otherFolder: store.otherFolder(of: session))
             .overlay(alignment: .leading) {
                 if isSelected {
                     Capsule().fill(theme[.accent]).frame(width: 3).padding(.vertical, 4).offset(x: -7)
@@ -356,6 +391,30 @@ private struct FinishedSweep: View {
     }
 }
 
+/// The folder sort choices, for the sidebar's menu and the View menu.
+struct FolderOrderPicker: View {
+    let store: AgentStore
+
+    var body: some View {
+        Picker("Sort Folders", selection: Bindable(store).folderOrder) {
+            ForEach(FolderOrder.allCases) { order in
+                Label(order.title, systemImage: order.symbol).tag(order)
+            }
+        }
+    }
+}
+
+extension FolderOrder {
+    fileprivate var symbol: String {
+        switch self {
+        case .oldestFirst: "calendar"
+        case .newestFirst: "calendar.badge.plus"
+        case .name: "textformat.abc"
+        case .recentActivity: "clock"
+        }
+    }
+}
+
 private struct WorkspaceHeader: View {
     let name: String
     let folder: URL
@@ -416,18 +475,35 @@ struct AgentRow: View {
     var isUnread = false
     let agent: AgentID
     let tooltip: String
+    /// The folder the agent works in, when it's listed under another one.
+    var otherFolder: String? = nil
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
     @Environment(AgentStore.self) private var store
 
     var body: some View {
+        let tooltip = otherFolder.map { "\(tooltip)\nWorks in \($0)" } ?? tooltip
         HStack(spacing: 10) {
             AgentAvatar(harness: harness, state: state, isUnread: isUnread, size: 26, tooltip: tooltip)
             VStack(alignment: .leading, spacing: Layout.metadataSpacing) {
-                Text(name)
-                    .font(chrome.name)
-                    .foregroundStyle(theme[.textPrimary])
-                    .lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(name)
+                        .font(chrome.name)
+                        .foregroundStyle(theme[.textPrimary])
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if let otherFolder {
+                        HStack(spacing: 3) {
+                            Image(systemName: "folder")
+                            Text(otherFolder).truncationMode(.middle)
+                        }
+                        .font(chrome.caption)
+                        .foregroundStyle(theme[.textTertiary])
+                        .lineLimit(1)
+                        // Room for the symbol and an ellipsis, which a long name would otherwise take.
+                        .frame(minWidth: 34, alignment: .leading)
+                    }
+                }
                 // A waiting state's words are the button that shows the request.
                 if state.needsInput {
                     StateText(state: state, agent: agent, tooltip: tooltip)
@@ -444,7 +520,8 @@ struct AgentRow: View {
         .contentShape(.rect)
         .help(tooltip)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(state.spokenRow(name: name, request: request, isUnread: isUnread))
+        .accessibilityLabel(state.spokenRow(name: otherFolder.map { "\(name), works in \($0)" } ?? name,
+                                            request: request, isUnread: isUnread))
         .accessibilityActions {
             if state.needsInput { Button("Show Request") { store.showRequest(of: agent) } }
         }

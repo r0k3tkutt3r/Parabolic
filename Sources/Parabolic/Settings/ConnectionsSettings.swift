@@ -23,12 +23,12 @@ struct ConnectionsSettings: View {
     @Environment(\.theme) private var theme
     @Environment(\.chrome) private var chrome
 
-    /// The workspaces' folders, newest first, after the one the page was opened for.
+    /// The sidebar's folders, newest first, after the one the page was opened for.
     private var projects: [URL] {
         let focused = store.layout.focusedAgent.flatMap { store.session($0) }?.folder
         let chosen = projectPath.isEmpty ? nil : URL(filePath: projectPath, directoryHint: .isDirectory)
         var seen: Set<String> = []
-        let all = [chosen, focused].compactMap(\.self) + store.workspaces.reversed().map(\.folder)
+        let all = [chosen, focused].compactMap(\.self) + store.listedFolders.reversed()
         let found = all.filter { NewChatPicks.isFolder($0) && seen.insert($0.standardizedFileURL.path).inserted }
         return found.isEmpty ? [FileManager.default.homeDirectoryForCurrentUser] : found
     }

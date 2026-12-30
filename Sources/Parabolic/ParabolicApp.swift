@@ -33,7 +33,7 @@ struct ParabolicApp: App {
             CommandGroup(after: .newItem) { ClosePaneCommand(notifier: delegate.notifier, mainStore: store) }
             CommandGroup(after: .textEditing) { FindCommands() }
             SidebarCommands()
-            CommandGroup(after: .sidebar) { ViewCommands() }
+            CommandGroup(after: .sidebar) { ViewCommands(mainStore: store) }
             CommandMenu("Agent") { AgentCommands() }
             CommandGroup(before: .windowArrangement) { FocusPaneCommands() }
             #if DEBUG
@@ -182,12 +182,15 @@ private struct ClosePaneCommand: View {
 }
 
 private struct ViewCommands: View {
+    let mainStore: AgentStore
     @FocusedValue(AgentStore.self) private var store
 
     var body: some View {
         Button(store?.isTreeOpen == true ? "Hide Agent Tree" : "Show Agent Tree") { store?.toggleTree() }
             .keyboardShortcut(.agentTree)
             .disabled(store == nil)
+        // The order belongs to the app, so it can be set whichever window is key.
+        FolderOrderPicker(store: mainStore).pickerStyle(.menu)
         Divider()
         // The rest act on a pane, which the tree covers.
         Group {
